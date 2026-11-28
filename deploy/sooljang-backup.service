@@ -1,0 +1,12 @@
+[Unit]
+Description=SoolJang Zero-Downtime Nightly Backup
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/SoolJang
+EnvironmentFile=-%h/projects/SoolJang/.env
+ExecStart=/usr/bin/env bash %h/projects/SoolJang/scripts/backup-auto.sh
+Nice=10
+IOSchedulingClass=best-effort

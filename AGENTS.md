@@ -93,9 +93,9 @@ Python은 4-space 인덴트와 Ruff 포맷을 사용한다. 함수·모듈은 `s
 | 규격 | `sku` | 용량별 단위, 바코드 매칭 대상 |
 | 구매 건 | `purchase` | 한 번의 구매 (구매처·가격·병수) |
 | 개별 병 | `bottle` | 물리적 병 1개 (상태·잔량) |
-| 시음 세션 | `tasting_session` | 한 번 마신 기록 (평점·노트) |
-| 평단가 / 실평단가 | `avg_list_price` / `avg_paid_price` | 병당 평균 정가 / 실구매가 |
-| 100ml당 가격 | `price_per_100ml` | **정가** 기준 단위 가격(레거시 통계 재현, D5·D68). 실구매가 기준은 `price_per_100ml_paid` |
+| 시음 세션 | `tasting_session` | 한 번 마신 기록 (10점 평점·향미 태그·노트, 비보유 한 잔 포함) |
+| 평단가 / 실평단가 | `avg_list_price` / `avg_paid_price` | 병당 평균 정가 / 실구매가 (`NULL` 미기록은 모수 제외, `0`은 선물/무료) |
+| 100ml당 가격 | `price_per_100ml` | **실구매가** 기준 단위 가격(v2.0). 정가 기준 보조 지표는 `price_per_100ml_list` |
 
 ## Testing Guidelines
 

@@ -36,6 +36,7 @@ from sooljang.api.routes import (
     tastings,
 )
 from sooljang.config import Settings, get_settings
+from sooljang.logging_config import configure_logging, request_logging_middleware
 
 API_PREFIX = "/api/v1"
 
@@ -100,6 +101,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_error_handlers(app, cors_origins=settings.cors_origins)
     app.middleware("http")(private_settings_cache)
+    app.middleware("http")(request_logging_middleware)
+    if settings.environment != "test":
+        configure_logging(json_logs=settings.use_json_logs, debug=settings.debug)
 
     # `/health` 와 `/auth` 만 인증 없이 접근한다. 나머지는 **라우터 단위로** 인증을 걸어,
     # 새 라우터를 추가할 때 인증을 빠뜨려 조용히 공개 엔드포인트가 되는 일을 막는다.
