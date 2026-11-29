@@ -17,6 +17,7 @@ from sooljang.api.deps import active_session
 from sooljang.api.errors import ProblemDetail, register_error_handlers
 from sooljang.api.private_settings import private_settings_cache
 from sooljang.api.routes import (
+    ai,
     attachments,
     auth,
     barcodes,
@@ -142,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         producers.router,
         wishlist.router,
         quality.router,
+        ai.router,
     ):
         app.include_router(router, prefix=API_PREFIX, dependencies=[protected])
     return app
