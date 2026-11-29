@@ -9,13 +9,13 @@
 
 | 항목 | 값 |
 |---|---|
-| 최종 갱신 | 2026-11-29 — v2.0.1 AI 최신 모델(GPT-6·Gemini 4·Claude 5.5) API 호환·실시간 모델 조회·호스트 env 키 전달 보완 |
-| 목표 | 술장(SoolJang) v2.0 전면 리뉴얼 및 v2.0.1 최신 AI 모델·환경 변수 키 연동 보완 |
-| 브랜치·기준 | `main` (`b5bd556`, v2.0.0) → `feature/ai-latest-models-and-env` (v2.0.1 패치 준비 중) |
-| 버전·운영 | 패키지 **2.0.1** (운영 전환 대기, 현재 운영 `2.0.0` / `7646e2a`), schema **`0022_v2_renewal`** (스키마 변경 없음) |
-| 승인 | 2026-11-29 사용자: 최신 OpenAI·Gemini·Claude 모델 업데이트, 연결 테스트 400 오류 수정, 호스트 env 키 자동 사용 요청 |
-| 진행 | OpenAI Responses API·Gemini Interactions API(`google-genai>=3.5.0`)·Claude 5.5 `temperature` 생략 전환, 실시간 Models API 조회(`GET /ai/settings/{provider}/models`), 검색 제공자 env 키 폴백(`EXA_API_KEY` 등), 설정 UI 최신 목록 조회/직접 입력/DB 키 삭제 지원 완료 |
-| 다음 작업 | 없음. 선택 사항: 호스트 systemd에 무중단 야간 백업 타이머(`deploy/sooljang-backup.{service,timer}`) 등록 및 호스트 AI env 키(`OPENAI_API_KEY`/`GEMINI_API_KEY`/`CLAUDE_API_KEY`/`CLAUDE_EXTRA_API_KEY`) 또는 설정 UI에서 추가 키 등록 |
+| 최종 갱신 | 2026-11-29 — v2.0.1 운영 배포(16:30 KST)·자동 백업 타이머 활성화·구 v1 이슈(`#142`, `#143`) 정리 완료 |
+| 목표 | 술장(SoolJang) v2.0 전면 리뉴얼 및 v2.0.1 최신 AI 모델·환경 변수 키 연동 운영 안정화 |
+| 브랜치·기준 | `main` (`2be7167`, PR [#205](https://github.com/jihoon22-lee/SoolJang/pull/205) 병합·CI 15/15 통과) → `v2.0.1` Release 성공 및 운영 전환 완료 |
+| 버전·운영 | 패키지·태그·운영 모두 **2.0.1** / `2be7167`, schema **`0022_v2_renewal`** (44→21개 ORM 테이블 + `alembic_version`). `sooljang-api-1`/`sooljang-web-1`/`sooljang-db-1` 모두 healthy, 호스트 AI·검색 env 키 5종 자동 주입, 야간 무중단 백업(`sooljang-backup.timer`) 활성 |
+| 승인 | 2026-11-28~29 사용자: v2.0 전면 리뉴얼 운영 배포 및 v2.0.1 최신 AI 모델·env 키 보완 완료 |
+| 진행 | v2.0.0 전면 리뉴얼(PR #203·#204) + v2.0.1 최신 AI 모델 API 호환·실시간 조회·호스트 env 키 연동(PR #205) 모두 운영 반영, 야간 자동 백업 타이머 활성화 및 폐기된 v1 이슈(`#142`, `#143`) 종료 완료 |
+| 다음 작업 | 없음 (선택: `.env`에 `SOOLJANG_ALERT_WEBHOOK_URL` 설정 및 실사용 피드백 반영) |
 | 이연 유지 | v1의 크롤러·가격 감시·웹 푸시·양방향 IndexedDB 동기화·QR/재고실사·다중 사용자 공유는 v2.0 설계 결정으로 공식 폐기(위시리스트·바코드·경량 검색+AI 시세 보조로 대체). `vite-plugin-pwa` 경유 dev 감사 경보(`glob`/`minimatch` moderate)는 업스트림 갱신 시 반영 |
 | 증거 | [v2.0.0 전면 리뉴얼 기록](../workthrough/2026-11-29-v2-renewal.md)에 Phase 0~6 변경·검증·실브라우저 QA·운영 백업 드라이런·운영 배포 결과를 모은다. 직전 기록은 [v1.13.0](../workthrough/2026-11-02-save-safety-fx.md) |
 
@@ -32,7 +32,8 @@ v1.13.0까지 누적된 오프라인 양방향 동기화(Dexie/outbox/conflict/q
 | Phase 2 | 백엔드 다이어트(순 `-27,115` LOC), 미디어 파이프라인(EXIF 제거·HEIC→WebP·400/1200px 썸네일·ETag/304·삭제 GC), 경량 검색, v2 핵심 API(태그·보관위치·생산자·위시리스트·비보유 시음·캘린더·향미 프로필·인사이트·일괄 편집) | `35edcda` (pytest 1,004 passed, branch 90.90%) |
 | Phase 3 | 멀티 프로바이더 AI(OpenAI·Gemini·Claude·Claude Extra, env+DB 암호화 키) & AI 기능 4종(라벨+영수증 원샷 OCR·셀러 소믈리에·경량 검색+AI 시세·향미/5축 추천) | `aab60ba` (pytest AI 11/11, ruff, ty) |
 | Phase 4·5 | Tailwind v4·Radix UI·React Router v7·Recharts·Lucide·`openapi-typescript`·TanStack Query 영속 캐시, Cellar Dark & Tasting Paper Light, 4+1 IA, 6개 페이지·4개 드로어·`Cmd+K` | `17f06fa` (순 `-41,378` LOC, Vitest 247 passed, 모든 커버리지 항목 >=80%, Vite+PWA 빌드) |
-| Phase 6 | `2.0.0` 버전 일치, Docker 이미지 빌드(`sooljang-api:2.0.0`/`sooljang-web:2.0.0`), 전체 pytest(1,015 passed, branch 90%), 헤드리스 Chrome 실브라우저 QA(6개 화면·데스크톱/모바일·다크/라이트 0 errors), 운영 실데이터 격리 마이그레이션 드라이런, PR 머지 및 운영 배포 | 진행 중 |
+| Phase 6 | `2.0.0` 버전 일치, Docker 이미지 빌드(`sooljang-api:2.0.0`/`sooljang-web:2.0.0`), 전체 pytest(1,015 passed, branch 90%), 헤드리스 Chrome 실브라우저 QA(6개 화면·데스크톱/모바일·다크/라이트 0 errors), 운영 실데이터 격리 마이그레이션 드라이런, PR 머지 및 운영 배포 | 완료 (`7646e2a`, PR #203·#204) |
+| v2.0.1 보완 | `google-genai 3.6.1`, OpenAI Responses API·Gemini Interactions API·Claude 5.5 호환, 실시간 Models API 조회·직접 입력 UI, 호스트 env 키 5종 자동 주입, 야간 백업 타이머 활성 및 v1 이슈(`#142`·`#143`) 정리 | 완료 (`2be7167`, PR #205, `v2.0.1` 운영 반영) |
 
 ### 2026-11-02 저장 안전·화면 후속·외화 구매 수정 (v1.13.0)
 
