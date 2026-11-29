@@ -48,7 +48,7 @@ async def test_generate_json_openai_with_vision(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(ai_providers, "AsyncOpenAI", FakeOpenAI)
     resp = await generate_json(
         provider=ProviderKind.OPENAI,
-        api_key="synthetic-openai-token",
+        api_key="synthetic-openai-token",  # scan-secrets-allow
         model="gpt-4o-mini",
         system_prompt="sys",
         user_prompt="user",
@@ -75,7 +75,7 @@ async def test_generate_json_gemini_with_vision(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(ai_providers.genai, "Client", FakeClient)
     resp = await generate_json(
         provider=ProviderKind.GEMINI,
-        api_key="synthetic-gemini-token",
+        api_key="synthetic-gemini-token",  # scan-secrets-allow
         model="gemini-2.5-flash",
         system_prompt="sys",
         user_prompt="hello",
@@ -102,7 +102,10 @@ async def test_generate_json_claude_and_claude_extra(
             return None
 
     monkeypatch.setattr(ai_providers, "AsyncAnthropic", FakeAnthropic)
-    model = await ping_ai_provider(provider=provider, api_key="synthetic-claude-token")
+    model = await ping_ai_provider(
+        provider=provider,
+        api_key="synthetic-claude-token",  # scan-secrets-allow
+    )
     assert "claude" in model
 
 
@@ -117,7 +120,7 @@ async def test_generate_json_rejects_empty_key_and_search_provider() -> None:
     with pytest.raises(AiProviderError, match="지원하지 않는"):
         await generate_json(
             provider=ProviderKind.BRAVE,
-            api_key="synthetic-key",
+            api_key="synthetic-key",  # scan-secrets-allow
             system_prompt="s",
             user_prompt="u",
         )

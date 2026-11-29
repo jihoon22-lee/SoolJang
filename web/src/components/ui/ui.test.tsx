@@ -1,0 +1,154 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { ConfirmDialog, Drawer, Modal } from "./ModalDrawer";
+import {
+  Badge,
+  BottleVisual,
+  Button,
+  Card,
+  EmptyState,
+  FieldLabel,
+  Input,
+  Rating10Picker,
+  SelectField,
+  Skeleton,
+  Textarea,
+} from "./primitives";
+import { ToastProvider, useToast } from "./Toast";
+
+function ToastHarness() {
+  const toast = useToast();
+  return (
+    <div>
+      <button type="button" onClick={() => toast.success("저장 완료")}>
+        성공
+      </button>
+      <button type="button" onClick={() => toast.error("오류 발생")}>
+        오류
+      </button>
+      <button type="button" onClick={() => toast.push("안내 메시지")}>
+        안내
+      </button>
+    </div>
+  );
+}
+
+function PickerHarness() {
+  const [score, setScore] = useState<number | null>(null);
+  return <Rating10Picker value={score} onChange={setScore} />;
+}
+
+function Bomb(): never {
+  throw new Error("boom-render");
+}
+
+describe("UI primitives, Toast, ModalDrawer, ErrorBoundary", () => {
+  it("renders base primitives and handles Rating10Picker interactions", () => {
+    render(
+      <Card>
+        <FieldLabel htmlFor="i1" hint="선택">
+          라벨
+        </FieldLabel>
+        <Input id="i1" placeholder="입력" />
+        <Textarea placeholder="메모" />
+        <SelectField aria-label="선택">
+          <option value="a">A</option>
+        </SelectField>
+        <Button variant="primary" loading>
+          로딩중
+        </Button>
+        <Button variant="danger">삭제</Button>
+        <Badge tone="accent">위스키</Badge>
+        <Badge tone="success">보유</Badge>
+        <Badge tone="warn">주의</Badge>
+        <Badge tone="danger">위험</Badge>
+        <Skeleton className="h-4" />
+        <EmptyState title="비어 있음" description="설명" action={<Button>추가</Button>} />
+        <PickerHarness />
+      </Card>,
+    );
+
+    expect(screen.getByText("미평가")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "8" }));
+    expect(screen.getByText("8 / 10")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "초기화" }));
+    expect(screen.getByText("미평가")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "0" }));
+    expect(screen.getByText("0 / 10")).toBeInTheDocument();
+    // Clicking active score toggles back to null
+    fireEvent.click(screen.getByRole("button", { name: "0" }));
+    expect(screen.getByText("미평가")).toBeInTheDocument();
+  });
+
+  it("renders BottleVisual with photo or category silhouette + fill ratio gauge", () => {
+    const { rerender } = render(
+      <BottleVisual attachmentId="att-1" categoryPath={["위스키"]} fillRatio={0.6} alt="맥캘란" />,
+    );
+    const img = screen.getByRole("img", { name: "맥캘란" });
+    expect(img.getAttribute("src")).toContain("/api/v1/attachments/att-1/content?size=thumb");
+
+    rerender(<BottleVisual attachmentId={null} categoryPath={["와인"]} alt="와인병" size="lg" />);
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("shows and dismisses toasts", () => {
+    render(
+      <ToastProvider>
+        <ToastHarness />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByText("성공"));
+    fireEvent.click(screen.getByText("오류"));
+    fireEvent.click(screen.getByText("안내"));
+    expect(screen.getByText("저장 완료")).toBeInTheDocument();
+    expect(screen.getByText("오류 발생")).toBeInTheDocument();
+    expect(screen.getByText("안내 메시지")).toBeInTheDocument();
+
+    const closeBtns = screen.getAllByLabelText("닫기");
+    if (closeBtns[0]) fireEvent.click(closeBtns[0]);
+    expect(screen.queryByText("저장 완료")).toBeNull();
+  });
+
+  it("renders Modal, Drawer, and ConfirmDialog and triggers callbacks", () => {
+    const onConfirm = vi.fn();
+    const { rerender } = render(
+      <Modal open onOpenChange={vi.fn()} title="모달 제목" description="설명">
+        <p>모달 본문</p>
+      </Modal>,
+    );
+    expect(screen.getByText("모달 본문")).toBeInTheDocument();
+
+    rerender(
+      <Drawer open onOpenChange={vi.fn()} title="드로어 제목" description="드로어 설명">
+        <p>드로어 본문</p>
+      </Drawer>,
+    );
+    expect(screen.getByText("드로어 본문")).toBeInTheDocument();
+
+    rerender(
+      <ConfirmDialog
+        open
+        onOpenChange={vi.fn()}
+        title="삭제 확인"
+        description="정말 삭제할까요?"
+        onConfirm={onConfirm}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("catches render errors in ErrorBoundary", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(
+      <ErrorBoundary>
+        <Bomb />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText("잠시 문제가 생겼습니다")).toBeInTheDocument();
+    expect(screen.getByText("boom-render")).toBeInTheDocument();
+    spy.mockRestore();
+  });
+});

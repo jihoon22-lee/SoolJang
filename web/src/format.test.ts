@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  categoryAccentOf,
   formatAbv,
   formatBottleStatus,
   formatCategoryPath,
@@ -69,11 +70,10 @@ describe("formatAbv", () => {
 });
 
 describe("formatRating", () => {
-  it("6점 만점을 함께 보여준다", () => {
-    // 레거시 실측이 0.5 단위 6점 만점이었다. 5점으로 오해하면 값이 낮아 보인다.
-    expect(MAX_RATING).toBe(6);
-    expect(formatRating("4.5")).toBe("4.5 / 6");
-    expect(formatRating("6.0")).toBe("6 / 6");
+  it("10점 만점을 함께 보여준다", () => {
+    expect(MAX_RATING).toBe(10);
+    expect(formatRating("8.5")).toBe("8.5 / 10");
+    expect(formatRating(10)).toBe("10 / 10");
   });
 
   it("없으면 대시로 표시한다", () => {
@@ -157,5 +157,23 @@ describe("todayLocal", () => {
     // 실행 환경 시간대와 상관없이 그 지역 날짜를 돌려줘야 한다.
     expect(todayLocal(new Date(2026, 9, 5, 0, 30))).toBe("2026-10-05");
     expect(todayLocal(new Date(2026, 0, 1, 23, 59))).toBe("2026-01-01");
+  });
+});
+
+describe("categoryAccentOf", () => {
+  it("주종 경로에 맞는 액센트 키를 반환한다", () => {
+    expect(categoryAccentOf(["위스키", "싱글몰트"])).toBe("whisky");
+    expect(categoryAccentOf(["와인", "레드"])).toBe("wine");
+    expect(categoryAccentOf(["사케", "준마이"])).toBe("sake");
+    expect(categoryAccentOf(["맥주", "IPA"])).toBe("beer");
+    expect(categoryAccentOf(["전통주", "막걸리"])).toBe("traditional");
+    expect(categoryAccentOf(["기타"])).toBe("spirits");
+    expect(categoryAccentOf(null)).toBe("spirits");
+    expect(formatAbv("bad")).toBe("—");
+    expect(formatRating("bad")).toBe("—");
+    expect(formatPercent("bad")).toBe("—");
+    expect(formatDays("bad")).toBe("—");
+    expect(formatValueForMoney("bad")).toBe("—");
+    expect(formatVendorKind("mystery")).toBe("mystery");
   });
 });

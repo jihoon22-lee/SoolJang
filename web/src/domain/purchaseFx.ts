@@ -6,7 +6,7 @@
  * `tests/fixtures/purchase_fx_cases.json` 경계값으로 대조한다.
  */
 import Decimal from "decimal.js";
-import type { Purchase } from "@/api/types";
+import type { PurchaseItem as Purchase } from "@/api/client";
 
 /** 해외 구매에 자주 쓰는 통화. */
 export const FOREIGN_CURRENCIES = ["USD", "JPY", "EUR", "GBP", "CNY", "HKD", "TWD", "SGD", "AUD"];

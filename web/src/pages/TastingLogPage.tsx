@@ -1,0 +1,268 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarDays, ChevronLeft, ChevronRight, GlassWater, Plus, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link } from "react-router";
+import { ApiError, api } from "@/api/client";
+import {
+  Badge,
+  BottleVisual,
+  Button,
+  Card,
+  EmptyState,
+  Skeleton,
+} from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/Toast";
+import { formatRating } from "@/format";
+
+function monthString(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function shiftMonth(ym: string, delta: number): string {
+  const [yStr, mStr] = ym.split("-");
+  const d = new Date(Number(yStr), Number(mStr) - 1 + delta, 1);
+  return monthString(d);
+}
+
+export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+
+  const [month, setMonth] = useState(() => monthString(new Date()));
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+
+  const calendarQuery = useQuery({
+    queryKey: ["tastings", "calendar", month],
+    queryFn: () => api.tastingCalendar(month),
+  });
+
+  const tastingsQuery = useQuery({
+    queryKey: ["tastings", "list", selectedDay],
+    queryFn: () =>
+      api.listTastings({
+        tasted_on_min: selectedDay ?? undefined,
+        tasted_on_max: selectedDay ?? undefined,
+        limit: 50,
+      }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.deleteTasting(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tastings"] });
+      qc.invalidateQueries({ queryKey: ["stats"] });
+      toast.success("시음 기록을 삭제했습니다");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "삭제 실패"),
+  });
+
+  const calendarCells = useMemo(() => {
+    const [yStr, mStr] = month.split("-");
+    const year = Number(yStr);
+    const mon = Number(mStr) - 1;
+    const firstWeekday = new Date(year, mon, 1).getDay();
+    const daysInMonth = new Date(year, mon + 1, 0).getDate();
+    const byDate = new Map((calendarQuery.data ?? []).map((d) => [d.date, d]));
+
+    const cells: {
+      key: string;
+      date: string | null;
+      day: number | null;
+      count: number;
+      pouredMl: number;
+    }[] = [];
+    for (let i = 0; i < firstWeekday; i++) {
+      cells.push({ key: `pad-${month}-${i}`, date: null, day: null, count: 0, pouredMl: 0 });
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = `${month}-${String(day).padStart(2, "0")}`;
+      const hit = byDate.get(iso);
+      cells.push({
+        key: iso,
+        date: iso,
+        day,
+        count: hit?.count ?? 0,
+        pouredMl: hit?.total_poured_ml ?? 0,
+      });
+    }
+    return cells;
+  }, [month, calendarQuery.data]);
+
+  const items = tastingsQuery.data?.items ?? [];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold">시음 노트</h1>
+          <p className="text-xs text-[var(--ink-muted)]">
+            월별 음주 캘린더와 향미 기록을 한눈에 돌아봅니다
+          </p>
+        </div>
+        <Button variant="primary" size="sm" onClick={onOpenQuickPour}>
+          <Plus className="h-4 w-4" />한 잔 기록
+        </Button>
+      </div>
+
+      {/* Monthly Heatmap Calendar */}
+      <Card className="p-4 sm:p-5">
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-[var(--accent)]" />
+            <h2 className="font-display text-base font-bold">{month} 음주 캘린더</h2>
+          </div>
+          <div className="flex items-center gap-1">
+            {selectedDay && (
+              <Button size="sm" variant="ghost" onClick={() => setSelectedDay(null)}>
+                {selectedDay} 필터 해제
+              </Button>
+            )}
+            <button
+              type="button"
+              aria-label="이전 달"
+              onClick={() => setMonth((m) => shiftMonth(m, -1))}
+              className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="다음 달"
+              onClick={() => setMonth((m) => shiftMonth(m, 1))}
+              className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] text-[var(--ink-muted)]">
+          {["일", "월", "화", "수", "목", "금", "토"].map((d) => (
+            <div key={d} className="py-1 font-medium">
+              {d}
+            </div>
+          ))}
+          {calendarCells.map((cell) => {
+            if (!cell.date || cell.day === null) {
+              return <div key={cell.key} className="h-10" />;
+            }
+            const active = selectedDay === cell.date;
+            const intensity =
+              cell.count === 0
+                ? "bg-[var(--surface-raised)]/40 text-[var(--ink-muted)]"
+                : cell.count === 1
+                  ? "bg-[var(--accent)]/25 text-[var(--ink)] font-semibold"
+                  : "bg-[var(--accent)] text-[var(--accent-ink)] font-bold";
+            return (
+              <button
+                key={cell.date}
+                type="button"
+                onClick={() => setSelectedDay((prev) => (prev === cell.date ? null : cell.date))}
+                className={`tabular-nums flex h-10 flex-col items-center justify-center rounded-xl border text-xs transition-all ${intensity} ${
+                  active ? "border-[var(--ink)] ring-2 ring-[var(--accent)]" : "border-transparent"
+                }`}
+              >
+                <span>{cell.day}</span>
+                {cell.count > 0 && <span className="text-[9px] leading-none">{cell.count}잔</span>}
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* Tasting Diary Feed */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-lg font-bold">
+            {selectedDay ? `${selectedDay} 시음 기록` : "전체 시음 타임라인"}
+          </h2>
+          <span className="text-xs text-[var(--ink-muted)]">{items.length}건</span>
+        </div>
+
+        {tastingsQuery.isLoading ? (
+          <div className="space-y-3">
+            {[0, 1, 2].map((k) => (
+              <Skeleton key={k} className="h-28" />
+            ))}
+          </div>
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={<GlassWater className="h-8 w-8" />}
+            title="표시할 시음 기록이 없습니다"
+            description="오늘 마신 한 잔의 향과 여운을 남겨보세요."
+            action={
+              <Button variant="primary" size="sm" onClick={onOpenQuickPour}>
+                첫 시음 기록하기
+              </Button>
+            }
+          />
+        ) : (
+          <div className="space-y-3">
+            {items.map((t) => (
+              <Card key={t.id} className="flex items-start gap-3.5 p-4">
+                <Link to={`/cellar/${t.product_id}`} className="shrink-0">
+                  <BottleVisual
+                    attachmentId={t.photo_attachment_id ?? t.cover_attachment_id}
+                    categoryPath={t.category_path}
+                    alt={t.product_name}
+                    size="sm"
+                  />
+                </Link>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <Link
+                        to={`/cellar/${t.product_id}`}
+                        className="font-display text-base font-bold hover:text-[var(--accent)]"
+                      >
+                        {t.product_name}
+                      </Link>
+                      <p className="tabular-nums text-xs text-[var(--ink-muted)]">
+                        {t.tasted_on}
+                        {t.poured_ml ? ` · ${t.poured_ml}ml` : ""}
+                        {t.place ? ` · ${t.place}` : ""}
+                        {t.companions ? ` · ${t.companions}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!t.bottle_id && <Badge tone="accent">바/비보유</Badge>}
+                      <span className="tabular-nums text-sm font-bold text-[var(--accent)]">
+                        {formatRating(t.rating)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="시음 삭제"
+                        onClick={() => deleteMutation.mutate(t.id)}
+                        className="rounded p-1 text-[var(--ink-muted)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {t.note && <p className="text-sm leading-relaxed">{t.note}</p>}
+                  {(t.nose || t.palate || t.finish) && (
+                    <p className="text-xs text-[var(--ink-muted)]">
+                      {t.nose ? `향: ${t.nose} ` : ""}
+                      {t.palate ? `· 맛: ${t.palate} ` : ""}
+                      {t.finish ? `· 여운: ${t.finish}` : ""}
+                    </p>
+                  )}
+                  {(t.flavor_tags?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {(t.flavor_tags ?? []).map((tag) => (
+                        <Badge key={tag} tone="accent">
+                          #{tag}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
