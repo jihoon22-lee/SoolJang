@@ -9,13 +9,13 @@
 
 | 항목 | 값 |
 |---|---|
-| 최종 갱신 | 2026-11-29 — v2.0.0 전면 리뉴얼 구현·검증·운영 배포 준비 |
+| 최종 갱신 | 2026-11-29 — v2.0.0 운영 배포(10:25 KST) 및 작업 정리 완료 |
 | 목표 | 술장(SoolJang) v2.0 전면 리뉴얼 — 기존 실데이터 100% 무손실 이관, 10점 평점·실구매가 기준 100ml 지표·단일 진실 원천(TanStack Query 영속 캐시)·멀티 프로바이더 AI 4종(OpenAI·Gemini·Claude·Claude Extra)·Tailwind v4/Radix UI 4+1 반응형 디자인·운영 인프라 강화 후 v2.0.0 운영 배포 |
-| 브랜치·기준 | `main` (`c1524d1`, v1.13.0)에서 `feature/v2-renewal` 단일 마일스톤 브랜치로 Phase 0~6 순차 커밋 → PR 머지(`--merge`) → `v2.0.0` 태그 및 운영 전환 |
-| 버전·운영 | 패키지 `2.0.0`, schema `0022_v2_renewal` (44→21개 ORM 테이블 + `alembic_version`). 운영 백업 격리 복원 드라이런 통과(제품 410·규격 419·구매 440·병 1,206·시음 25·위시 1·암호화 AI/검색 키 2종 복호화 확인) |
+| 브랜치·기준 | `main` (`c1524d1`, v1.13.0) → PR [#203](https://github.com/jihoon22-lee/SoolJang/pull/203) 병합(`7646e2a`, CI 15/15 통과) → `v2.0.0` 태그 및 운영 전환 완료 |
+| 버전·운영 | 패키지·태그·운영 모두 **2.0.0** / `7646e2a`, schema **`0022_v2_renewal`** (44→21개 ORM 테이블 + `alembic_version`). `sooljang-api-1`/`sooljang-web-1`/`sooljang-db-1` 모두 healthy, `db:5432` 호스트 노출 제거, Tailscale HTTPS(`https://main.tail30f401.ts.net:8080/`) 200 OK 확인 |
 | 승인 | 2026-11-28~29 사용자: v2.0 전면 리뉴얼 계획 11개 결정 확정 및 운영 배포·작업 정리까지 일괄 진행 승인 |
-| 진행 | Phase 0 운영 인프라·보안(`3865edf`), Phase 1 v2.0 스키마·무손실 마이그레이션(`2ca29f1`), Phase 2 백엔드 다이어트·핵심 API(`35edcda`), Phase 3 멀티 프로바이더 AI 4종(`aab60ba`), Phase 4·5 프론트엔드 v2.0 디자인 시스템·6개 화면·4개 드로어·테스트(`17f06fa`), Phase 6 v2.0.0 버전·Docker 빌드·실브라우저 QA·운영 백업 드라이런 완료 → PR 머지 및 운영 배포 진행 |
-| 다음 작업 | PR CI 통과·머지 → `v2.0.0` 태그 → 운영 `v2.0.0` 안전 전환 및 실배포 헬스 검증 → workthrough 최종 배포 기록 갱신 |
+| 진행 | Phase 0(`3865edf`)·Phase 1(`2ca29f1`)·Phase 2(`35edcda`)·Phase 3(`aab60ba`)·Phase 4·5(`17f06fa`)·Phase 6(`9a3804c`, `6ec5c42`) 모두 PR #203으로 병합(`7646e2a`), 2026-11-29 10:25 KST 운영 무손실 전환 및 사후 검증 완료 |
+| 다음 작업 | 없음. 선택 사항: 호스트 systemd에 무중단 야간 백업 타이머(`deploy/sooljang-backup.{service,timer}`) 등록 및 호스트 AI env 키(`OPENAI_API_KEY`/`GEMINI_API_KEY`/`CLAUDE_API_KEY`/`CLAUDE_EXTRA_API_KEY`) 또는 설정 UI에서 추가 키 등록 |
 | 이연 유지 | v1의 크롤러·가격 감시·웹 푸시·양방향 IndexedDB 동기화·QR/재고실사·다중 사용자 공유는 v2.0 설계 결정으로 공식 폐기(위시리스트·바코드·경량 검색+AI 시세 보조로 대체). `vite-plugin-pwa` 경유 dev 감사 경보(`glob`/`minimatch` moderate)는 업스트림 갱신 시 반영 |
 | 증거 | [v2.0.0 전면 리뉴얼 기록](../workthrough/2026-11-29-v2-renewal.md)에 Phase 0~6 변경·검증·실브라우저 QA·운영 백업 드라이런·운영 배포 결과를 모은다. 직전 기록은 [v1.13.0](../workthrough/2026-11-02-save-safety-fx.md) |
 
