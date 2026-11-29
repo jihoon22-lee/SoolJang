@@ -27,7 +27,7 @@ export function HomePage({
 
   const openBottlesQuery = useQuery({
     queryKey: ["bottles", "drinkable", "open"],
-    queryFn: () => api.listDrinkableBottles({ open_only: true, limit: 12 }),
+    queryFn: () => api.listDrinkableBottles({ status: "open" }),
   });
 
   const recentTastingsQuery = useQuery({

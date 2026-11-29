@@ -9,17 +9,30 @@
 
 | 항목 | 값 |
 |---|---|
-| 최종 갱신 | 2026-11-02 — v1.13.0 운영 배포(12:35 KST)와 기록 |
-| 목표 | 저장이 확정된 기록은 끝난 것으로 보이고, 다른 탭·응답 유실에도 같은 기록을 두 번 만들지 않는다. v1.12.0에서 이연한 화면 후속과 외화 구매 수정까지 1.13.0으로 운영에 배포 |
-| 브랜치·기준 | main `ee7564d`(v1.12.0 배포 기록 병합)에서 PR-A `feature/save-safety` → PR-B `feature/screen-followups` → PR-C `feature/purchase-fx-edit` → PR-D 의존성 → 버전·Release·배포. 세 PR이 `ProductDetail.tsx`·`drafts.ts`를 함께 고쳐 순서대로 병합한다 |
-| 버전·운영 | 패키지·정식 Release·운영 모두 1.13.0 / `c1524d1`, schema 0021(migration 없음). 1.13.0은 MINOR(외화 구매 수정 기능과 API 검증 변경) |
-| 승인 | 2026-11-02 사용자: 제안한 다음 묶음에 외화 구매 수정을 넣고 운영 배포까지 모두 진행하도록 명시적으로 요청 |
-| 진행 | PR-A 저장 안전(SF01~SF04) 병합(`41ecb26`)·PR-B 화면 후속(SF05~SF07) 병합(`c49c257`)·PR-C 외화 구매 수정(SF08·SF09) 병합(`04a6d9d`)·PR-D 웹 개발 의존성(SF10) 병합(`7570cf6`)·버전 PR #200 병합(`c1524d1`), 모두 CI 통과. v1.13.0 태그·Release 뒤 2026-11-02 12:34:41~12:35:27 KST 운영 전환. SF01~SF11 수용 |
-| 다음 작업 | 없음. 다음 묶음은 아래 이연 유지 항목에서 사용자와 정한다 |
-| 이연 유지 | 국내 가격 출처 수용 #142, 실기기 푸시 #143, 오류 표시 공용화(`errorProps`)·StatusViews 재시도 정리(R6). v1.12.0·리뷰 후속의 나머지 이연(R1 탭 수명 요청 키, 외화 정합성·수정 폼 외화 입력, U1~U6 검토 이연 6건)은 v1.13.0 묶음(§2)에서 처리했다. 웹 빌드 경로 개발 의존성 경보 #14(deepmerge)·#16(minimatch)과 npm audit의 glob은 workbox-build가 범위를 올리면 따라간다(D277). 새로 본 것(기존 동작, 이번 범위 밖): 상세 시음 이력의 선택 시음 조회가 동기화 전 404를 기본 재시도(약 7초)한 뒤 동기화가 끝나면 다시 읽는다. 저장 직후 동기화 전에 구매 수정 폼을 다시 열면 기기 미러의 이전 값으로 열린다. 정가 공란 구매를 고치면 이력에 "병당 정가 없음 → 0원"이 남는다(D211상 같은 0원) |
-| 증거 | [v1.13.0 저장 안전·외화 구매 수정](../workthrough/2026-11-02-save-safety-fx.md)에 PR별 변경·실행 증거·검토·버전·배포를 모은다. 직전 수용은 [v1.12.0 간결한 화면](../workthrough/2026-11-01-ux-concise.md)·[v1.11.1](../workthrough/2026-10-23-v1111-release.md) |
+| 최종 갱신 | 2026-11-29 — v2.0.0 전면 리뉴얼 구현·검증·운영 배포 준비 |
+| 목표 | 술장(SoolJang) v2.0 전면 리뉴얼 — 기존 실데이터 100% 무손실 이관, 10점 평점·실구매가 기준 100ml 지표·단일 진실 원천(TanStack Query 영속 캐시)·멀티 프로바이더 AI 4종(OpenAI·Gemini·Claude·Claude Extra)·Tailwind v4/Radix UI 4+1 반응형 디자인·운영 인프라 강화 후 v2.0.0 운영 배포 |
+| 브랜치·기준 | `main` (`c1524d1`, v1.13.0)에서 `feature/v2-renewal` 단일 마일스톤 브랜치로 Phase 0~6 순차 커밋 → PR 머지(`--merge`) → `v2.0.0` 태그 및 운영 전환 |
+| 버전·운영 | 패키지 `2.0.0`, schema `0022_v2_renewal` (44→21개 ORM 테이블 + `alembic_version`). 운영 백업 격리 복원 드라이런 통과(제품 410·규격 419·구매 440·병 1,206·시음 25·위시 1·암호화 AI/검색 키 2종 복호화 확인) |
+| 승인 | 2026-11-28~29 사용자: v2.0 전면 리뉴얼 계획 11개 결정 확정 및 운영 배포·작업 정리까지 일괄 진행 승인 |
+| 진행 | Phase 0 운영 인프라·보안(`3865edf`), Phase 1 v2.0 스키마·무손실 마이그레이션(`2ca29f1`), Phase 2 백엔드 다이어트·핵심 API(`35edcda`), Phase 3 멀티 프로바이더 AI 4종(`aab60ba`), Phase 4·5 프론트엔드 v2.0 디자인 시스템·6개 화면·4개 드로어·테스트(`17f06fa`), Phase 6 v2.0.0 버전·Docker 빌드·실브라우저 QA·운영 백업 드라이런 완료 → PR 머지 및 운영 배포 진행 |
+| 다음 작업 | PR CI 통과·머지 → `v2.0.0` 태그 → 운영 `v2.0.0` 안전 전환 및 실배포 헬스 검증 → workthrough 최종 배포 기록 갱신 |
+| 이연 유지 | v1의 크롤러·가격 감시·웹 푸시·양방향 IndexedDB 동기화·QR/재고실사·다중 사용자 공유는 v2.0 설계 결정으로 공식 폐기(위시리스트·바코드·경량 검색+AI 시세 보조로 대체). `vite-plugin-pwa` 경유 dev 감사 경보(`glob`/`minimatch` moderate)는 업스트림 갱신 시 반영 |
+| 증거 | [v2.0.0 전면 리뉴얼 기록](../workthrough/2026-11-29-v2-renewal.md)에 Phase 0~6 변경·검증·실브라우저 QA·운영 백업 드라이런·운영 배포 결과를 모은다. 직전 기록은 [v1.13.0](../workthrough/2026-11-02-save-safety-fx.md) |
 
 ## 2. 작업 묶음
+
+### 2026-11-29 술장 v2.0 전면 리뉴얼 (v2.0.0)
+
+v1.13.0까지 누적된 오프라인 양방향 동기화(Dexie/outbox/conflict/quarantine), 취약한 CSS 크롤러·가격 감시 워커·웹 푸시, 44개 테이블의 과잉 복잡도를 정리하고, 개인 주류 컬렉션 기록·감상·분석에 집중한 v2.0으로 전면 개편했다.
+
+| 단계 | 범위 | 검증·커밋 |
+|---|---|---|
+| Phase 0 | 운영 인프라·보안(Nginx 동적 DNS, Docker 리소스/로그 제한, `db` 호스트 포트 제거, 구조화 JSON 로깅·`request_id`, `MultiFernet` 키 로테이션, Webhook 경보, 무중단 야간 백업 스크립트·systemd unit) | `3865edf` (28 tests, `docker compose config`, ruff, secret scan) |
+| Phase 1 | v2.0 21개 테이블 ORM·`0022_v2_renewal` 무손실 마이그레이션(6점→10점, 선물 NULL→0·비선물 NULL 보존, 보관 위치·위시리스트·대표 사진·암호화 키 이관)·`metrics.py`·`flavor_taxonomy.py` | `2ca29f1` (`alembic upgrade/downgrade/upgrade/check` 0 drift) |
+| Phase 2 | 백엔드 다이어트(순 `-27,115` LOC), 미디어 파이프라인(EXIF 제거·HEIC→WebP·400/1200px 썸네일·ETag/304·삭제 GC), 경량 검색, v2 핵심 API(태그·보관위치·생산자·위시리스트·비보유 시음·캘린더·향미 프로필·인사이트·일괄 편집) | `35edcda` (pytest 1,004 passed, branch 90.90%) |
+| Phase 3 | 멀티 프로바이더 AI(OpenAI·Gemini·Claude·Claude Extra, env+DB 암호화 키) & AI 기능 4종(라벨+영수증 원샷 OCR·셀러 소믈리에·경량 검색+AI 시세·향미/5축 추천) | `aab60ba` (pytest AI 11/11, ruff, ty) |
+| Phase 4·5 | Tailwind v4·Radix UI·React Router v7·Recharts·Lucide·`openapi-typescript`·TanStack Query 영속 캐시, Cellar Dark & Tasting Paper Light, 4+1 IA, 6개 페이지·4개 드로어·`Cmd+K` | `17f06fa` (순 `-41,378` LOC, Vitest 247 passed, 모든 커버리지 항목 >=80%, Vite+PWA 빌드) |
+| Phase 6 | `2.0.0` 버전 일치, Docker 이미지 빌드(`sooljang-api:2.0.0`/`sooljang-web:2.0.0`), 전체 pytest(1,015 passed, branch 90%), 헤드리스 Chrome 실브라우저 QA(6개 화면·데스크톱/모바일·다크/라이트 0 errors), 운영 실데이터 격리 마이그레이션 드라이런, PR 머지 및 운영 배포 | 진행 중 |
 
 ### 2026-11-02 저장 안전·화면 후속·외화 구매 수정 (v1.13.0)
 

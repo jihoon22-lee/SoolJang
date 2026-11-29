@@ -190,6 +190,9 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
             value={model}
             onChange={(e) => setModel(e.target.value)}
           >
+            {model && !(status.recommended_models ?? []).includes(model) && (
+              <option value={model}>{model} (현재 설정)</option>
+            )}
             {(status.recommended_models ?? []).map((m) => (
               <option key={m} value={m}>
                 {m}
