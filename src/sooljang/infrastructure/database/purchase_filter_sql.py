@@ -1,4 +1,6 @@
-"""검색 가격의 구매 모집단 M. 제품 전체 지표·SKU 원가와 분리해 계산한다."""
+"""검색 가격의 구매 모집단 M (v2.0: NULL 제외, 실구매가 100ml 기준)."""
+
+from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
@@ -23,6 +25,7 @@ PRICE_FIELDS = (
     "avg_paid_price",
     "price_per_100ml",
     "price_per_100ml_paid",
+    "price_per_100ml_list",
     "discount_rate",
 )
 
@@ -48,7 +51,6 @@ class PurchaseScope:
 
 
 def matching_price_metrics_query(user_id: uuid.UUID, scope: PurchaseScope) -> Select[Any]:
-    """같은 구매 건에 조건을 결합하고 재고는 그 구매가 속한 SKU를 한정한다."""
     conditions = []
     if scope.volume_ml is not None:
         conditions.append(Sku.volume_ml == scope.volume_ml)
@@ -58,6 +60,7 @@ def matching_price_metrics_query(user_id: uuid.UUID, scope: PurchaseScope) -> Se
         conditions.append(Purchase.purchased_on >= scope.purchased_on_min)
     if scope.purchased_on_max is not None:
         conditions.append(Purchase.purchased_on <= scope.purchased_on_max)
+
     prices = (
         product_price_metrics_query(user_id, by_sku=True)
         .where(*conditions)
@@ -73,7 +76,14 @@ def matching_price_metrics_query(user_id: uuid.UUID, scope: PurchaseScope) -> Se
             Sku.product_id.label("product_id"),
             *[
                 func.coalesce(prices.c[name], literal(0)).label(name)
-                for name in ("purchased_count", "total_volume_ml")
+                for name in (
+                    "purchased_count",
+                    "priced_quantity",
+                    "paid_quantity",
+                    "total_volume_ml",
+                    "paid_volume",
+                    "list_volume",
+                )
             ],
             *[
                 prices.c[name]
@@ -104,23 +114,29 @@ def matching_price_metrics_query(user_id: uuid.UUID, scope: PurchaseScope) -> Se
     if scope.requires_purchase:
         eligible = eligible.where(prices.c.purchased_count > 0)
     if scope.in_stock is True:
-        # 남은 병이 있는 SKU의 과거 조건 일치 구매도 prices에 그대로 포함한다.
         eligible = eligible.where(stock.c.in_stock > 0)
+
     skus = eligible.subquery("matching_skus")
-    quantity = func.sum(skus.c.purchased_count)
-    volume = func.sum(skus.c.total_volume_ml)
+    list_qty = func.sum(skus.c.priced_quantity)
+    paid_qty = func.sum(skus.c.paid_quantity)
+    list_vol = func.sum(skus.c.list_volume)
+    paid_vol = func.sum(skus.c.paid_volume)
     list_total = func.sum(skus.c.list_total)
     paid_total = func.sum(skus.c.paid_total)
+    per_100ml_paid = paid_total * literal(ML_PER_UNIT) / func.nullif(paid_vol, 0)
+    per_100ml_list = list_total * literal(ML_PER_UNIT) / func.nullif(list_vol, 0)
+
     return select(
         skus.c.product_id,
-        quantity.label("purchased_count"),
-        volume.label("total_volume_ml"),
+        func.sum(skus.c.purchased_count).label("purchased_count"),
+        func.sum(skus.c.total_volume_ml).label("total_volume_ml"),
         list_total.label("list_total"),
         paid_total.label("paid_total"),
-        (list_total / func.nullif(quantity, 0)).label("avg_list_price"),
-        (paid_total / func.nullif(quantity, 0)).label("avg_paid_price"),
-        (list_total * literal(ML_PER_UNIT) / func.nullif(volume, 0)).label("price_per_100ml"),
-        (paid_total * literal(ML_PER_UNIT) / func.nullif(volume, 0)).label("price_per_100ml_paid"),
+        (list_total / func.nullif(list_qty, 0)).label("avg_list_price"),
+        (paid_total / func.nullif(paid_qty, 0)).label("avg_paid_price"),
+        per_100ml_paid.label("price_per_100ml"),
+        per_100ml_paid.label("price_per_100ml_paid"),
+        per_100ml_list.label("price_per_100ml_list"),
         (
             literal(1)
             - func.sum(skus.c.discount_paid_total)

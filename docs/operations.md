@@ -22,10 +22,19 @@
 | `SOOLJANG_DATABASE_ECHO` | SQL 쿼리 로깅 | `false` | 아니오 |
 | `SOOLJANG_API_HOST` / `SOOLJANG_API_PORT` | `uv run sooljang-api` 로 직접 띄울 때 바인딩 주소. Docker Compose 는 항상 `8000` 고정(`docker-compose.yml`) | `127.0.0.1` / `8000` | 아니오 |
 | `SOOLJANG_CORS_ORIGINS` | Vite 개발 서버(`npm run dev`, 기본 `:5173`)가 API 를 호출할 때만 필요. 운영은 `web` 컨테이너가 같은 오리진으로 프록시하므로 비워 둔다 | `http://localhost:5173` | 로컬 개발 시에만 |
-| `SOOLJANG_SECRET_KEY` | LLM API 키 등 **DB 에 저장되는 비밀값을 암호화하는 Fernet 마스터 키**. 이 값 자체를 잃어버리면 이미 저장된 비밀값을 전부 다시 입력해야 한다 | `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 로 생성 | **필수** — 없으면 앱이 기동을 거부한다 |
+| `SOOLJANG_SECRET_KEY` | AI/검색 API 키 등 **DB 에 저장되는 비밀값을 암호화하는 Fernet 마스터 키**. 이 값 자체를 잃어버리면 이미 저장된 비밀값을 전부 다시 입력해야 한다 | `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 로 생성 | **필수** — 없으면 앱이 기동을 거부한다 |
+| `SOOLJANG_PREVIOUS_SECRET_KEYS` | `MultiFernet` 키 로테이션용 이전 마스터 키(쉼표 구분). `scripts/rotate-keys.py` 로 재암호화 완료 후 제거한다 | — | 아니오 |
+| `SOOLJANG_LOG_JSON` | 구조화 JSON 로깅 활성화 (`request_id` 포함). 운영 기본값 `true` | `true` | 아니오 |
+| `SOOLJANG_ALERT_WEBHOOK_URL` | 5xx 장애·백업 실패 알림을 보낼 Discord/Slack 호환 Webhook URL | — | 아니오 |
+| `OPENAI_API_KEY` / `GEMINI_API_KEY` / `CLAUDE_API_KEY` / `CLAUDE_EXTRA_API_KEY` | 호스트 환경 변수로 주입하는 멀티 프로바이더 AI 키. DB 암호화 키가 있으면 DB 키가 우선하며, 평문은 API 응답·로그에 절대 노출되지 않는다 | — | 아니오 |
 | `POSTGRES_USER` / `POSTGRES_DB` | Docker Compose `db` 서비스 초기화 값(운영 DB) | `sooljang` | 아니오 (기본값 있음) |
 | `POSTGRES_PASSWORD` | 운영 DB 비밀번호 | — | **필수** — 비우면 `docker compose up` 이 기동을 거부한다 |
-| `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 받아올 GHCR 이미지 태그. 릴리스마다 갱신한다(§4) | `1.10.1` | 아니오 (기본 `local`, 로컬 빌드 이미지를 쓴다는 뜻) |
+| `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.0.0` | 아니오 (기본 `local`) |
+
+**v2.0 운영 자동화 스크립트**:
+- 무중단 야간 백업: `scripts/backup-auto.sh` (`pg_dump --single-transaction` + uploads tar + 보존 기간 정리 + 실패 시 Webhook 알림). systemd 타이머 템플릿은 `deploy/sooljang-backup.service` / `deploy/sooljang-backup.timer`에 있다.
+- 마스터 키 로테이션: `SOOLJANG_PREVIOUS_SECRET_KEYS=<구키> SOOLJANG_SECRET_KEY=<신키> docker compose exec api python scripts/rotate-keys.py`.
+- 기존 업로드 썸네일 일괄 생성: `docker compose exec api python scripts/backfill-thumbnails.py`.
 
 **로그인 후 "설정" 화면에서 관리하는 값**(`.env` 에 넣지 않는다):
 - LLM API 키(라벨 OCR용) — Task 17. 저장 즉시 `SOOLJANG_SECRET_KEY` 로 암호화돼 DB에

@@ -18,7 +18,7 @@ def _seed_product(
     name: str,
     abv: str | None = None,
     vintage: int | None = None,
-    rating: str | None = None,
+    rating: int | None = None,
     country: str | None = None,
     varieties: list[str] | None = None,
     volume_ml: int | None = 700,
@@ -166,12 +166,12 @@ def test_update_product_replaces_varieties(api_client: TestClient, prefix: str) 
 
     response = api_client.patch(
         f"{prefix}/products/{created['id']}",
-        json={"personal_rating": "5.5", "variety_names": ["IPA", "Pale Ale"]},
+        json={"personal_rating": 9, "variety_names": ["IPA", "Pale Ale"]},
     )
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["personal_rating"] == "5.5"
+    assert body["personal_rating"] == 9
     assert body["varieties"] == ["IPA", "Pale Ale"]
 
 
@@ -198,9 +198,9 @@ def test_soft_deleted_product_disappears_from_list(api_client: TestClient, prefi
 
 
 def test_invalid_rating_returns_field_error(api_client: TestClient, prefix: str) -> None:
-    """레거시는 6점 만점이다. 범위를 벗어나면 어느 필드가 문제인지 알려야 한다."""
+    """v2.0은 10점 정수 만점이다. 범위를 벗어나면 어느 필드가 문제인지 알려야 한다."""
     response = api_client.post(
-        f"{prefix}/products", json={"name": "평점 초과", "personal_rating": "7"}
+        f"{prefix}/products", json={"name": "평점 초과", "personal_rating": 11}
     )
 
     assert response.status_code == 422
@@ -258,10 +258,10 @@ def test_filter_by_vintage_range(api_client: TestClient, prefix: str) -> None:
 
 
 def test_filter_by_rating(api_client: TestClient, prefix: str) -> None:
-    _seed_product(api_client, prefix, name="낮은 평점", rating="2.0")
-    _seed_product(api_client, prefix, name="높은 평점", rating="5.5")
+    _seed_product(api_client, prefix, name="낮은 평점", rating=4)
+    _seed_product(api_client, prefix, name="높은 평점", rating=9)
 
-    result = _list(api_client, prefix, rating_min="4")
+    result = _list(api_client, prefix, rating_min="7")
 
     assert [item["name"] for item in result["items"]] == ["높은 평점"]
 
@@ -330,10 +330,10 @@ def test_category_filter_includes_descendants(api_client: TestClient, prefix: st
 
 
 def test_filters_combine_with_and(api_client: TestClient, prefix: str) -> None:
-    _seed_product(api_client, prefix, name="조건 둘 다", abv="46.0", rating="5.0")
-    _seed_product(api_client, prefix, name="도수만", abv="46.0", rating="2.0")
+    _seed_product(api_client, prefix, name="조건 둘 다", abv="46.0", rating=8)
+    _seed_product(api_client, prefix, name="도수만", abv="46.0", rating=3)
 
-    result = _list(api_client, prefix, abv_min="40", rating_min="4")
+    result = _list(api_client, prefix, abv_min="40", rating_min="7")
 
     assert [item["name"] for item in result["items"]] == ["조건 둘 다"]
 

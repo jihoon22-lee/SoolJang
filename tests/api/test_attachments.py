@@ -69,8 +69,10 @@ def test_제품에_라벨_사진을_붙인다(api_client: TestClient, prefix: st
     body = response.json()
     assert body["kind"] == "label"
     assert body["product_id"] == product["id"]
-    assert body["content_type"] == "image/png"
+    assert body["content_type"] == "image/webp"
     assert body["byte_size"] > 0
+    assert body["has_thumb"] is True
+    assert body["etag"] is not None
 
 
 def test_같은_파일을_다시_올리면_기존_첨부를_재사용한다(
@@ -257,16 +259,22 @@ def test_owner_reads_original_image_and_product_metadata_without_storage_paths(
     image = _upload(api_client, prefix, product_id=product["id"])
     response = api_client.get(f"{prefix}/attachments/{image['id']}/content")
     assert response.status_code == 200
-    assert response.content == _minimal_png()
-    assert response.headers["content-type"] == "image/png"
-    assert response.headers["cache-control"] == "private, no-store"
+    assert response.content.startswith(b"RIFF")
+    assert response.headers["content-type"] == "image/webp"
+    assert "max-age=86400" in response.headers["cache-control"]
     assert response.headers["x-content-type-options"] == "nosniff"
     assert "sandbox" in response.headers["content-security-policy"]
-    assert response.headers["content-disposition"] == f'inline; filename="{image["id"]}.png"'
+    assert response.headers["content-disposition"] == f'inline; filename="{image["id"]}.webp"'
+    etag = response.headers["etag"]
+    not_modified = api_client.get(
+        f"{prefix}/attachments/{image['id']}/content", headers={"If-None-Match": etag}
+    )
+    assert not_modified.status_code == 304
+    thumb = api_client.get(f"{prefix}/attachments/{image['id']}/content", params={"size": "thumb"})
+    assert thumb.status_code == 200 and thumb.content.startswith(b"RIFF")
     listed = api_client.get(f"{prefix}/attachments", params={"product_id": product["id"]})
     assert listed.json() == [image]
     assert "storage_path" not in listed.text and "sha256" not in listed.text
-    assert listed.headers["cache-control"] == "private, no-store"
 
 
 def test_attachment_read_requires_authentication_and_rejects_another_logged_in_user(
@@ -358,7 +366,7 @@ def test_bottle_and_tasting_owners_can_read_their_attachments(
     for owner in owners:
         image = _upload(api_client, prefix, **owner)
         response = api_client.get(f"{prefix}/attachments/{image['id']}/content")
-        assert response.status_code == 200 and response.content == _minimal_png()
+        assert response.status_code == 200 and response.content.startswith(b"RIFF")
 
 
 def test_missing_or_changed_disk_file_returns_generic_not_found(
@@ -370,7 +378,7 @@ def test_missing_or_changed_disk_file_returns_generic_not_found(
 
     product = _seed_product(api_client, prefix)
     image = _upload(api_client, prefix, product_id=product["id"])
-    stored = next(Path(get_settings().upload_dir).rglob("*.png"))
+    stored = next(Path(get_settings().upload_dir).rglob("*_med.webp"))
     stored.write_bytes(b"<html>not an image</html>")
     path = f"{prefix}/attachments/{image['id']}/content"
     for _ in range(2):
@@ -378,3 +386,24 @@ def test_missing_or_changed_disk_file_returns_generic_not_found(
         assert response.status_code == 404
         assert str(stored) not in response.text and "not an image" not in response.text
         stored.unlink(missing_ok=True)
+
+
+def test_delete_attachment_clears_cover_and_removes_unused_files(
+    api_client: TestClient, prefix: str
+) -> None:
+    from pathlib import Path
+
+    from sooljang.config import get_settings
+
+    product = _seed_product(api_client, prefix)
+    image = _upload(api_client, prefix, product_id=product["id"])
+    assert (
+        api_client.get(f"{prefix}/products/{product['id']}").json()["cover_attachment_id"]
+        == (image["id"])
+    )
+    assert api_client.delete(f"{prefix}/attachments/{image['id']}").status_code == 204
+    assert api_client.get(f"{prefix}/attachments/{image['id']}/content").status_code == 404
+    assert (
+        api_client.get(f"{prefix}/products/{product['id']}").json()["cover_attachment_id"] is None
+    )
+    assert list(Path(get_settings().upload_dir).rglob("*.webp")) == []

@@ -13,3 +13,8 @@ from sooljang.config import get_settings
 def local_today() -> datetime.date:
     """설정한 시간대(`SOOLJANG_TIMEZONE`, 기본 Asia/Seoul)의 오늘 날짜."""
     return datetime.datetime.now(ZoneInfo(get_settings().timezone)).date()
+
+
+def utc_now() -> datetime.datetime:
+    """현재 UTC 시각."""
+    return datetime.datetime.now(datetime.UTC)

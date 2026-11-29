@@ -1,0 +1,342 @@
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  ReactNode,
+  TextareaHTMLAttributes,
+} from "react";
+import { attachmentUrl } from "@/api/client";
+import { type CategoryAccentKey, categoryAccentOf } from "@/format";
+import { cn } from "@/lib/cn";
+
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+type ButtonSize = "sm" | "md" | "lg";
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  loading?: boolean;
+}
+
+export function Button({
+  variant = "secondary",
+  size = "md",
+  loading = false,
+  className,
+  disabled,
+  children,
+  type = "button",
+  ...rest
+}: ButtonProps) {
+  return (
+    <button
+      type={type}
+      disabled={disabled || loading}
+      className={cn(
+        "inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50",
+        size === "sm" && "h-8 px-3 text-xs",
+        size === "md" && "h-10 px-4 text-sm",
+        size === "lg" && "h-11 px-5 text-sm",
+        variant === "primary" &&
+          "bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] shadow-sm",
+        variant === "secondary" &&
+          "border border-[var(--border-strong)] bg-[var(--surface-raised)] text-[var(--ink)] hover:border-[var(--accent)]/60",
+        variant === "ghost" &&
+          "text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--ink)]",
+        variant === "danger" &&
+          "border border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[var(--danger)] hover:bg-[var(--danger)] hover:text-white",
+        className,
+      )}
+      {...rest}
+    >
+      {loading && (
+        <span
+          className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+          aria-hidden="true"
+        />
+      )}
+      {children}
+    </button>
+  );
+}
+
+export function FieldLabel({
+  htmlFor,
+  children,
+  hint,
+}: {
+  htmlFor?: string | undefined;
+  children: ReactNode;
+  hint?: string | undefined;
+}) {
+  return (
+    <div className="mb-1.5 flex items-baseline justify-between gap-2">
+      <label htmlFor={htmlFor} className="text-xs font-medium text-[var(--ink-muted)]">
+        {children}
+      </label>
+      {hint && <span className="text-[11px] text-[var(--ink-muted)]/80">{hint}</span>}
+    </div>
+  );
+}
+
+export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <input
+      className={cn(
+        "h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]/60 focus:border-[var(--accent)] focus:outline-none",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return (
+    <textarea
+      className={cn(
+        "w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]/60 focus:border-[var(--accent)] focus:outline-none",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function SelectField({
+  className,
+  children,
+  ...props
+}: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select
+      className={cn(
+        "h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </select>
+  );
+}
+
+export function Card({ className, children }: { className?: string; children: ReactNode }) {
+  return <div className={cn("surface-card rounded-2xl p-4 sm:p-5", className)}>{children}</div>;
+}
+
+export type BadgeTone = "default" | "accent" | "success" | "warn" | "danger";
+
+export function Badge({
+  tone = "default",
+  className,
+  children,
+}: {
+  tone?: BadgeTone;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium",
+        tone === "default" && "bg-[var(--surface-raised)] text-[var(--ink-muted)]",
+        tone === "accent" && "bg-[var(--accent-soft)] text-[var(--accent)]",
+        tone === "success" && "bg-[var(--success-soft)] text-[var(--success)]",
+        tone === "warn" && "bg-[var(--warn-soft)] text-[var(--warn)]",
+        tone === "danger" && "bg-[var(--danger-soft)] text-[var(--danger)]",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon?: ReactNode;
+  title: string;
+  description?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)]/50 px-6 py-12 text-center">
+      {icon && <div className="mb-3 text-[var(--ink-muted)]">{icon}</div>}
+      <p className="font-display text-base font-bold text-[var(--ink)]">{title}</p>
+      {description && (
+        <p className="mt-1.5 max-w-sm text-sm text-[var(--ink-muted)]">{description}</p>
+      )}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+export function Skeleton({ className }: { className?: string }) {
+  return <div className={cn("animate-pulse rounded-xl bg-[var(--surface-raised)]", className)} />;
+}
+
+/** 10점 정수 평점 피커 (0..10 + 미평가 해제) */
+export function Rating10Picker({
+  value,
+  onChange,
+  label = "평점 (10점 만점)",
+}: {
+  value: number | null;
+  onChange: (next: number | null) => void;
+  label?: string;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-xs font-medium text-[var(--ink-muted)]">{label}</span>
+        <div className="flex items-center gap-2">
+          <span className="tabular-nums text-xs font-semibold text-[var(--accent)]">
+            {value === null ? "미평가" : `${value} / 10`}
+          </span>
+          {value !== null && (
+            <button
+              type="button"
+              onClick={() => onChange(null)}
+              className="text-[11px] text-[var(--ink-muted)] underline hover:text-[var(--ink)]"
+            >
+              초기화
+            </button>
+          )}
+        </div>
+      </div>
+      <fieldset className="grid grid-cols-11 gap-1 border-0 p-0" aria-label={label}>
+        {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => {
+          const active = value === score;
+          const filled = value !== null && score > 0 && score <= value;
+          return (
+            <button
+              key={score}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(active ? null : score)}
+              className={cn(
+                "tabular-nums flex h-9 items-center justify-center rounded-lg border text-xs font-semibold transition-all",
+                active
+                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm"
+                  : filled
+                    ? "border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]",
+              )}
+            >
+              {score}
+            </button>
+          );
+        })}
+      </fieldset>
+    </div>
+  );
+}
+
+const ACCENT_CSS_VAR: Record<CategoryAccentKey, string> = {
+  whisky: "var(--cat-whisky)",
+  wine: "var(--cat-wine)",
+  sake: "var(--cat-sake)",
+  beer: "var(--cat-beer)",
+  traditional: "var(--cat-traditional)",
+  spirits: "var(--cat-spirits)",
+};
+
+/**
+ * 제품 대표 사진(WebP 썸네일) 또는 주종별 병 실루엣 + 액체 잔량 게이지.
+ */
+export function BottleVisual({
+  attachmentId,
+  categoryPath = [],
+  fillRatio,
+  alt,
+  size = "md",
+  className,
+}: {
+  attachmentId?: string | null | undefined;
+  categoryPath?: string[] | undefined;
+  fillRatio?: number | null | undefined;
+  alt: string;
+  size?: "sm" | "md" | "lg";
+  className?: string | undefined;
+}) {
+  const accentKey = categoryAccentOf(categoryPath);
+  const accentColor = ACCENT_CSS_VAR[accentKey];
+  const imgSrc = attachmentUrl(attachmentId, size === "lg" ? "medium" : "thumb");
+  const clampedFill =
+    fillRatio === null || fillRatio === undefined ? 0.72 : Math.max(0.04, Math.min(1, fillRatio));
+
+  return (
+    <div
+      className={cn(
+        "relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]",
+        size === "sm" && "h-14 w-14 shrink-0",
+        size === "md" && "aspect-[4/3] w-full",
+        size === "lg" && "aspect-[4/3] w-full sm:aspect-square",
+        className,
+      )}
+    >
+      {imgSrc ? (
+        <img
+          src={imgSrc}
+          alt={alt}
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+        />
+      ) : (
+        <div
+          className="flex h-full w-full items-center justify-center"
+          style={{
+            background: `radial-gradient(circle at 50% 35%, color-mix(in srgb, ${accentColor} 22%, transparent), transparent 72%)`,
+          }}
+        >
+          <svg
+            viewBox="0 0 64 110"
+            className={cn(
+              "drop-shadow-sm",
+              size === "sm" ? "h-10 w-6" : size === "lg" ? "h-32 w-20" : "h-24 w-14",
+            )}
+            aria-hidden="true"
+          >
+            <defs>
+              <clipPath id={`bottle-clip-${accentKey}-${size}`}>
+                <path d="M26 8h12v18c0 5 10 10 10 22v50a6 6 0 0 1-6 6H22a6 6 0 0 1-6-6V48c0-12 10-17 10-22V8z" />
+              </clipPath>
+            </defs>
+            <path
+              d="M26 8h12v18c0 5 10 10 10 22v50a6 6 0 0 1-6 6H22a6 6 0 0 1-6-6V48c0-12 10-17 10-22V8z"
+              fill="none"
+              stroke={accentColor}
+              strokeOpacity="0.55"
+              strokeWidth="2.5"
+            />
+            <rect
+              x="14"
+              y={104 - Math.round(62 * clampedFill)}
+              width="36"
+              height={Math.round(62 * clampedFill)}
+              fill={accentColor}
+              fillOpacity="0.48"
+              clipPath={`url(#bottle-clip-${accentKey}-${size})`}
+            />
+            <rect x="25" y="4" width="14" height="5" rx="2" fill={accentColor} fillOpacity="0.8" />
+          </svg>
+        </div>
+      )}
+      {fillRatio !== null && fillRatio !== undefined && (
+        <div className="absolute right-2 bottom-2 left-2 h-1.5 overflow-hidden rounded-full bg-black/45 backdrop-blur-sm">
+          <div
+            className="h-full rounded-full transition-all"
+            style={{
+              width: `${Math.round(Math.max(0, Math.min(1, fillRatio)) * 100)}%`,
+              backgroundColor: accentColor,
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

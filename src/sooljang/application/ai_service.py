@@ -1,0 +1,939 @@
+"""AI 제공자 설정 관리 및 4종 AI 어시스턴트 유스케이스 (v2.0).
+
+1. 라벨 + 영수증 원샷 비전 OCR (`extract_intake_from_images`)
+2. 오늘 뭐 마실까? 내 술장 소믈리에 (`recommend_from_cellar`)
+3. 경량 외부 검색 + AI 제품·시세 요약 (`lookup_product_with_ai`)
+4. 시음 노트 향미 태그·5축 감각 추천 (`suggest_flavors_from_note`)
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import uuid
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from sooljang.api.errors import NotFoundError, ValidationFailedError
+from sooljang.api.schemas.ai import (
+    AiSettingsOverviewOut,
+    DuplicateProductCandidateOut,
+    FlavorSuggestOut,
+    IntakeExtractOut,
+    LookupSourceOut,
+    ProductLookupOut,
+    ProviderSettingUpsert,
+    ProviderStatusOut,
+    ProviderTestOut,
+    SommelierPickOut,
+    SommelierResponseOut,
+)
+from sooljang.application.products import category_path_map
+from sooljang.clock import utc_now
+from sooljang.config import Settings
+from sooljang.domain.flavor_taxonomy import (
+    FLAVOR_TAXONOMY,
+    SENSORY_AXES,
+    resolve_flavor_group,
+)
+from sooljang.domain.search import matches_query
+from sooljang.infrastructure.ai.providers import (
+    RECOMMENDED_MODELS,
+    AiProviderError,
+    ImageInput,
+    generate_json,
+    ping_ai_provider,
+)
+from sooljang.infrastructure.database.models import (
+    AI_PROVIDER_KINDS,
+    DEFAULT_MODELS,
+    SEARCH_PROVIDER_KINDS,
+    AiProviderSetting,
+    Bottle,
+    BottleStatus,
+    Product,
+    ProviderKind,
+    Purchase,
+    Sku,
+    TastingSession,
+)
+from sooljang.infrastructure.external.search import (
+    SearchDocument,
+    SearchOutcome,
+    search_provider,
+)
+from sooljang.infrastructure.security.secrets import (
+    InvalidToken,
+    decrypt_secret,
+    encrypt_secret,
+)
+
+
+def key_hint(secret: str) -> str:
+    """저장·환경 키의 마지막 4자리 힌트만 추출한다."""
+    trimmed = secret.strip()
+    return trimmed[-4:] if len(trimmed) >= 4 else "****"
+
+
+PROVIDER_ORDER: tuple[ProviderKind, ...] = (
+    ProviderKind.OPENAI,
+    ProviderKind.GEMINI,
+    ProviderKind.CLAUDE,
+    ProviderKind.CLAUDE_EXTRA,
+    ProviderKind.NAVER_HUB,
+    ProviderKind.NAVER_LEGACY,
+    ProviderKind.BRAVE,
+    ProviderKind.EXA,
+)
+
+PROVIDER_LABELS: dict[ProviderKind, str] = {
+    ProviderKind.OPENAI: "OpenAI",
+    ProviderKind.GEMINI: "Google Gemini",
+    ProviderKind.CLAUDE: "Anthropic Claude",
+    ProviderKind.CLAUDE_EXTRA: "Claude Extra",
+    ProviderKind.NAVER_HUB: "Naver 검색 (통합)",
+    ProviderKind.NAVER_LEGACY: "Naver 검색 (구버전)",
+    ProviderKind.BRAVE: "Brave Search",
+    ProviderKind.EXA: "Exa Search",
+}
+
+ENV_PRIORITY: tuple[ProviderKind, ...] = (
+    ProviderKind.GEMINI,
+    ProviderKind.OPENAI,
+    ProviderKind.CLAUDE,
+    ProviderKind.CLAUDE_EXTRA,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedAiProvider:
+    provider: ProviderKind
+    api_key: str
+    model: str
+    source: Literal["db", "env"]
+
+
+def _env_key(settings: Settings, provider: ProviderKind) -> str:
+    return {
+        ProviderKind.OPENAI: settings.openai_api_key,
+        ProviderKind.GEMINI: settings.gemini_api_key,
+        ProviderKind.CLAUDE: settings.claude_api_key,
+        ProviderKind.CLAUDE_EXTRA: settings.claude_extra_api_key,
+    }.get(provider, "").strip()
+
+
+def _decrypt_row_secret(blob: bytes | None, settings: Settings) -> tuple[str | None, bool]:
+    if not blob:
+        return None, False
+    try:
+        plain = decrypt_secret(
+            bytes(blob),
+            master_key=settings.secret_key,
+            previous_keys=settings.previous_secret_keys,
+        )
+        return plain, False
+    except InvalidToken:
+        return None, True
+
+
+async def _load_user_rows(
+    session: AsyncSession, user_id: uuid.UUID
+) -> dict[ProviderKind, AiProviderSetting]:
+    rows = await session.scalars(
+        select(AiProviderSetting).where(
+            AiProviderSetting.user_id == user_id,
+            AiProviderSetting.deleted_at.is_(None),
+        )
+    )
+    mapped: dict[ProviderKind, AiProviderSetting] = {}
+    for row in rows:
+        try:
+            mapped[ProviderKind(row.provider)] = row
+        except ValueError:
+            continue
+    return mapped
+
+
+def _build_provider_status(
+    provider: ProviderKind,
+    row: AiProviderSetting | None,
+    settings: Settings,
+) -> ProviderStatusOut:
+    is_ai = provider in AI_PROVIDER_KINDS
+    decryption_error = False
+    db_has_key = False
+    if row is not None and row.encrypted_api_key:
+        plain, err = _decrypt_row_secret(row.encrypted_api_key, settings)
+        decryption_error = err
+        db_has_key = bool(plain)
+
+    env_val = _env_key(settings, provider) if is_ai else ""
+    source: Literal["db", "env", "none"]
+    if db_has_key:
+        source = "db"
+    elif env_val:
+        source = "env"
+    else:
+        source = "none"
+
+    if provider in {ProviderKind.NAVER_HUB, ProviderKind.NAVER_LEGACY}:
+        has_extra = False
+        if row is not None and row.extra_encrypted_secret:
+            extra_plain, extra_err = _decrypt_row_secret(row.extra_encrypted_secret, settings)
+            decryption_error = decryption_error or extra_err
+            has_extra = bool(extra_plain)
+        configured = db_has_key and has_extra
+    else:
+        configured = source != "none"
+
+    hint = row.api_key_hint if row and db_has_key else (key_hint(env_val) if env_val else None)
+    model = (row.model if row and row.model else DEFAULT_MODELS.get(provider)) if is_ai else None
+
+    return ProviderStatusOut(
+        provider=provider,
+        kind="ai" if is_ai else "search",
+        label=PROVIDER_LABELS[provider],
+        source=source,
+        configured=configured,
+        api_key_hint=hint,
+        extra_secret_hint=row.extra_secret_hint if row and row.extra_encrypted_secret else None,
+        model=model,
+        recommended_models=list(RECOMMENDED_MODELS.get(provider, ())),
+        is_default=bool(row.is_default) if row else False,
+        is_enabled=row.is_enabled if row is not None else True,
+        decryption_error=decryption_error,
+    )
+
+
+async def resolve_ai_credentials(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    *,
+    preferred_provider: ProviderKind | None = None,
+) -> ResolvedAiProvider:
+    """활성 AI 제공자와 키·모델을 결정한다(DB 암호화 키 우선 → 환경 변수 키 폴백)."""
+    rows = await _load_user_rows(session, user_id)
+
+    def _try(provider: ProviderKind) -> ResolvedAiProvider | None:
+        if provider not in AI_PROVIDER_KINDS:
+            return None
+        row = rows.get(provider)
+        if row is not None and not row.is_enabled and preferred_provider is None:
+            return None
+        model = (row.model if row and row.model else DEFAULT_MODELS[provider]).strip()
+        if row is not None and row.encrypted_api_key:
+            plain, err = _decrypt_row_secret(row.encrypted_api_key, settings)
+            if plain and not err:
+                return ResolvedAiProvider(
+                    provider=provider, api_key=plain, model=model, source="db"
+                )
+        env_val = _env_key(settings, provider)
+        if env_val:
+            return ResolvedAiProvider(provider=provider, api_key=env_val, model=model, source="env")
+        return None
+
+    if preferred_provider is not None:
+        if preferred_provider not in AI_PROVIDER_KINDS:
+            raise ValidationFailedError(f"AI 제공자가 아닙니다: {preferred_provider}")
+        resolved = _try(preferred_provider)
+        if resolved is None:
+            raise ValidationFailedError(
+                f"{PROVIDER_LABELS[preferred_provider]} API 키가 설정되지 않았습니다"
+            )
+        return resolved
+
+    # 1) 사용자가 기본(is_default)으로 지정한 AI 제공자
+    for provider, row in rows.items():
+        if provider in AI_PROVIDER_KINDS and row.is_default:
+            resolved = _try(provider)
+            if resolved is not None:
+                return resolved
+
+    # 2) DB 키가 등록된 활성 AI 제공자
+    for provider in ENV_PRIORITY:
+        row = rows.get(provider)
+        if row is not None and row.encrypted_api_key and row.is_enabled:
+            resolved = _try(provider)
+            if resolved is not None:
+                return resolved
+
+    # 3) 호스트 환경 변수 키가 주입된 활성 AI 제공자
+    for provider in ENV_PRIORITY:
+        resolved = _try(provider)
+        if resolved is not None:
+            return resolved
+
+    raise ValidationFailedError(
+        "사용 가능한 AI 제공자가 없습니다. 설정에서 OpenAI·Gemini·Claude 키를 등록하세요"
+    )
+
+
+async def _resolve_search_credentials(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+) -> list[tuple[ProviderKind, dict[str, str]]]:
+    rows = await _load_user_rows(session, user_id)
+    ready: list[tuple[ProviderKind, dict[str, str]]] = []
+    for provider in (
+        ProviderKind.NAVER_HUB,
+        ProviderKind.NAVER_LEGACY,
+        ProviderKind.BRAVE,
+        ProviderKind.EXA,
+    ):
+        row = rows.get(provider)
+        if row is None or not row.is_enabled or not row.encrypted_api_key:
+            continue
+        primary, err1 = _decrypt_row_secret(row.encrypted_api_key, settings)
+        if err1 or not primary:
+            continue
+        if provider in {ProviderKind.NAVER_HUB, ProviderKind.NAVER_LEGACY}:
+            sec, err2 = _decrypt_row_secret(row.extra_encrypted_secret, settings)
+            if err2 or not sec:
+                continue
+            ready.append((provider, {"client_id": primary, "client_secret": sec}))
+        else:
+            ready.append((provider, {"api_key": primary}))
+    return ready
+
+
+async def get_settings_overview(
+    session: AsyncSession, settings: Settings, user_id: uuid.UUID
+) -> AiSettingsOverviewOut:
+    rows = await _load_user_rows(session, user_id)
+    statuses = [_build_provider_status(p, rows.get(p), settings) for p in PROVIDER_ORDER]
+    active_provider: ProviderKind | None = None
+    active_model: str | None = None
+    try:
+        active = await resolve_ai_credentials(session, settings, user_id)
+        active_provider = active.provider
+        active_model = active.model
+    except ValidationFailedError:
+        pass
+    return AiSettingsOverviewOut(
+        active_ai_provider=active_provider,
+        active_ai_model=active_model,
+        providers=statuses,
+    )
+
+
+async def upsert_provider_setting(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    provider: ProviderKind,
+    payload: ProviderSettingUpsert,
+) -> ProviderStatusOut:
+    row = await session.scalar(
+        select(AiProviderSetting).where(
+            AiProviderSetting.user_id == user_id,
+            AiProviderSetting.provider == provider.value,
+            AiProviderSetting.deleted_at.is_(None),
+        )
+    )
+    if row is None:
+        row = AiProviderSetting(user_id=user_id, provider=provider.value)
+        session.add(row)
+
+    if payload.clear_stored_key:
+        row.encrypted_api_key = None
+        row.api_key_hint = None
+        row.extra_encrypted_secret = None
+        row.extra_secret_hint = None
+
+    if payload.api_key is not None and payload.api_key.strip():
+        clean = payload.api_key.strip()
+        row.encrypted_api_key = encrypt_secret(clean, master_key=settings.secret_key)
+        row.api_key_hint = key_hint(clean)
+
+    if payload.extra_secret is not None and payload.extra_secret.strip():
+        clean_extra = payload.extra_secret.strip()
+        row.extra_encrypted_secret = encrypt_secret(clean_extra, master_key=settings.secret_key)
+        row.extra_secret_hint = key_hint(clean_extra)
+
+    if payload.model is not None:
+        row.model = payload.model.strip() or None
+
+    if payload.is_enabled is not None:
+        row.is_enabled = payload.is_enabled
+
+    if payload.is_default is True and provider in AI_PROVIDER_KINDS:
+        others = await session.scalars(
+            select(AiProviderSetting).where(
+                AiProviderSetting.user_id == user_id,
+                AiProviderSetting.provider.in_([p.value for p in AI_PROVIDER_KINDS]),
+                AiProviderSetting.provider != provider.value,
+                AiProviderSetting.deleted_at.is_(None),
+            )
+        )
+        for other in others:
+            other.is_default = False
+        row.is_default = True
+    elif payload.is_default is False:
+        row.is_default = False
+
+    await session.commit()
+    await session.refresh(row)
+    return _build_provider_status(provider, row, settings)
+
+
+async def delete_provider_setting(
+    session: AsyncSession, user_id: uuid.UUID, provider: ProviderKind
+) -> None:
+    row = await session.scalar(
+        select(AiProviderSetting).where(
+            AiProviderSetting.user_id == user_id,
+            AiProviderSetting.provider == provider.value,
+            AiProviderSetting.deleted_at.is_(None),
+        )
+    )
+    if row is None:
+        raise NotFoundError("저장된 제공자 설정을 찾을 수 없습니다")
+    row.deleted_at = utc_now()
+    await session.commit()
+
+
+async def test_provider_connection(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    provider: ProviderKind,
+) -> ProviderTestOut:
+    if provider in AI_PROVIDER_KINDS:
+        try:
+            creds = await resolve_ai_credentials(
+                session, settings, user_id, preferred_provider=provider
+            )
+            model = await ping_ai_provider(
+                provider=creds.provider, api_key=creds.api_key, model=creds.model
+            )
+            return ProviderTestOut(
+                provider=provider,
+                ok=True,
+                detail=f"{PROVIDER_LABELS[provider]} 연결 정상 ({creds.source.upper()} 키)",
+                model=model,
+            )
+        except (ValidationFailedError, AiProviderError) as error:
+            return ProviderTestOut(provider=provider, ok=False, detail=str(error))
+
+    if provider in SEARCH_PROVIDER_KINDS:
+        rows = await _load_user_rows(session, user_id)
+        row = rows.get(provider)
+        if row is None or not row.encrypted_api_key:
+            return ProviderTestOut(
+                provider=provider, ok=False, detail="저장된 검색 API 키가 없습니다"
+            )
+        primary, err1 = _decrypt_row_secret(row.encrypted_api_key, settings)
+        if err1 or not primary:
+            return ProviderTestOut(
+                provider=provider, ok=False, detail="저장된 키를 복호화하지 못했습니다"
+            )
+        creds_dict: dict[str, str]
+        if provider in {ProviderKind.NAVER_HUB, ProviderKind.NAVER_LEGACY}:
+            sec, err2 = _decrypt_row_secret(row.extra_encrypted_secret, settings)
+            if err2 or not sec:
+                return ProviderTestOut(
+                    provider=provider, ok=False, detail="Naver Client Secret 이 필요합니다"
+                )
+            creds_dict = {"client_id": primary, "client_secret": sec}
+        else:
+            creds_dict = {"api_key": primary}
+        res = await search_provider(provider.value, creds_dict, query="whisky", limit=1)
+        ok = res.outcome in {SearchOutcome.SUCCESS, SearchOutcome.EMPTY}
+        detail = (
+            f"{PROVIDER_LABELS[provider]} 연결 정상 (결과 {len(res.documents)}건)"
+            if ok
+            else f"{PROVIDER_LABELS[provider]} 연결 실패 ({res.outcome.value})"
+        )
+        return ProviderTestOut(provider=provider, ok=ok, detail=detail)
+
+    raise ValidationFailedError(f"지원하지 않는 제공자입니다: {provider}")
+
+
+# --- 파싱 도우미 --------------------------------------------------------------
+
+
+def _opt_str(value: Any, max_len: int = 200) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split()).strip()
+    return cleaned[:max_len] if cleaned else None
+
+
+def _opt_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        d = Decimal(str(value).replace(",", "").strip())
+        return d if d >= 0 else None
+    except InvalidOperation, ValueError:
+        return None
+
+
+def _opt_int(value: Any, *, min_val: int, max_val: int) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        n = int(round(float(str(value).replace(",", "").strip())))
+        return n if min_val <= n <= max_val else None
+    except ValueError, TypeError:
+        return None
+
+
+def _opt_date(value: Any) -> datetime.date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.date.fromisoformat(value.strip()[:10])
+    except ValueError:
+        return None
+
+
+# --- AI 기능 1: 라벨 + 영수증 원샷 OCR ----------------------------------------
+
+
+async def extract_intake_from_images(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    *,
+    images: list[ImageInput],
+    preferred_provider: ProviderKind | None = None,
+) -> IntakeExtractOut:
+    """라벨(필수)과 영수증(선택) 사진에서 제품·구매 필드를 원샷 추출한다."""
+    if not images:
+        raise ValidationFailedError("분석할 이미지를 1장 이상 첨부하세요")
+    creds = await resolve_ai_credentials(
+        session, settings, user_id, preferred_provider=preferred_provider
+    )
+    system_prompt = (
+        "You are an expert spirits, wine, sake, beer, and Korean traditional liquor cataloger. "
+        "Extract product and purchase metadata from the provided bottle label photo and optional "
+        "receipt photo. Return strictly a JSON object with these keys (use null when unknown): "
+        "name (preferred Korean or primary display name), name_en, producer_name, category_hint "
+        "(e.g., 위스키/싱글몰트, 와인/레드와인, 사케, 전통주, 맥주, 진, 럼), country, region, "
+        "abv (number 0-100), vintage (4-digit year or null), age_years (int or null), "
+        "volume_ml (int e.g. 700, 750), vendor_name (from receipt if present), "
+        "purchased_on (YYYY-MM-DD from receipt if present), unit_list_price (number or null), "
+        "unit_paid_price (number or null), currency (3-letter ISO like KRW, JPY, USD, EUR), "
+        "quantity (int >= 1), note (short summary in Korean), confidence (0.0 to 1.0)."
+    )
+    user_prompt = (
+        f"첨부된 이미지 {len(images)}장(첫 장은 병 라벨, 두 번째 장은 영수증일 수 있음)을 분석해 "
+        "술장 등록 폼에 채울 JSON 객체를 반환하세요."
+    )
+    resp = await generate_json(
+        provider=creds.provider,
+        api_key=creds.api_key,
+        model=creds.model,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        images=images,
+        max_tokens=900,
+    )
+    data = resp.data
+    name = _opt_str(data.get("name"), 200)
+    name_en = _opt_str(data.get("name_en"), 200)
+    currency = (_opt_str(data.get("currency"), 3) or "KRW").upper()
+    if len(currency) != 3 or not currency.isalpha():
+        currency = "KRW"
+
+    # 내 술장에서 유사한 기존 제품 중복 후보 탐색
+    candidates: list[DuplicateProductCandidateOut] = []
+    search_terms = [t for t in (name, name_en) if t]
+    if search_terms:
+        products = list(
+            await session.scalars(
+                select(Product)
+                .where(Product.user_id == user_id, Product.deleted_at.is_(None))
+                .limit(500)
+            )
+        )
+        matched = [
+            p
+            for p in products
+            if any(
+                matches_query(p.name, term) or (p.name_en and matches_query(p.name_en, term))
+                for term in search_terms
+            )
+        ][:5]
+        if matched:
+            stock_counts = {
+                pid: int(cnt)
+                for pid, cnt in await session.execute(
+                    select(Sku.product_id, func.count(Bottle.id))
+                    .join(Purchase, Purchase.sku_id == Sku.id)
+                    .join(Bottle, Bottle.purchase_id == Purchase.id)
+                    .where(
+                        Sku.product_id.in_([p.id for p in matched]),
+                        Sku.deleted_at.is_(None),
+                        Purchase.deleted_at.is_(None),
+                        Bottle.deleted_at.is_(None),
+                        Bottle.status.in_([BottleStatus.UNOPENED, BottleStatus.OPEN]),
+                    )
+                    .group_by(Sku.product_id)
+                )
+            }
+            candidates = [
+                DuplicateProductCandidateOut(
+                    product_id=p.id,
+                    name=p.name,
+                    vintage=p.vintage,
+                    abv=p.abv,
+                    in_stock_count=stock_counts.get(p.id, 0),
+                )
+                for p in matched
+            ]
+
+    return IntakeExtractOut(
+        provider=resp.provider,
+        model=resp.model,
+        name=name,
+        name_en=name_en,
+        producer_name=_opt_str(data.get("producer_name"), 160),
+        category_hint=_opt_str(data.get("category_hint"), 100),
+        country=_opt_str(data.get("country"), 80),
+        region=_opt_str(data.get("region"), 100),
+        abv=_opt_decimal(data.get("abv")),
+        vintage=_opt_int(data.get("vintage"), min_val=1800, max_val=2100),
+        age_years=_opt_int(data.get("age_years"), min_val=0, max_val=150),
+        volume_ml=_opt_int(data.get("volume_ml"), min_val=1, max_val=50_000),
+        vendor_name=_opt_str(data.get("vendor_name"), 160),
+        purchased_on=_opt_date(data.get("purchased_on")),
+        unit_list_price=_opt_decimal(data.get("unit_list_price")),
+        unit_paid_price=_opt_decimal(data.get("unit_paid_price")),
+        currency=currency,
+        quantity=_opt_int(data.get("quantity"), min_val=1, max_val=100) or 1,
+        note=_opt_str(data.get("note"), 500),
+        confidence=_opt_decimal(data.get("confidence")),
+        duplicate_candidates=candidates,
+    )
+
+
+# --- AI 기능 2: 오늘 뭐 마실까? 내 술장 소믈리에 -------------------------------
+
+
+async def recommend_from_cellar(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    *,
+    mood: str,
+    pairing: str | None = None,
+    open_only: bool = False,
+    category_hint: str | None = None,
+    preferred_provider: ProviderKind | None = None,
+) -> SommelierResponseOut:
+    """보유 중인 술(가격·구매처 등 민감 정보 제외)에서 오늘 마실 3병을 추천한다."""
+    creds = await resolve_ai_credentials(
+        session, settings, user_id, preferred_provider=preferred_provider
+    )
+    statuses = [BottleStatus.OPEN] if open_only else [BottleStatus.OPEN, BottleStatus.UNOPENED]
+    rows = (
+        await session.execute(
+            select(Bottle, Product, Sku)
+            .join(Purchase, Purchase.id == Bottle.purchase_id)
+            .join(Sku, Sku.id == Purchase.sku_id)
+            .join(Product, Product.id == Sku.product_id)
+            .where(
+                Bottle.user_id == user_id,
+                Bottle.deleted_at.is_(None),
+                Purchase.deleted_at.is_(None),
+                Sku.deleted_at.is_(None),
+                Product.deleted_at.is_(None),
+                Bottle.status.in_(statuses),
+            )
+            .order_by(Bottle.status.asc(), Bottle.opened_on.asc().nulls_last(), Product.name.asc())
+            .limit(120)
+        )
+    ).all()
+
+    if not rows:
+        return SommelierResponseOut(
+            provider=creds.provider,
+            model=creds.model,
+            greeting="현재 추천할 수 있는 보유 병이 없습니다. 먼저 술을 등록해 보세요.",
+            picks=[],
+        )
+
+    cat_paths = await category_path_map(session, user_id)
+    # 최근 시음의 향미 태그도 일부 힌트로 제공 (가격/구매처/메모 원문은 보내지 않음)
+    prod_ids = list({p.id for _, p, _ in rows})
+    tasting_tags: dict[uuid.UUID, list[str]] = {}
+    t_rows = (
+        await session.execute(
+            select(TastingSession.product_id, TastingSession.flavor_tags)
+            .where(
+                TastingSession.user_id == user_id,
+                TastingSession.product_id.in_(prod_ids),
+                TastingSession.deleted_at.is_(None),
+            )
+            .limit(200)
+        )
+    ).all()
+    for pid, tags in t_rows:
+        if tags:
+            bucket = tasting_tags.setdefault(pid, [])
+            for t in tags:
+                if t not in bucket and len(bucket) < 5:
+                    bucket.append(t)
+
+    # 제품당 대표 병 1개(열린 병 우선)로 압축해 최대 60종만 전달
+    catalog: list[dict[str, Any]] = []
+    by_product: dict[str, tuple[Bottle, Product, str]] = {}
+    for bottle, product, _sku in rows:
+        pid_str = str(product.id)
+        if pid_str in by_product and by_product[pid_str][0].status == BottleStatus.OPEN:
+            continue
+        cat_label = (
+            " > ".join(cat_paths.get(product.category_id, [])) if product.category_id else "미분류"
+        )
+        if category_hint and category_hint.strip() and category_hint.strip() not in cat_label:
+            continue
+        by_product[pid_str] = (bottle, product, cat_label)
+
+    # category_hint 필터 결과가 비면 전체로 폴백
+    if not by_product:
+        for bottle, product, _sku in rows:
+            pid_str = str(product.id)
+            if pid_str in by_product and by_product[pid_str][0].status == BottleStatus.OPEN:
+                continue
+            cat_label = (
+                " > ".join(cat_paths.get(product.category_id, []))
+                if product.category_id
+                else "미분류"
+            )
+            by_product[pid_str] = (bottle, product, cat_label)
+
+    for pid_str, (bottle, product, cat_label) in list(by_product.items())[:60]:
+        catalog.append(
+            {
+                "product_id": pid_str,
+                "name": product.name,
+                "category": cat_label,
+                "country": product.country,
+                "abv": float(product.abv) if product.abv is not None else None,
+                "rating_10": product.personal_rating,
+                "status": bottle.status.value,
+                "remaining_ml": bottle.remaining_ml,
+                "flavors": tasting_tags.get(product.id, []),
+            }
+        )
+
+    system_prompt = (
+        "You are a warm, knowledgeable Korean personal cellar sommelier. "
+        "Given the user's current drinkable cellar list and their mood/pairing request, pick up to "
+        "3 concrete bottles STRICTLY from the provided product_id list. "
+        "Prioritize open bottles with low remaining_ml or good pairing fit when appropriate. "
+        "Respond strictly as JSON: "
+        '{"greeting": "1-2 sentence Korean intro", "picks": [{"product_id": "...", '
+        '"reason": "Korean explanation", "serving_tip": "온도/글라스/하이볼 등 팁", '
+        '"pairing_note": "안주 페어링 팁"}]}'
+    )
+    user_prompt = json.dumps(
+        {
+            "mood": mood.strip() or "오늘 편하게 즐길 한 잔",
+            "pairing": pairing,
+            "open_only": open_only,
+            "cellar": catalog,
+        },
+        ensure_ascii=False,
+    )
+    resp = await generate_json(
+        provider=creds.provider,
+        api_key=creds.api_key,
+        model=creds.model,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        max_tokens=1000,
+    )
+    raw_picks = resp.data.get("picks")
+    picks: list[SommelierPickOut] = []
+    seen_ids: set[str] = set()
+    if isinstance(raw_picks, list):
+        for item in raw_picks[:3]:
+            if not isinstance(item, dict):
+                continue
+            pid_str = str(item.get("product_id") or "")
+            if pid_str not in by_product or pid_str in seen_ids:
+                continue
+            seen_ids.add(pid_str)
+            bottle, product, cat_label = by_product[pid_str]
+            picks.append(
+                SommelierPickOut(
+                    product_id=product.id,
+                    bottle_id=bottle.id,
+                    product_name=product.name,
+                    category_label=cat_label,
+                    status=bottle.status.value,
+                    remaining_ml=bottle.remaining_ml,
+                    reason=_opt_str(item.get("reason"), 400)
+                    or "오늘 분위기에 잘 어울리는 한 병입니다.",
+                    serving_tip=_opt_str(item.get("serving_tip"), 200),
+                    pairing_note=_opt_str(item.get("pairing_note"), 200),
+                )
+            )
+    greeting = (
+        _opt_str(resp.data.get("greeting"), 300) or "오늘 술장에서 어울리는 병을 골라보았습니다."
+    )
+    return SommelierResponseOut(
+        provider=resp.provider, model=resp.model, greeting=greeting, picks=picks
+    )
+
+
+# --- AI 기능 3: 경량 외부 검색 + AI 제품·시세 요약 -----------------------------
+
+
+async def lookup_product_with_ai(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    *,
+    query: str,
+    use_web_search: bool = True,
+    preferred_provider: ProviderKind | None = None,
+) -> ProductLookupOut:
+    """선택적 웹 검색(Naver/Brave/Exa) 결과와 AI 를 결합해 제품 스펙·시세 범위를 요약한다."""
+    creds = await resolve_ai_credentials(
+        session, settings, user_id, preferred_provider=preferred_provider
+    )
+    docs: list[SearchDocument] = []
+    used_web_search = False
+    if use_web_search:
+        search_creds = await _resolve_search_credentials(session, settings, user_id)
+        for kind, cdict in search_creds[:2]:
+            result = await search_provider(
+                kind.value, cdict, query=f"{query} 가격 테이스팅", limit=5
+            )
+            if result.documents:
+                used_web_search = True
+                docs.extend(result.documents)
+                if len(docs) >= 8:
+                    break
+    docs = docs[:8]
+
+    system_prompt = (
+        "You are a Korean liquor & wine specialist assistant. Summarize product specifications, "
+        "typical Korean market price range (KRW), and tasting profile for the queried drink. "
+        "If web search snippets are provided, prioritize factual details from them and do not "
+        "fabricate prices when uncertain (use null). Return strictly JSON with keys: "
+        "summary (Korean 2-3 sentences), name_ko, name_en, producer, category_hint, country, "
+        "region, abv (number or null), volume_ml (int or null), "
+        "market_price_min_krw (number/null), "
+        "market_price_max_krw (number/null), market_price_note (short Korean context), "
+        "tasting_notes (Korean summary), flavor_tags (array of up to 8 short Korean tags)."
+    )
+    payload: dict[str, Any] = {
+        "query": query,
+        "snippets": [
+            {"title": d.title, "domain": d.domain, "excerpt": d.excerpt, "url": d.url} for d in docs
+        ],
+    }
+    resp = await generate_json(
+        provider=creds.provider,
+        api_key=creds.api_key,
+        model=creds.model,
+        system_prompt=system_prompt,
+        user_prompt=json.dumps(payload, ensure_ascii=False),
+        max_tokens=1000,
+    )
+    data = resp.data
+    raw_tags = data.get("flavor_tags")
+    tags = (
+        [t for t in (_opt_str(x, 40) for x in raw_tags) if t][:8]
+        if isinstance(raw_tags, list)
+        else []
+    )
+    return ProductLookupOut(
+        provider=resp.provider,
+        model=resp.model,
+        query=query,
+        used_web_search=used_web_search,
+        summary=_opt_str(data.get("summary"), 600) or f"{query}에 대한 요약 정보입니다.",
+        name_ko=_opt_str(data.get("name_ko"), 200),
+        name_en=_opt_str(data.get("name_en"), 200),
+        producer=_opt_str(data.get("producer"), 160),
+        category_hint=_opt_str(data.get("category_hint"), 100),
+        country=_opt_str(data.get("country"), 80),
+        region=_opt_str(data.get("region"), 100),
+        abv=_opt_decimal(data.get("abv")),
+        volume_ml=_opt_int(data.get("volume_ml"), min_val=1, max_val=50_000),
+        market_price_min_krw=_opt_decimal(data.get("market_price_min_krw")),
+        market_price_max_krw=_opt_decimal(data.get("market_price_max_krw")),
+        market_price_note=_opt_str(data.get("market_price_note"), 300),
+        tasting_notes=_opt_str(data.get("tasting_notes"), 500),
+        flavor_tags=tags,
+        sources=[LookupSourceOut(title=d.title, url=d.url, domain=d.domain) for d in docs],
+    )
+
+
+# --- AI 기능 4: 시음 노트 향미 태그·5축 감각 추천 ------------------------------
+
+
+async def suggest_flavors_from_note(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    *,
+    note: str,
+    category_path: list[str],
+    preferred_provider: ProviderKind | None = None,
+) -> FlavorSuggestOut:
+    """자유 텍스트 시음 메모에서 주종별 향미 태그와 5축 감각 점수를 추천한다."""
+    creds = await resolve_ai_credentials(
+        session, settings, user_id, preferred_provider=preferred_provider
+    )
+    group = resolve_flavor_group(category_path)
+    allowed_tags = list(FLAVOR_TAXONOMY[group])
+    axis_keys = [k for k, _ in SENSORY_AXES]
+
+    system_prompt = (
+        "You are a Korean tasting note analyzer. Extract 3-8 Korean flavor tags (preferring the "
+        "provided taxonomy tags first) and estimate 1-5 integer scores for the 5 sensory axes "
+        f"({', '.join(axis_keys)}) from the user's tasting note. Return strictly JSON: "
+        '{"flavor_tags": ["..."], "sensory_profile": {"body": 4, "sweetness": 3, '
+        '"acidity": 2, "intensity": 4, "finish": 4}, "summary": "한 줄 요약"}'
+    )
+    user_prompt = json.dumps(
+        {
+            "category_path": category_path,
+            "preferred_taxonomy_tags": allowed_tags,
+            "tasting_note": note,
+        },
+        ensure_ascii=False,
+    )
+    resp = await generate_json(
+        provider=creds.provider,
+        api_key=creds.api_key,
+        model=creds.model,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        max_tokens=500,
+    )
+    data = resp.data
+    raw_tags = data.get("flavor_tags")
+    clean_tags = (
+        list(dict.fromkeys(t for t in (_opt_str(x, 30) for x in raw_tags) if t))[:10]
+        if isinstance(raw_tags, list)
+        else []
+    )
+    raw_sensory = data.get("sensory_profile")
+    sensory: dict[str, int] = {}
+    if isinstance(raw_sensory, dict):
+        for axis in axis_keys:
+            val = _opt_int(raw_sensory.get(axis), min_val=1, max_val=5)
+            if val is not None:
+                sensory[axis] = val
+
+    return FlavorSuggestOut(
+        provider=resp.provider,
+        model=resp.model,
+        flavor_tags=clean_tags,
+        sensory_profile=sensory,
+        summary=_opt_str(data.get("summary"), 200),
+    )

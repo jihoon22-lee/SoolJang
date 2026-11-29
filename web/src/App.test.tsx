@@ -1,257 +1,229 @@
-import { screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
-import type { CategoryTree, HealthStatus } from "@/api/types";
-import { db } from "@/sync/db";
-import { authenticatedRoutes, renderWithQuery, stubRoutes } from "@/testing";
+import { ApiError, api, type ProductPage } from "@/api/client";
+import { AppShell } from "@/components/AppShell";
+import { AuthGate } from "@/components/AuthGate";
+import { CommandPalette } from "@/components/CommandPalette";
+import { ToastProvider } from "@/components/ui/Toast";
+import { ThemeProvider } from "@/lib/theme";
 
-const emptyTree: CategoryTree = { items: [], max_depth: 0, depth_limit: 8 };
+vi.mock("@/api/client", async (orig) => {
+  const actual = await orig<typeof import("@/api/client")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      setupStatus: vi.fn(),
+      me: vi.fn(),
+      setup: vi.fn(),
+      login: vi.fn(),
+      logout: vi.fn(),
+      listProducts: vi.fn(),
+      listCategories: vi.fn(),
+      listVendors: vi.fn(),
+      tastingTaxonomy: vi.fn(),
+      statsSummary: vi.fn(),
+      listDrinkableBottles: vi.fn(),
+      listTastings: vi.fn(),
+    },
+  };
+});
 
-const healthy: HealthStatus = {
-  status: "ok",
-  version: "0.1.0",
-  environment: "test",
-  database_connected: true,
-  migration_revision: "0002_domain_model",
+const USER = {
+  id: "u1",
+  email: "owner@test.com",
+  display_name: "술장주인",
+  role: "owner" as const,
 };
 
-function stubAll() {
-  return stubRoutes([
-    ...authenticatedRoutes(),
-    { match: "/sync", method: "GET", body: { changes: {}, next_cursor: null, has_more: false } },
-    { match: "/health", body: healthy },
-    { match: "/categories", body: emptyTree },
-    { match: "/products", body: { items: [], next_cursor: null } },
-  ]);
+function wrap(ui: React.ReactNode, initialEntries = ["/"]) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <ThemeProvider>
+      <ToastProvider>
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+        </QueryClientProvider>
+      </ToastProvider>
+    </ThemeProvider>,
+  );
 }
 
-beforeEach(async () => {
-  await db.open();
-});
-
-afterEach(async () => {
-  vi.unstubAllGlobals();
-  await db.product.clear();
-});
-
-describe("App", () => {
-  it("서비스 이름을 제목으로 표시한다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    expect(await screen.findByRole("heading", { level: 1, name: "술장" })).toBeInTheDocument();
+describe("AuthGate, AppShell, CommandPalette & App", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
   });
 
-  it("키보드 사용자를 위한 본문 건너뛰기 링크를 제공한다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    const skip = await screen.findByRole("link", { name: "본문으로 건너뛰기" });
-    expect(skip).toHaveAttribute("href", "#main");
-    expect(screen.getByRole("main")).toHaveAttribute("id", "main");
-  });
-
-  it("기본 화면은 홈이다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    expect(await screen.findByRole("heading", { name: "홈" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "홈" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("주종 관리로 전환한다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("button", { name: "설정" }));
-    await userEvent.click(await screen.findByRole("link", { name: "주종 관리" }));
-
-    expect(await screen.findByRole("heading", { name: "주종 관리" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "설정" }));
-    expect(screen.getByRole("link", { name: "주종 관리" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("구매처 관리로 전환한다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("button", { name: "설정" }));
-    await userEvent.click(await screen.findByRole("link", { name: "구매처" }));
-
-    expect(await screen.findByRole("heading", { name: "구매처 관리" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "설정" }));
-    expect(screen.getByRole("link", { name: "구매처" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("설정 메뉴를 열어 API·외부 연결을 관리한다", async () => {
-    stubRoutes([
-      ...authenticatedRoutes(),
-      // "/external-sources/health" 가 "/health" 의 상위 문자열이라, 더 구체적인 이
-      // 스텁을 앞에 둬야 한다 — 그러지 않으면 서비스 헬스체크 응답(배열이 아님)이
-      // 대신 매칭돼 SourcesPage 의 소스별 헬스 목록이 깨진다.
-      { match: "/external-sources/health", body: [] },
-      { match: "/health", body: healthy },
-      { match: "/categories", body: emptyTree },
-      { match: "/products", body: { items: [], next_cursor: null } },
-      { match: "/external-sources", body: [] },
-    ]);
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("button", { name: "설정" }));
-    await userEvent.click(await screen.findByRole("link", { name: "앱 설정" }));
-
-    expect(await screen.findByRole("heading", { name: "API·외부 연결" })).toBeInTheDocument();
-    // 메뉴 항목을 고르면 패널도 닫힌다.
-    expect(screen.queryByRole("navigation", { name: "설정 메뉴" })).not.toBeInTheDocument();
-  });
-
-  it("매장 모드 진입 버튼으로 전환한다(항목 6 — 이제 nav 가 아니라 목록 화면 안에 있다)", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    // 홈이 기본 화면이므로 "내 술" 탭으로 먼저 이동한다.
-    await userEvent.click(await screen.findByRole("link", { name: "내 술" }));
-    await userEvent.click(await screen.findByRole("button", { name: "매장 모드" }));
-
-    expect(await screen.findByRole("heading", { name: "매장 모드" })).toBeInTheDocument();
-  });
-
-  it("설정 메뉴에서 서비스 상태로 전환하면 마이그레이션 리비전을 보여준다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("button", { name: "설정" }));
-    await userEvent.click(await screen.findByRole("link", { name: "서비스 상태" }));
-
-    expect(await screen.findByText("0002_domain_model")).toBeInTheDocument();
-  });
-
-  it("DB 장애 시 degraded 로 표시한다", async () => {
-    // 503 을 오류로 던지면 상태 화면 자체가 사라져 원인을 알 수 없다.
-    stubRoutes([
-      ...authenticatedRoutes(),
-      {
-        match: "/health",
-        status: 503,
-        body: {
-          ...healthy,
-          status: "degraded",
-          database_connected: false,
-          migration_revision: null,
-        },
-      },
-      { match: "/categories", body: emptyTree },
-      { match: "/products", body: { items: [], next_cursor: null } },
-    ]);
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("button", { name: "설정" }));
-    await userEvent.click(await screen.findByRole("link", { name: "서비스 상태" }));
-
-    expect(await screen.findByText("일부 구성 요소에 문제가 있습니다.")).toBeInTheDocument();
-    expect(screen.getByText("연결 안 됨")).toBeInTheDocument();
-  });
-
-  it("내비게이션에 접근성 이름을 붙인다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    expect(await screen.findByRole("navigation", { name: "주요 화면" })).toBeInTheDocument();
-  });
-
-  it("설정 메뉴를 Esc 로 닫을 수 있다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("button", { name: "설정" }));
-    expect(await screen.findByRole("navigation", { name: "설정 메뉴" })).toBeInTheDocument();
-    // 열면 첫 항목으로 초점이 간다.
-    expect(screen.getByRole("link", { name: "매장 모드" })).toHaveFocus();
-
-    await userEvent.keyboard("{Escape}");
-
-    expect(screen.queryByRole("navigation", { name: "설정 메뉴" })).not.toBeInTheDocument();
-    // 닫으면 메뉴를 연 버튼으로 초점이 돌아온다.
-    expect(screen.getByRole("button", { name: "설정" })).toHaveFocus();
-  });
-
-  it("통계·가져오기 화면으로도 전환된다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("link", { name: "통계" }));
-    expect(await screen.findByRole("heading", { name: "통계" })).toBeInTheDocument();
-
-    await userEvent.click(await screen.findByRole("button", { name: "설정" }));
-    await userEvent.click(await screen.findByRole("link", { name: "가져오기" }));
-    expect(await screen.findByRole("heading", { name: "엑셀 기록 가져오기" })).toBeInTheDocument();
-  });
-
-  it("헤더에 동기화 상태 배지를 항상 보여준다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    expect(await screen.findByRole("button", { name: "최신 상태" })).toBeInTheDocument();
-
-    // 탭을 바꿔도 배지는 그대로 보인다.
-    await userEvent.click(await screen.findByRole("button", { name: "설정" }));
-    await userEvent.click(await screen.findByRole("link", { name: "주종 관리" }));
-    expect(await screen.findByRole("button", { name: "최신 상태" })).toBeInTheDocument();
-  });
-
-  it("홈의 산 술 기록은 등록 폼을 연 내 술로 가고 관리 화면은 설정 메뉴에 있다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("link", { name: "홈" }));
-    await userEvent.click(await screen.findByRole("button", { name: "산 술 기록" }));
-    expect(await screen.findByRole("button", { name: "폼 닫기" })).toBeInTheDocument();
-    // 새로고침·뒤로가기로 폼이 다시 열리지 않게 해시에는 남기지 않는다.
-    expect(window.location.hash).toBe("#products");
-
-    // 홈에서 뺀 관리 바로가기는 설정 메뉴에서 연다(D265).
-    await userEvent.click(screen.getByRole("button", { name: "설정" }));
-    for (const name of ["매장 모드", "보관·실사", "데이터 품질", "가격 감시·알림"])
-      expect(screen.getByRole("link", { name })).toBeInTheDocument();
-  });
-
-  it("탭을 전환하면 URL 해시가 바뀐다", async () => {
-    stubAll();
-    renderWithQuery(<App />);
-
-    await userEvent.click(await screen.findByRole("link", { name: "통계" }));
-
-    expect(window.location.hash).toBe("#stats");
-  });
-
-  it("제품을 선택하면 URL 에 제품 id 가 붙고, 뒤로가기로 목록에 돌아온다", async () => {
-    stubAll();
-    const now = "2026-01-01T00:00:00Z";
-    await db.product.put({
-      id: "p1",
-      user_id: "u1",
-      created_at: now,
-      updated_at: now,
-      deleted_at: null,
-      name: "글렌알라키 12년",
-      category_id: null,
+  it("completes initial setup flow when needs_setup is true", async () => {
+    vi.mocked(api.setupStatus).mockResolvedValue({ needs_setup: true });
+    vi.mocked(api.me).mockRejectedValue(new ApiError({ status: 401 }));
+    vi.mocked(api.setup).mockResolvedValue({
+      user: USER,
+      csrf_token: "tok",
+      expires_at: "2026-12-31T00:00:00Z",
     });
-    renderWithQuery(<App />);
 
-    // 홈이 기본 화면이므로 "내 술" 탭으로 먼저 이동한다.
-    await userEvent.click(await screen.findByRole("link", { name: "내 술" }));
-    await userEvent.click(
-      (await screen.findAllByRole("button", { name: "글렌알라키 12년" }))[0] as Element,
+    wrap(
+      <AuthGate>
+        <div>앱 내부 화면</div>
+      </AuthGate>,
     );
 
-    expect(await screen.findByRole("button", { name: "← 목록으로" })).toBeInTheDocument();
-    expect(window.location.hash).toBe("#products/p1");
+    expect(await screen.findByText("최초 관리자 계정을 설정합니다")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("표시 이름"), { target: { value: "술장주인" } });
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "owner@test.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "securepass123" } });
+    fireEvent.click(screen.getByRole("button", { name: "술장 시작하기" }));
 
-    window.history.back();
+    expect(await screen.findByText("앱 내부 화면")).toBeInTheDocument();
+  });
 
-    // 뒤로가기는 제품 목록("내 술")으로 돌아간다.
-    expect(await screen.findByRole("heading", { name: /내 술/ })).toBeInTheDocument();
-    expect(window.location.hash).not.toContain("p1");
+  it("completes login flow and renders AppShell + Quick-Log Hub + offline banner", async () => {
+    vi.mocked(api.setupStatus).mockResolvedValue({ needs_setup: false });
+    vi.mocked(api.me).mockRejectedValueOnce(new ApiError({ status: 401 }));
+    vi.mocked(api.login).mockResolvedValue({
+      user: USER,
+      csrf_token: "tok",
+      expires_at: "2026-12-31T00:00:00Z",
+    });
+
+    const quick = {
+      openQuickPour: vi.fn(),
+      openQuickIntake: vi.fn(),
+      openSommelier: vi.fn(),
+      openBarcodeScan: vi.fn(),
+    };
+
+    wrap(
+      <AuthGate>
+        <AppShell quickActions={quick}>
+          <div>홈 본문</div>
+        </AppShell>
+      </AuthGate>,
+    );
+
+    expect(await screen.findByText("내 주류 컬렉션에 로그인하세요")).toBeInTheDocument();
+    vi.mocked(api.login).mockRejectedValueOnce(
+      new ApiError({ status: 401, detail: "비밀번호 불일치" }),
+    );
+    fireEvent.change(screen.getByLabelText("이메일"), { target: { value: "owner@test.com" } });
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "wrongpass123" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+    expect(await screen.findByText("비밀번호 불일치")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("비밀번호"), { target: { value: "securepass123" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그인" }));
+
+    expect(await screen.findByText("홈 본문")).toBeInTheDocument();
+
+    const hubBtns = screen.getAllByRole("button", { name: /빠른 기록/ });
+    if (hubBtns[0]) fireEvent.click(hubBtns[0]);
+    expect(await screen.findByText("무엇을 기록할까요?")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("한 잔 기록"));
+    expect(quick.openQuickPour).toHaveBeenCalledTimes(1);
+
+    // Exercise remaining 3 Quick-Log Hub branches
+    if (hubBtns[0]) fireEvent.click(hubBtns[0]);
+    fireEvent.click(await screen.findByText("산 술 등록"));
+    expect(quick.openQuickIntake).toHaveBeenCalledTimes(1);
+
+    if (hubBtns[0]) fireEvent.click(hubBtns[0]);
+    fireEvent.click(await screen.findByText("매장 바코드 스캔"));
+    expect(quick.openBarcodeScan).toHaveBeenCalledTimes(1);
+
+    if (hubBtns[0]) fireEvent.click(hubBtns[0]);
+    fireEvent.click(await screen.findByText("AI 소믈리에"));
+    expect(quick.openSommelier).toHaveBeenCalledTimes(1);
+
+    fireEvent(window, new Event("offline"));
+    expect(await screen.findByText(/오프라인 읽기 모드입니다/)).toBeInTheDocument();
+    fireEvent(window, new Event("online"));
+    await waitFor(() => expect(screen.queryByText(/오프라인 읽기 모드입니다/)).toBeNull());
+
+    // Keyboard shortcut Cmd+K + theme cycle + logout
+    vi.mocked(api.listProducts).mockResolvedValue({ items: [], next_cursor: null });
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(await screen.findByPlaceholderText(/초성/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("닫기"));
+    fireEvent.click(screen.getByLabelText("라이트 테마로 전환"));
+    vi.mocked(api.logout).mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: /로그아웃/ }));
+    await waitFor(() => expect(api.logout).toHaveBeenCalledTimes(1));
+  });
+
+  it("opens CommandPalette and searches products", async () => {
+    vi.mocked(api.listProducts).mockResolvedValue({
+      items: [
+        {
+          id: "p1",
+          name: "글렌알라키 15년",
+          name_en: "GlenAllachie 15",
+          category_path: ["위스키", "싱글몰트"],
+          effective_rating: "9",
+          metrics: { in_stock_count: 1 },
+        },
+      ],
+      total: 1,
+      next_cursor: null,
+    } as unknown as ProductPage);
+
+    const onOpenChange = vi.fn();
+    const onQuickAction = vi.fn();
+    wrap(<CommandPalette open onOpenChange={onOpenChange} onQuickAction={onQuickAction} />);
+
+    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText(/초성/), { target: { value: "글렌" } });
+    fireEvent.click(screen.getByText("한 잔 시음 기록"));
+    expect(onQuickAction).toHaveBeenCalledWith("pour");
+    fireEvent.click(screen.getByText("산 술 등록 / AI OCR"));
+    expect(onQuickAction).toHaveBeenCalledWith("intake");
+    fireEvent.click(screen.getByText("매장 바코드 스캔"));
+    expect(onQuickAction).toHaveBeenCalledWith("scan");
+    fireEvent.click(screen.getByText("글렌알라키 15년"));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("mounts root App routes and opens drawers via Quick-Log Hub", async () => {
+    vi.mocked(api.setupStatus).mockResolvedValue({ needs_setup: false });
+    vi.mocked(api.me).mockResolvedValue(USER);
+    vi.mocked(api.statsSummary).mockResolvedValue({
+      total_products: 0,
+      purchased_bottles: 0,
+      in_stock_bottles: 0,
+      opened_bottles: 0,
+      consumed_bottles: 0,
+      total_paid_amount: "0",
+      total_list_amount: "0",
+      inventory_value_paid: "0",
+      tasting_sessions: 0,
+    } as never);
+    vi.mocked(api.listDrinkableBottles).mockResolvedValue([]);
+    vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(api.listProducts).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(api.listCategories).mockResolvedValue({ items: [], max_depth: 0, depth_limit: 4 });
+    vi.mocked(api.listVendors).mockResolvedValue([]);
+    vi.mocked(api.tastingTaxonomy).mockResolvedValue({ flavors: {}, sensory_axes: [] });
+
+    wrap(<App />, ["/"]);
+    expect(await screen.findByText("오늘 어떤 한 잔으로 시작할까요?")).toBeInTheDocument();
+
+    // Trigger quick actions from HomePage hero
+    fireEvent.click(screen.getByRole("button", { name: /AI 소믈리에/ }));
+    expect(await screen.findByText("오늘 뭐 마실까? AI 소믈리에")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("닫기"));
+
+    fireEvent.click(screen.getByRole("button", { name: /산 술 등록/ }));
+    expect(await screen.findByText("산 술 등록 · AI 원샷 OCR")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("닫기"));
+
+    fireEvent.click(screen.getByRole("button", { name: /한 잔 기록/ }));
+    expect(await screen.findByText("한 잔 시음 기록")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("닫기"));
+
+    fireEvent.click(screen.getByRole("button", { name: /매장 스캔/ }));
+    expect(await screen.findByText("매장 바코드 스캔 · 빠른 비교")).toBeInTheDocument();
   });
 });

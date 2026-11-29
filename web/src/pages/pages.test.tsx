@@ -1,1493 +1,1075 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CategoryTree, Product, ProductMetrics } from "@/api/types";
-import { EMPTY_PRODUCT_FORM } from "@/components/ProductForm";
-import { ToastProvider } from "@/components/Toast";
-import { setLastVendorName } from "@/lastVendor";
-import { CategoriesPage } from "@/pages/CategoriesPage";
-import { ProductsPage } from "@/pages/ProductsPage";
-import type { ProductContext } from "@/router";
-import { activateDatabase, db } from "@/sync/db";
-import { captureFormDraft } from "@/sync/drafts";
-import { SyncStatusProvider } from "@/sync/SyncStatusProvider";
-import { renderWithQuery, stubRoutes } from "@/testing";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/api/client";
+import type { ShellQuickActions } from "@/components/AppShell";
+import { AuthGate } from "@/components/AuthGate";
+import { ToastProvider } from "@/components/ui/Toast";
+import { ThemeProvider } from "@/lib/theme";
+import { CellarPage } from "./CellarPage";
+import { HomePage } from "./HomePage";
+import { InsightsWishPage } from "./InsightsWishPage";
+import { ProductDetailPage } from "./ProductDetailPage";
+import { SettingsPage } from "./SettingsPage";
+import { TastingLogPage } from "./TastingLogPage";
 
-const zeroMetrics: ProductMetrics = {
-  purchased_count: 0,
-  consumed_count: 0,
-  in_stock_count: 0,
-  unopened_count: 0,
-  opened_count: 0,
-  gifted_count: 0,
-  sold_count: 0,
-  avg_list_price: null,
-  avg_paid_price: null,
-  price_per_100ml: null,
-  price_per_100ml_paid: null,
-  list_total: null,
-  paid_total: null,
-  discount_rate: null,
-  total_volume_ml: 0,
-  inventory_value_at_cost: null,
-  value_for_money: null,
+vi.mock("recharts", () => ({
+  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
+    <div data-testid="chart">{children}</div>
+  ),
+  AreaChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Area: () => null,
+  XAxis: () => null,
+  YAxis: () => null,
+  Tooltip: () => null,
+  PieChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Pie: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Cell: () => null,
+  RadarChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  PolarGrid: () => null,
+  PolarAngleAxis: () => null,
+  Radar: () => null,
+}));
+
+vi.mock("@/api/client", async (orig) => {
+  const actual = await orig<typeof import("@/api/client")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      setupStatus: vi.fn(),
+      me: vi.fn(),
+      health: vi.fn(),
+      updateProfile: vi.fn(),
+      changePassword: vi.fn(),
+      statsSummary: vi.fn(),
+      statsByCategory: vi.fn(),
+      statsTimeseries: vi.fn(),
+      statsFlavors: vi.fn(),
+      statsRankings: vi.fn(),
+      statsInsights: vi.fn(),
+      listDrinkableBottles: vi.fn(),
+      listTastings: vi.fn(),
+      tastingCalendar: vi.fn(),
+      deleteTasting: vi.fn(),
+      listDeletedTastings: vi.fn(),
+      restoreTasting: vi.fn(),
+      listProducts: vi.fn(),
+      getProduct: vi.fn(),
+      updateProduct: vi.fn(),
+      deleteProduct: vi.fn(),
+      bulkUpdateProducts: vi.fn(),
+      setProductCover: vi.fn(),
+      addSku: vi.fn(),
+      listBottles: vi.fn(),
+      openBottle: vi.fn(),
+      finishBottle: vi.fn(),
+      giftBottle: vi.fn(),
+      reopenBottle: vi.fn(),
+      moveBottleLocation: vi.fn(),
+      listPurchases: vi.fn(),
+      createPurchase: vi.fn(),
+      deletePurchase: vi.fn(),
+      listAttachments: vi.fn(),
+      uploadAttachment: vi.fn(),
+      deleteAttachment: vi.fn(),
+      listCategories: vi.fn(),
+      createCategory: vi.fn(),
+      listStorageLocations: vi.fn(),
+      createStorageLocation: vi.fn(),
+      deleteStorageLocation: vi.fn(),
+      listTags: vi.fn(),
+      createTag: vi.fn(),
+      deleteTag: vi.fn(),
+      listVendors: vi.fn(),
+      createVendor: vi.fn(),
+      listWishlist: vi.fn(),
+      createWishlist: vi.fn(),
+      deleteWishlist: vi.fn(),
+      convertWishlist: vi.fn(),
+      aiLookupProduct: vi.fn(),
+      aiSettings: vi.fn(),
+      upsertAiSetting: vi.fn(),
+      testAiSetting: vi.fn(),
+      qualityReport: vi.fn(),
+      analyzeLegacyCsv: vi.fn(),
+      commitLegacyCsv: vi.fn(),
+    },
+  };
+});
+
+const SAMPLE_PRODUCT = {
+  id: "p1",
+  name: "글렌알라키 15년",
+  name_en: "GlenAllachie 15",
+  producer_name: "GlenAllachie",
+  country: "Scotland",
+  abv: "46.0",
+  vintage: 2024,
+  personal_rating: 9,
+  avg_tasting_rating: "9.0",
+  effective_rating: "9",
+  tasting_count: 2,
+  note: "셰리 풍미가 진하다",
+  category_path: ["위스키", "싱글몰트"],
+  cover_attachment_id: "att-1",
+  tags: [{ id: "tg1", name: "셰리", color: null }],
+  skus: [
+    {
+      id: "s1",
+      volume_ml: 700,
+      barcode: "5060568320014",
+      barcode_type: "ean13",
+      package_note: null,
+    },
+  ],
+  metrics: {
+    purchased_count: 2,
+    in_stock_count: 1,
+    opened_count: 1,
+    consumed_count: 1,
+    avg_paid_price: "130000",
+    avg_list_price: "150000",
+    discount_rate: "0.133",
+    price_per_100ml: "18571",
+    price_per_100ml_list: "21428",
+    value_for_money: "0.69",
+  },
+} as never;
+
+const QUICK_MOCK: ShellQuickActions = {
+  openQuickPour: vi.fn(),
+  openQuickIntake: vi.fn(),
+  openSommelier: vi.fn(),
+  openBarcodeScan: vi.fn(),
 };
 
-function product(id: string, name: string): Product {
-  return {
-    id,
-    name,
-    name_en: null,
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-    category_id: null,
-    category_path: [],
-    producer_id: null,
-    producer_name: null,
-    country: null,
-    region: null,
-    abv: null,
-    vintage: null,
-    age_years: null,
-    personal_rating: null,
-    note: null,
-    varieties: [],
-    skus: [
-      { id: `${id}-sku`, volume_ml: 700, barcode: null, barcode_type: null, package_note: null },
-    ],
-    metrics: { ...zeroMetrics },
-  };
+function wrap(ui: React.ReactNode, initialEntries = ["/"]) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <ThemeProvider>
+      <ToastProvider>
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+        </QueryClientProvider>
+      </ToastProvider>
+    </ThemeProvider>,
+  );
 }
 
-const emptyTree: CategoryTree = { items: [], max_depth: 0, depth_limit: 8 };
+describe("v2 Pages", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.listCategories).mockResolvedValue({
+      items: [
+        {
+          id: "c1",
+          parent_id: null,
+          name: "위스키",
+          path: ["위스키"],
+          depth: 0,
+          is_seeded: true,
+          sort_order: 0,
+          product_count: 1,
+          descendant_product_count: 1,
+        },
+      ],
+      max_depth: 1,
+      depth_limit: 4,
+    });
+    vi.mocked(api.listStorageLocations).mockResolvedValue([
+      { id: "loc1", name: "거실 장식장", kind: "cabinet", in_stock_count: 3 },
+    ]);
+    vi.mocked(api.listTags).mockResolvedValue([
+      { id: "tg1", name: "셰리", color: null, product_count: 1 } as never,
+    ]);
+    vi.mocked(api.listVendors).mockResolvedValue([
+      { id: "v1", name: "보틀샵", kind: "bottle_shop", url: null, note: null, purchase_count: 1 },
+    ]);
+    vi.mocked(api.setupStatus).mockResolvedValue({ needs_setup: false });
+    vi.mocked(api.me).mockResolvedValue({
+      id: "u1",
+      email: "owner@test.com",
+      display_name: "술장주인",
+      role: "owner",
+    });
+  });
 
-beforeEach(() => sessionStorage.clear());
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  // 구매 완료 시 마지막 구매처 이름을 localStorage 에 남긴다(`lastVendor.ts`) — 다음
-  // 테스트로 새어들지 않게 매번 지운다.
-  window.localStorage.clear();
-});
-
-describe("ProductsPage", () => {
-  const NOW = "2026-01-01T00:00:00Z";
-
-  function row(overrides: Record<string, unknown>) {
-    return {
-      id: "row",
-      user_id: "u1",
-      created_at: NOW,
-      updated_at: NOW,
-      deleted_at: null,
-      ...overrides,
-    };
-  }
-
-  /** App.tsx 가 URL 해시로 하는 선택 상태 제어를, 테스트에서는 로컬 state 로 흉내낸다. */
-  /** App 처럼 화면 상태를 들고, 한 번 쓰는 표시는 받은 화면이 소비하면 지운다. */
-  function ProductsPageHarness({
-    initialProductId = null,
-    initialContext = {},
-  }: {
-    initialProductId?: string | null;
-    initialContext?: ProductContext;
-  }) {
-    const [selectedProductId, setSelectedProductId] = useState<string | null>(initialProductId);
-    const [context, setContext] = useState<ProductContext>(initialContext);
-    return (
-      <ProductsPage
-        selectedProductId={selectedProductId}
-        context={context}
-        onSelectProduct={(id, next = {}) => {
-          setSelectedProductId(id);
-          setContext(next);
-        }}
-        onDeselectProduct={() => setSelectedProductId(null)}
-        onConsumeRouteFlag={(flag) =>
-          setContext((current) =>
-            flag === "addPurchase"
-              ? { ...current, addPurchase: undefined, purchaseHandoff: undefined }
-              : current,
-          )
-        }
-        onOpenStoreMode={vi.fn()}
-      />
-    );
-  }
-
-  function renderProductsPage(
-    initial: { productId?: string | null; context?: ProductContext } = {},
-  ) {
-    return renderWithQuery(
-      <SyncStatusProvider>
-        <ToastProvider>
-          <ProductsPageHarness
-            initialProductId={initial.productId ?? null}
-            initialContext={initial.context ?? {}}
-          />
-        </ToastProvider>
-      </SyncStatusProvider>,
-    );
-  }
-
-  /** 규격 없이 제품만 시딩한다. */
-  async function seedProduct(id: string, name: string, overrides: Record<string, unknown> = {}) {
-    await db.product.put(row({ id, name, category_id: null, ...overrides }));
-  }
-
-  /** 제품 + 규격 + 구매(+ 재고 병 1개)를 함께 시딩한다. 파생 지표 계산용. */
-  async function seedProductWithPurchase(
-    id: string,
-    name: string,
-    opts: { volumeMl?: number; unitListPrice?: string; inStock?: boolean } = {},
-  ) {
-    const { volumeMl = 700, unitListPrice, inStock = true } = opts;
-    await seedProduct(id, name);
-    await db.sku.put(row({ id: `${id}-sku`, product_id: id, volume_ml: volumeMl }));
-    await db.purchase.put(
-      row({ id: `${id}-pu`, sku_id: `${id}-sku`, quantity: 1, unit_list_price: unitListPrice }),
-    );
-    await db.bottle.put(
-      row({
-        id: `${id}-b1`,
-        purchase_id: `${id}-pu`,
+  it("HomePage displays KPIs, open bottles, recent tastings, and empty states", async () => {
+    vi.mocked(api.statsSummary).mockResolvedValue({
+      total_products: 12,
+      purchased_bottles: 20,
+      in_stock_bottles: 8,
+      opened_bottles: 2,
+      consumed_bottles: 12,
+      total_paid_amount: "1800000",
+      total_list_amount: "2000000",
+      inventory_value_paid: "950000",
+      overall_discount_rate: "0.10",
+      avg_bottle_paid_price: "90000",
+      tasting_sessions: 30,
+      avg_personal_rating: "8.2",
+    } as never);
+    vi.mocked(api.listDrinkableBottles).mockResolvedValue([
+      {
+        id: "b1",
+        purchase_id: "pu1",
         label_no: 1,
-        status: inStock ? "unopened" : "finished",
-        remaining_ml: inStock ? null : 0,
-      }),
-    );
-  }
+        status: "open",
+        remaining_ml: 350,
+        volume_ml: 700,
+        product_id: "p1",
+        product_name: "글렌알라키 15년",
+        category_path: ["위스키"],
+        storage_location_name: "거실 장식장",
+        shelf_life_advice: { level: "drink_soon", label: "곧 마시기 추천", days_open: 200 },
+      },
+    ] as never);
+    vi.mocked(api.listTastings).mockResolvedValue({
+      items: [
+        {
+          id: "t1",
+          bottle_id: "b1",
+          product_id: "p1",
+          product_name: "글렌알라키 15년",
+          tasted_on: "2026-11-28",
+          poured_ml: 30,
+          rating: 9,
+          place: "집",
+          note: "꿀과 건포도",
+          flavor_tags: ["셰리", "꿀"],
+        },
+      ],
+      next_cursor: null,
+    } as never);
 
-  beforeEach(async () => {
-    await activateDatabase("u1");
+    const onPourBottle = vi.fn();
+    wrap(<HomePage quickActions={QUICK_MOCK} onPourBottle={onPourBottle} />);
+
+    expect(await screen.findByText("오늘 어떤 한 잔으로 시작할까요?")).toBeInTheDocument();
+    expect(await screen.findByText("곧 마시기 추천")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^한 잔$/ }));
+    expect(onPourBottle).toHaveBeenCalledWith("b1");
   });
 
-  afterEach(async () => {
-    await Promise.all([
-      db.product.clear(),
-      db.sku.clear(),
-      db.purchase.clear(),
-      db.bottle.clear(),
-      db.category.clear(),
-      db.vendor.clear(),
-      db.variety.clear(),
-      db.product_variety.clear(),
-      db.outbox.clear(),
-    ]);
-  });
-
-  it("목록을 불러와 표시한다", async () => {
-    await seedProduct("p1", "가상 위스키");
-
-    renderProductsPage();
-
-    expect(await screen.findByRole("table")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "가상 위스키" }).length).toBeGreaterThan(0);
-  });
-
-  it("페이지 크기보다 적으면 더 보기 버튼을 숨긴다", async () => {
-    await seedProduct("p1", "하나뿐");
-
-    renderProductsPage();
-    await screen.findByRole("table");
-
-    expect(screen.queryByRole("button", { name: "더 보기" })).not.toBeInTheDocument();
-  });
-
-  it("더 보기를 누르면 다음 페이지 분량이 화면에 더 나온다", async () => {
-    // 기본 페이지 크기(30)보다 많아야 "더 보기" 가 나타난다.
-    for (let i = 0; i < 31; i += 1) {
-      await seedProduct(`p${i}`, `술 ${String(i).padStart(2, "0")}`);
-    }
-
-    const view = renderProductsPage();
-    await screen.findByRole("table");
-    expect(screen.getByRole("heading", { name: "내 술 (31)" })).toBeInTheDocument();
-
-    const table = await screen.findByRole("table");
-    expect(within(table).getAllByRole("row")).toHaveLength(31); // 헤더 1 + 30개
-
-    await userEvent.click(screen.getByRole("button", { name: "더 보기" }));
-
-    await waitFor(() => {
-      expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(32);
+  it("CellarPage filters, sorts, exports CSV, toggles grid/table, and runs bulk update", async () => {
+    vi.mocked(api.listProducts).mockResolvedValue({
+      items: [SAMPLE_PRODUCT],
+      next_cursor: null,
     });
-    expect(screen.queryByRole("button", { name: "더 보기" })).not.toBeInTheDocument();
-    view.unmount();
-    renderProductsPage();
-    await waitFor(() =>
-      expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(32),
-    );
+    vi.mocked(api.bulkUpdateProducts).mockResolvedValue({ updated: 1 });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:csv");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+    wrap(<CellarPage quickActions={QUICK_MOCK} />);
+    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+
+    // CSV export while item is loaded
+    fireEvent.click(screen.getByRole("button", { name: /CSV/ }));
+    expect(URL.createObjectURL).toHaveBeenCalled();
+
+    // Select & bulk update
+    fireEvent.click(screen.getByLabelText("글렌알라키 15년 선택"));
+    expect(screen.getByText("1개 선택됨")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("추가할 태그 (쉼표)"), {
+      target: { value: "피트" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "일괄 적용" }));
+    await waitFor(() => expect(api.bulkUpdateProducts).toHaveBeenCalledTimes(1));
+
+    // Table view
+    fireEvent.click(screen.getByLabelText("테이블 보기"));
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("갤러리 카드 보기"));
+
+    // Search + Sort + Filters
+    fireEvent.change(screen.getByPlaceholderText("이름, 영문명, 초성(ㄱㄹㅇㄹㅋ) 검색..."), {
+      target: { value: "글렌" },
+    });
+    fireEvent.change(screen.getByLabelText("정렬 기준"), {
+      target: { value: "avg_paid_price:desc" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /필터/ }));
+    fireEvent.change(await screen.findByLabelText("보관 위치"), { target: { value: "loc1" } });
+    fireEvent.change(screen.getByLabelText("주종"), { target: { value: "c1" } });
+    fireEvent.change(screen.getByLabelText("태그"), { target: { value: "tg1" } });
   });
 
-  it("이름으로 검색하면 일치하는 제품만 남는다", async () => {
-    await seedProduct("p1", "글렌캐스크 스트렝스");
-    await seedProduct("p2", "라프로익");
-
-    renderProductsPage();
-    await screen.findByLabelText("이름 검색");
-
-    await userEvent.type(screen.getByLabelText("이름 검색"), "캐스크");
-
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "글렌캐스크 스트렝스" }).length).toBeGreaterThan(
-        0,
-      );
-      expect(screen.queryByRole("button", { name: "라프로익" })).not.toBeInTheDocument();
-    });
-  });
-
-  it("주종·도수·평점 필터를 적용한다", async () => {
-    await db.category.bulkPut([
-      row({ id: "liquor", parent_id: null, name: "양주" }),
-      row({ id: "whisky", parent_id: "liquor", name: "위스키" }),
-    ]);
-    await seedProduct("p1", "위스키 술", {
-      category_id: "whisky",
-      abv: "43.0",
-      personal_rating: "4.5",
-    });
-    await seedProduct("p2", "다른 술", { category_id: null, abv: "5.0", personal_rating: "2.0" });
-
-    renderProductsPage();
-    // 카테고리 트리도 Dexie 라이브 쿼리라 첫 렌더에는 옵션이 비어 있을 수 있다.
-    await waitFor(() => {
-      expect(screen.getByLabelText("주종").querySelectorAll("option").length).toBeGreaterThan(1);
-    });
-
-    // 상위 주종을 고르면 하위(위스키)까지 포함한다.
-    await userEvent.selectOptions(screen.getByLabelText("주종"), "liquor");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "위스키 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "다른 술" })).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-    await userEvent.type(screen.getByLabelText("도수 (%)"), "40");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "위스키 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "다른 술" })).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-    await userEvent.type(screen.getByLabelText("도수 최대"), "10");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "다른 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "위스키 술" })).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-    await userEvent.type(screen.getByLabelText("내 평점 최소"), "4");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "위스키 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "다른 술" })).not.toBeInTheDocument();
-    });
-  });
-
-  it("검색창은 접지 않고 나머지 필터만 버튼으로 펼치고 접는다", async () => {
-    renderProductsPage();
-    const toggle = await screen.findByRole("button", { name: /^필터( \d+)?$/ });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    // 접힌 상태에서도 검색창은 보인다(D263).
-    expect(screen.getByLabelText("이름 검색")).toBeVisible();
-
-    await userEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-
-    await userEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("적용 중인 필터 수를 접힌 필터 버튼에 보인다", async () => {
-    renderProductsPage();
-    const toggle = await screen.findByRole("button", { name: /^필터( \d+)?$/ });
-    await userEvent.click(toggle);
-    await userEvent.type(screen.getByLabelText("내 평점 최소"), "4");
-    expect(toggle).toHaveTextContent("필터 1");
-  });
-
-  it("재고 필터를 적용한다", async () => {
-    await seedProductWithPurchase("p1", "재고 있음", { inStock: true });
-    await seedProductWithPurchase("p2", "재고 없음", { inStock: false });
-
-    renderProductsPage();
-    await screen.findByLabelText("재고");
-
-    await userEvent.selectOptions(screen.getByLabelText("재고"), "true");
-
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "재고 있음" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "재고 없음" })).not.toBeInTheDocument();
-    });
-  });
-
-  it("정렬 키와 방향을 적용한다", async () => {
-    // 500ml/100000원 → 100ml당 20000원. 1000ml/50000원 → 100ml당 5000원.
-    await seedProductWithPurchase("cheap", "저렴한 술", { volumeMl: 1000, unitListPrice: "50000" });
-    await seedProductWithPurchase("pricey", "비싼 술", { volumeMl: 500, unitListPrice: "100000" });
-
-    renderProductsPage();
-    await screen.findByLabelText("정렬");
-
-    await userEvent.selectOptions(screen.getByLabelText("정렬"), "price_per_100ml");
-    await userEvent.click(screen.getByRole("button", { name: "정렬 방향: 오름차순" }));
-
-    await waitFor(() => {
-      const table = screen.getByRole("table");
-      // 정렬 헤더도 버튼이라 tbody 로 좁혀 제품 이름 버튼만 본다.
-      const rows = within(table).getAllByRole("row").slice(1);
-      const names = rows.map((row) => within(row).getAllByRole("button")[0]?.textContent);
-      expect(names).toEqual(["비싼 술", "저렴한 술"]);
-    });
-  });
-
-  it("재고 우선 정렬은 기본으로 켜져 있어 이름순보다 재고(미개봉) 유무를 먼저 적용한다", async () => {
-    // 이름은 "가없음" 이 알파벳상 먼저지만, 재고 우선 정렬이 켜져 있으면 재고(미개봉)가
-    // 있는 "나재고" 가 먼저 나와야 한다.
-    await seedProduct("p-none", "가없음");
-    await seedProductWithPurchase("p-stock", "나재고", { inStock: true });
-
-    renderProductsPage();
-
-    await waitFor(() => {
-      const table = screen.getByRole("table");
-      const rows = within(table).getAllByRole("row").slice(1);
-      const names = rows.map((row) => within(row).getAllByRole("button")[0]?.textContent);
-      expect(names).toEqual(["나재고", "가없음"]);
-    });
-  });
-
-  it("재고 우선 정렬 체크박스를 끄면 정렬 키만(재고 유무 무시) 적용된다", async () => {
-    await seedProduct("p-none", "가없음");
-    await seedProductWithPurchase("p-stock", "나재고", { inStock: true });
-
-    renderProductsPage();
-    const checkbox = await screen.findByRole("checkbox", { name: /재고 있는 술 먼저/ });
-    expect(checkbox).toBeChecked();
-
-    await userEvent.click(checkbox);
-    expect(checkbox).not.toBeChecked();
-
-    await waitFor(() => {
-      const table = screen.getByRole("table");
-      const rows = within(table).getAllByRole("row").slice(1);
-      const names = rows.map((row) => within(row).getAllByRole("button")[0]?.textContent);
-      expect(names).toEqual(["가없음", "나재고"]);
-    });
-  });
-
-  it("재고 우선 정렬 선택은 localStorage 에 저장되어 재마운트해도 유지된다", async () => {
-    const { unmount } = renderProductsPage();
-    const checkbox = await screen.findByRole("checkbox", { name: /재고 있는 술 먼저/ });
-    await userEvent.click(checkbox);
-    expect(checkbox).not.toBeChecked();
-    unmount();
-
-    renderProductsPage();
-    const remountedCheckbox = await screen.findByRole("checkbox", { name: /재고 있는 술 먼저/ });
-    expect(remountedCheckbox).not.toBeChecked();
-  });
-
-  it("필터 순서를 편집하면 실제 화면에 반영되고 재마운트해도 유지된다", async () => {
-    const { unmount } = renderProductsPage();
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 순서 편집" }));
-    await userEvent.click(screen.getByRole("button", { name: "국가 위로 이동" }));
-    await userEvent.click(screen.getByRole("button", { name: "완료" }));
-
-    // "국가" 가 기본 순서에서 상시 표시 바로 다음(접힌 영역의 첫 항목)이라, 한 번만
-    // 위로 옮기면 "더 많은 필터" 밖(상시 표시)으로 나온다.
-    expect(screen.getByLabelText("국가")).toBeInTheDocument();
-    unmount();
-
-    renderProductsPage();
-    expect(await screen.findByLabelText("국가")).toBeInTheDocument();
-  });
-
-  it("더 많은 필터(국가·빈티지 범위·구매처·품종·100ml당 가격 범위)를 적용한다", async () => {
-    await db.vendor.bulkPut([
-      row({ id: "vendorA", name: "가상마트A", kind: "mart" }),
-      row({ id: "vendorB", name: "가상마트B", kind: "mart" }),
-    ]);
-    await db.product.bulkPut([
-      row({
-        id: "p1",
-        name: "스코틀랜드 술",
-        category_id: null,
-        country: "스코틀랜드",
-        vintage: 2015,
-      }),
-      row({ id: "p2", name: "프랑스 술", category_id: null, country: "프랑스", vintage: 2020 }),
-    ]);
-    await db.sku.bulkPut([
-      row({ id: "s1", product_id: "p1", volume_ml: 700 }),
-      row({ id: "s2", product_id: "p2", volume_ml: 700 }),
-    ]);
-    await db.purchase.bulkPut([
-      row({
+  it("ProductDetailPage handles overview, bottles, photos, tastings, purchases, edit, AI, and delete", async () => {
+    vi.mocked(api.getProduct).mockResolvedValue(SAMPLE_PRODUCT);
+    vi.mocked(api.listBottles).mockResolvedValue([
+      { id: "b1", purchase_id: "pu1", label_no: 1, status: "unopened", storage_location_id: null },
+      {
+        id: "b2",
+        purchase_id: "pu1",
+        label_no: 2,
+        status: "finished",
+        storage_location_id: "loc1",
+      },
+    ] as never);
+    vi.mocked(api.listTastings).mockResolvedValue({
+      items: [
+        {
+          id: "t1",
+          bottle_id: null,
+          product_id: "p1",
+          product_name: "글렌알라키 15년",
+          tasted_on: "2026-11-15",
+          poured_ml: 30,
+          rating: 9,
+          place: "몰트바",
+          nose: "셰리",
+          palate: "꿀",
+          finish: "긴 여운",
+          note: "훌륭함",
+          flavor_tags: ["셰리"],
+        },
+      ],
+      next_cursor: null,
+    } as never);
+    vi.mocked(api.listPurchases).mockResolvedValue([
+      {
         id: "pu1",
         sku_id: "s1",
-        vendor_id: "vendorA",
+        vendor_name: "보틀샵",
+        volume_ml: 700,
         quantity: 1,
-        unit_list_price: "70000",
-        purchased_on: "2015-05-01",
-      }),
-      row({
-        id: "pu2",
-        sku_id: "s2",
-        vendor_id: "vendorB",
-        quantity: 1,
-        unit_list_price: "7000",
-        purchased_on: "2020-05-01",
-      }),
+        unit_paid_price: "130000",
+        unit_list_price: "150000",
+        currency: "KRW",
+        purchased_on: "2026-10-01",
+        discount_note: "할인",
+      },
+    ] as never);
+    vi.mocked(api.listAttachments).mockResolvedValue([
+      { id: "att-1", kind: "label", content_type: "image/webp", size_bytes: 12000 },
+      { id: "att-2", kind: "bottle", content_type: "image/webp", size_bytes: 12000 },
+    ] as never);
+    vi.mocked(api.openBottle).mockResolvedValue({ id: "b1", status: "open" } as never);
+    vi.mocked(api.finishBottle).mockResolvedValue({ id: "b1", status: "finished" } as never);
+    vi.mocked(api.giftBottle).mockResolvedValue({ id: "b1", status: "gifted" } as never);
+    vi.mocked(api.reopenBottle).mockResolvedValue({ id: "b2", status: "open" } as never);
+    vi.mocked(api.moveBottleLocation).mockResolvedValue({ id: "b1", status: "unopened" } as never);
+    vi.mocked(api.setProductCover).mockResolvedValue(SAMPLE_PRODUCT);
+    vi.mocked(api.deleteAttachment).mockResolvedValue(undefined);
+    vi.mocked(api.uploadAttachment).mockResolvedValue({ id: "att-3" } as never);
+    vi.mocked(api.aiLookupProduct).mockResolvedValue({
+      query: "글렌알라키 15년",
+      summary: "셰리 캐스크 숙성 스페이사이드 싱글몰트",
+      tasting_notes: "건포도, 초콜릿",
+      market_price_min_krw: 120000,
+      market_price_max_krw: 150000,
+      sources: [{ title: "리뷰", url: "https://example.com", domain: "example.com" }],
+      provider: "openai",
+      model: "gpt-4.1-mini",
+    } as never);
+    vi.mocked(api.updateProduct).mockResolvedValue(SAMPLE_PRODUCT);
+    vi.mocked(api.createPurchase).mockResolvedValue({ id: "pu2" } as never);
+    vi.mocked(api.deletePurchase).mockResolvedValue(undefined);
+    vi.mocked(api.deleteTasting).mockResolvedValue(undefined);
+    vi.mocked(api.deleteProduct).mockResolvedValue(undefined);
+
+    // Overview tab
+    const { unmount } = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+        <Route path="/cellar" element={<div>셀러 목록</div>} />
+      </Routes>,
+      ["/cellar/p1"],
+    );
+
+    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "개봉하기" }));
+    await waitFor(() => expect(api.openBottle).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "다 마심" }));
+    await waitFor(() => expect(api.finishBottle).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "증여" }));
+    await waitFor(() => expect(api.giftBottle).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "개봉으로 되돌리기" }));
+    await waitFor(() => expect(api.reopenBottle).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("병 1 보관 위치"), { target: { value: "loc1" } });
+    await waitFor(() => expect(api.moveBottleLocation).toHaveBeenCalled());
+
+    // Gallery actions
+    fireEvent.click(screen.getByRole("button", { name: "대표로 지정" }));
+    await waitFor(() => expect(api.setProductCover).toHaveBeenCalledWith("p1", "att-2"));
+    const delAttBtns = screen.getAllByLabelText("사진 삭제");
+    if (delAttBtns[0]) fireEvent.click(delAttBtns[0]);
+    await waitFor(() => expect(api.deleteAttachment).toHaveBeenCalled());
+
+    // AI lookup + Edit modal + Add Purchase drawer
+    fireEvent.click(screen.getByRole("button", { name: /AI 시세·정보/ }));
+    expect(await screen.findByText(/셰리 캐스크 숙성/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /정보 편집/ }));
+    expect(await screen.findByText("제품 정보 편집")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("제품명"), {
+      target: { value: "글렌알라키 15년 배치" },
+    });
+    fireEvent.change(screen.getByLabelText("영문명"), { target: { value: "GlenAllachie 15" } });
+    fireEvent.change(screen.getByLabelText("국가"), { target: { value: "Scotland" } });
+    fireEvent.change(screen.getByLabelText("도수 (%)"), { target: { value: "46" } });
+    fireEvent.change(screen.getByLabelText("태그 (쉼표 구분)"), {
+      target: { value: "셰리, 달콤" },
+    });
+    fireEvent.change(screen.getByLabelText("메모"), { target: { value: "수정 메모" } });
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(api.updateProduct).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: /구매 추가/ }));
+    expect(await screen.findByText("구매 기록 추가")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("병수"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("병당 실구매가 (원)"), { target: { value: "120000" } });
+    fireEvent.change(screen.getByLabelText("병당 정가 (원)"), { target: { value: "150000" } });
+    fireEvent.click(screen.getByRole("button", { name: "구매 저장" }));
+    await waitFor(() => expect(api.createPurchase).toHaveBeenCalledTimes(1));
+
+    const photoInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(photoInput, {
+      target: { files: [new File(["img"], "bottle.jpg", { type: "image/jpeg" })] },
+    });
+    await waitFor(() => expect(api.uploadAttachment).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: /^삭제$/ }));
+    expect(await screen.findByText("이 제품을 삭제할까요?")).toBeInTheDocument();
+    const delBtns = screen.getAllByRole("button", { name: /^삭제$/ });
+    const confirmDel = delBtns[delBtns.length - 1];
+    if (confirmDel) fireEvent.click(confirmDel);
+    await waitFor(() => expect(api.deleteProduct).toHaveBeenCalledWith("p1"));
+
+    unmount();
+
+    // Tastings tab
+    const u2 = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+      </Routes>,
+      ["/cellar/p1?tab=tastings"],
+    );
+    expect(await screen.findByText("훌륭함")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("시음 삭제"));
+    await waitFor(() => expect(api.deleteTasting).toHaveBeenCalledWith("t1"));
+    u2.unmount();
+
+    // Purchases tab + product delete
+    wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+        <Route path="/cellar" element={<div>셀러 목록</div>} />
+      </Routes>,
+      ["/cellar/p1?tab=purchases"],
+    );
+    expect(await screen.findByText(/보틀샵/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("구매 삭제"));
+    await waitFor(() => expect(api.deletePurchase).toHaveBeenCalledWith("pu1"));
+  });
+
+  it("TastingLogPage navigates months, filters by day, and deletes tasting", async () => {
+    vi.mocked(api.tastingCalendar).mockResolvedValue([
+      { date: "2026-11-15", count: 2, total_poured_ml: 60, avg_rating: "9.0" },
     ]);
-    await db.variety.bulkPut([row({ id: "v1", name: "싱글몰트" })]);
-    await db.product_variety.put(
-      row({ id: "pv1", product_id: "p1", variety_id: "v1", sort_order: 0 }),
-    );
+    vi.mocked(api.listTastings).mockResolvedValue({
+      items: [
+        {
+          id: "t1",
+          bottle_id: null,
+          product_id: "p1",
+          product_name: "글렌알라키 15년",
+          tasted_on: "2026-11-15",
+          poured_ml: 30,
+          rating: 9,
+          place: "몰트바",
+          companions: "친구",
+          nose: "바닐라",
+          palate: "꿀",
+          finish: "오크",
+          note: "바에서 한 잔",
+          flavor_tags: ["셰리"],
+        },
+      ],
+      next_cursor: null,
+    } as never);
+    vi.mocked(api.deleteTasting).mockResolvedValue(undefined);
 
-    renderProductsPage();
-    await screen.findAllByRole("button", { name: "스코틀랜드 술" });
-    await userEvent.click(screen.getByText("더 많은 필터"));
-
-    await userEvent.type(screen.getByLabelText("국가"), "스코틀랜드");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "스코틀랜드 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "프랑스 술" })).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-    // <details> 는 리액트가 제어하지 않는 DOM 상태라 필터 초기화로 닫히지 않는다 —
-    // 다시 열 필요가 없다.
-    await userEvent.type(screen.getByLabelText("빈티지"), "2018");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "프랑스 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "스코틀랜드 술" })).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-    // <details> 는 리액트가 제어하지 않는 DOM 상태라 필터 초기화로 닫히지 않는다 —
-    // 다시 열 필요가 없다.
-    await userEvent.selectOptions(screen.getByLabelText("구매처"), "vendorA");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "스코틀랜드 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "프랑스 술" })).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-    // <details> 는 리액트가 제어하지 않는 DOM 상태라 필터 초기화로 닫히지 않는다 —
-    // 다시 열 필요가 없다.
-    await userEvent.type(screen.getByLabelText("품종·스타일"), "싱글몰트");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "스코틀랜드 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "프랑스 술" })).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-    // <details> 는 리액트가 제어하지 않는 DOM 상태라 필터 초기화로 닫히지 않는다 —
-    // 다시 열 필요가 없다.
-    // p1: 700ml/70000원 → 100ml당 10000원. p2: 700ml/7000원 → 100ml당 1000원.
-    await userEvent.type(screen.getByLabelText("100ml당 가격 (원)"), "5000");
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "스코틀랜드 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "프랑스 술" })).not.toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-    // <details> 는 리액트가 제어하지 않는 DOM 상태라 필터 초기화로 닫히지 않는다 —
-    // 다시 열 필요가 없다. `type="date"` 입력은 userEvent.type 이 불안정해 change 로 채운다.
-    fireEvent.change(screen.getByLabelText("구매일"), { target: { value: "2018-01-01" } });
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "프랑스 술" }).length).toBeGreaterThan(0);
-      expect(screen.queryByRole("button", { name: "스코틀랜드 술" })).not.toBeInTheDocument();
-    });
+    wrap(<TastingLogPage onOpenQuickPour={vi.fn()} />);
+    expect(await screen.findByText("바에서 한 잔")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("이전 달"));
+    fireEvent.click(screen.getByLabelText("다음 달"));
+    fireEvent.click(screen.getByLabelText("시음 삭제"));
+    await waitFor(() => expect(api.deleteTasting).toHaveBeenCalledWith("t1"));
   });
 
-  it("필터를 초기화한다", async () => {
-    renderProductsPage();
-    const search = await screen.findByLabelText("이름 검색");
-    await userEvent.type(search, "라프로익");
-    expect(search).toHaveValue("라프로익");
-
-    await userEvent.click(screen.getByRole("button", { name: "필터 초기화" }));
-
-    expect(screen.getByLabelText("이름 검색")).toHaveValue("");
-  });
-
-  it("등록 폼을 열고 닫는다", async () => {
-    renderProductsPage();
-    await userEvent.click(await screen.findByRole("button", { name: "새 술 등록" }));
-    expect(screen.getByLabelText("이름 *")).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "폼 닫기" }));
-    expect(screen.queryByLabelText("이름 *")).not.toBeInTheDocument();
-  });
-
-  it("온라인일 때는 기존 경로로 제품과 구매 건을 한 번에 만든다", async () => {
-    // 구매처 이름을 입력하면 목록에서 찾고 없으면 만든다. 매번 고르게 하면 입력이 느려진다.
-    // 온라인 경로는 품종까지 지원해야 하므로 outbox 가 아니라 기존 REST 호출을 그대로 쓴다.
-    const created = product("new", "새 위스키");
-    const { calls } = stubRoutes([
-      { match: "/products", method: "POST", status: 201, body: created },
-      { match: "/vendors", method: "GET", body: [] },
-      { match: "/vendors", method: "POST", status: 201, body: { id: "v-new", name: "가상마트" } },
-      { match: "/purchases", method: "POST", status: 201, body: { id: "pu1" } },
-    ]);
-
-    renderProductsPage();
-    await userEvent.click(await screen.findByRole("button", { name: "새 술 등록" }));
-    const form = screen.getByRole("heading", { name: "새 술 등록" }).closest("form") as HTMLElement;
-
-    await userEvent.type(within(form).getByLabelText("이름 *"), "새 위스키");
-    await userEvent.type(within(form).getByLabelText("도수 (%)"), "43");
-    await userEvent.click(within(form).getByText("더 입력", { exact: false, selector: "summary" }));
-    await userEvent.type(within(form).getByLabelText("빈티지"), "2010");
-    // 별을 다시 누르면 반 점 내린다(5 → 4.5).
-    await userEvent.click(within(form).getByRole("button", { name: "5점" }));
-    await userEvent.click(within(form).getByRole("button", { name: "5점" }));
-    await userEvent.type(
-      within(form).getByLabelText("품종·스타일 (쉼표로 구분)"),
-      "싱글몰트, 셰리캐스크",
-    );
-    await userEvent.type(within(form).getByLabelText("메모"), "선물 받음");
-    await userEvent.type(within(form).getByLabelText("용량 (ml)"), "700");
-    await userEvent.type(within(form).getByLabelText("병수"), "2");
-    await userEvent.clear(within(form).getByLabelText("구매일"));
-    await userEvent.type(within(form).getByLabelText("구매일"), "2026-01-01");
-    await userEvent.type(within(form).getByLabelText("병당 정가 (원)"), "100000");
-    await userEvent.type(within(form).getByLabelText("병당 실구매가 (원)"), "90000");
-    await userEvent.type(within(form).getByLabelText("구매처"), "가상마트");
-    await userEvent.click(within(form).getByRole("button", { name: "등록" }));
-
-    await waitFor(() => {
-      expect(calls.some((call) => call.method === "POST" && call.url.includes("/purchases"))).toBe(
-        true,
-      );
-    });
-
-    const productCall = calls.find(
-      (call) => call.method === "POST" && call.url.includes("/products"),
-    );
-    expect(productCall?.body).toMatchObject({
-      name: "새 위스키",
-      abv: "43",
-      vintage: 2010,
-      personal_rating: "4.5",
-      variety_names: ["싱글몰트", "셰리캐스크"],
-      note: "선물 받음",
-    });
-
-    const purchaseCall = calls.find(
-      (call) => call.method === "POST" && call.url.includes("/purchases"),
-    );
-    expect(purchaseCall?.body).toMatchObject({
-      quantity: 2,
-      purchased_on: "2026-01-01",
-      unit_list_price: "100000",
-      unit_paid_price: "90000",
-      vendor_id: "v-new",
-    });
-  });
-
-  it("구매 정보를 비우면 제품만 만든다", async () => {
-    const { calls } = stubRoutes([
-      { match: "/products", method: "POST", status: 201, body: product("only", "제품만") },
-    ]);
-
-    renderProductsPage();
-    await userEvent.click(await screen.findByRole("button", { name: "새 술 등록" }));
-    await userEvent.type(screen.getByLabelText("이름 *"), "제품만");
-    await userEvent.click(screen.getByRole("button", { name: "등록" }));
-
-    await waitFor(() => {
-      expect(calls.some((call) => call.method === "POST" && call.url.includes("/products"))).toBe(
-        true,
-      );
-    });
-    expect(calls.some((call) => call.url.includes("/purchases"))).toBe(false);
-  });
-
-  it("라벨 인식 결과로 폼을 채우고 등록하면 원본 사진을 첨부로 올린다", async () => {
-    const created = product("labeled", "라벨로 등록한 위스키");
-    const { calls } = stubRoutes([
+  it("InsightsWishPage renders insights periods & wishlist AI/convert/delete flows", async () => {
+    vi.mocked(api.statsInsights).mockResolvedValue({
+      period_spend: "750000",
+      period_bottles: 8,
+      period_tastings: 10,
+      avg_paid_price: "93750",
+    } as never);
+    vi.mocked(api.statsByCategory).mockResolvedValue([
       {
-        match: "/ocr/label",
-        method: "POST",
-        body: {
-          name: "라벨로 등록한 위스키",
-          name_confidence: 0.9,
-          producer: null,
-          producer_confidence: 0,
-          abv: 43,
-          abv_confidence: 0.8,
-          volume_ml: 700,
-          volume_ml_confidence: 0.9,
+        category_id: "c1",
+        category_name: "위스키",
+        category_path: ["위스키"],
+        product_count: 5,
+        purchased_count: 8,
+        in_stock_count: 5,
+        total_paid_amount: "750000",
+        avg_paid_price: "93750",
+      },
+    ] as never);
+    vi.mocked(api.statsTimeseries).mockResolvedValue([
+      {
+        bucket: "2026-11",
+        purchase_count: 2,
+        bottle_count: 2,
+        paid_amount: "200000",
+        tasting_count: 4,
+      },
+    ] as never);
+    vi.mocked(api.statsFlavors).mockResolvedValue({
+      top_flavors: [{ tag: "셰리", count: 5, avg_rating: "9.0" }],
+      sensory_averages: [
+        { key: "body", label: "바디감", average: 4.2, count: 5 },
+        { key: "sweetness", label: "당도", average: 3.5, count: 5 },
+      ],
+      total_tastings: 10,
+    } as never);
+    vi.mocked(api.statsRankings).mockResolvedValue({
+      by_personal_rating: [{ product_id: "p1", product_name: "글렌알라키 15년", value: "9" }],
+      by_value_for_money: [{ product_id: "p1", product_name: "글렌알라키 15년", value: "0.7" }],
+      by_bottle_price: [{ product_id: "p1", product_name: "글렌알라키 15년", value: "130000" }],
+      by_price_per_100ml: [{ product_id: "p1", product_name: "글렌알라키 15년", value: "18571" }],
+    } as never);
+    vi.mocked(api.listWishlist).mockResolvedValue([
+      {
+        id: "w1",
+        name: "스프링뱅크 15년",
+        target_price: "220000",
+        currency: "KRW",
+        reference_urls: ["https://example.com"],
+        note: "보틀샵 대기",
+      },
+    ] as never);
+    vi.mocked(api.createWishlist).mockResolvedValue({ id: "w2", name: "아드벡 우거달" } as never);
+    vi.mocked(api.aiLookupProduct).mockResolvedValue({
+      query: "스프링뱅크 15년",
+      summary: "캠벨타운 대표 셰리 싱글몰트",
+      market_price_min_krw: 200000,
+      market_price_max_krw: 250000,
+      sources: [],
+      provider: "openai",
+      model: "gpt-4.1-mini",
+    } as never);
+    vi.mocked(api.convertWishlist).mockResolvedValue({
+      product_id: "p1",
+      purchase_id: "pu1",
+      sku_id: "s1",
+    } as never);
+    vi.mocked(api.deleteWishlist).mockResolvedValue(undefined);
+
+    // Insights tab + period switches
+    const u1 = wrap(<InsightsWishPage />, ["/insights"]);
+    expect(await screen.findByText("최고 평점 TOP 5")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "올해" }));
+    fireEvent.click(screen.getByRole("button", { name: "최근 6개월" }));
+    u1.unmount();
+
+    // Wishlist tab: add + AI lookup + convert modal + delete
+    wrap(
+      <Routes>
+        <Route path="/insights" element={<InsightsWishPage />} />
+        <Route path="/cellar/:id" element={<div>전환 완료</div>} />
+      </Routes>,
+      ["/insights?tab=wishlist"],
+    );
+    expect(await screen.findByText("스프링뱅크 15년")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("술 이름 *"), { target: { value: "아드벡 우거달" } });
+    fireEvent.change(screen.getByLabelText("목표가 (원)"), { target: { value: "140000" } });
+    fireEvent.change(screen.getByLabelText("참고 링크"), {
+      target: { value: "https://shop.test" },
+    });
+    fireEvent.change(screen.getByLabelText("메모"), { target: { value: "면세점 체크" } });
+    fireEvent.click(screen.getByRole("button", { name: /위시리스트 담기/ }));
+    await waitFor(() => expect(api.createWishlist).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByLabelText("위시 삭제"));
+    await waitFor(() => expect(api.deleteWishlist).toHaveBeenCalledWith("w1"));
+
+    fireEvent.click(screen.getByRole("button", { name: /AI 시세 조회/ }));
+    expect(await screen.findByText(/캠벨타운 대표 셰리/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /구매 전환/ }));
+    expect(await screen.findByText(/구매 전환: 스프링뱅크 15년/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("용량 (ml)"), { target: { value: "700" } });
+    fireEvent.change(screen.getByLabelText("병수"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("병당 실구매가 (원)"), { target: { value: "215000" } });
+    fireEvent.change(screen.getByLabelText("구매일"), { target: { value: "2026-11-29" } });
+    fireEvent.click(screen.getByRole("button", { name: "내 술장에 추가" }));
+    await waitFor(() => expect(api.convertWishlist).toHaveBeenCalledTimes(1));
+  });
+
+  it("SettingsPage covers all 4 tabs: AI/Search, Appearance/Account, Master Data, Maintenance", async () => {
+    vi.mocked(api.aiSettings).mockResolvedValue({
+      active_ai_provider: "claude",
+      active_ai_model: "claude-sonnet-4-5",
+      providers: [
+        {
+          provider: "openai",
+          kind: "ai",
+          label: "OpenAI",
+          configured: true,
+          source: "env",
+          api_key_hint: "1234",
+          model: "gpt-4.1-mini",
+          recommended_models: ["gpt-4.1-mini", "gpt-4.1"],
+          is_default: false,
+          is_enabled: true,
+          decryption_error: false,
+        },
+        {
+          provider: "naver_hub",
+          kind: "search",
+          label: "Naver Search",
+          configured: false,
+          source: "none",
+          api_key_hint: null,
+          model: null,
+          recommended_models: [],
+          is_default: false,
+          is_enabled: false,
+          decryption_error: false,
+        },
+      ],
+    });
+    vi.mocked(api.upsertAiSetting).mockResolvedValue({
+      provider: "openai",
+      configured: true,
+    } as never);
+    vi.mocked(api.testAiSetting).mockResolvedValue({
+      provider: "openai",
+      ok: true,
+      detail: "OpenAI 연결 성공",
+    });
+    vi.mocked(api.health).mockResolvedValue({
+      status: "ok",
+      version: "2.0.0",
+      environment: "production",
+      database_connected: true,
+      schema_ready: true,
+      migration_revision: "0022_v2_renewal",
+      supported_revisions: ["0022_v2_renewal"],
+      migration_revisions: ["0022_v2_renewal"],
+    });
+    vi.mocked(api.updateProfile).mockResolvedValue({
+      id: "u1",
+      email: "owner@test.com",
+      display_name: "새이름",
+      role: "owner",
+    });
+    vi.mocked(api.changePassword).mockResolvedValue(undefined);
+    vi.mocked(api.createStorageLocation).mockResolvedValue({
+      id: "loc2",
+      name: "와인셀러",
+      kind: "cabinet",
+      in_stock_count: 0,
+    });
+    vi.mocked(api.deleteStorageLocation).mockResolvedValue(undefined);
+    vi.mocked(api.createTag).mockResolvedValue({
+      id: "tg2",
+      name: "피트",
+      product_count: 0,
+    } as never);
+    vi.mocked(api.deleteTag).mockResolvedValue(undefined);
+    vi.mocked(api.createCategory).mockResolvedValue({ id: "c2", name: "진" } as never);
+    vi.mocked(api.createVendor).mockResolvedValue({ id: "v2", name: "면세점" } as never);
+    vi.mocked(api.qualityReport).mockResolvedValue({
+      missing_category: [],
+      missing_price: [],
+      missing_vendor: [],
+      missing_volume: [],
+      duplicate_vendors: [],
+    });
+    vi.mocked(api.listDeletedTastings).mockResolvedValue([
+      { id: "dt1", product_name: "맥캘란 12년", tasted_on: "2026-10-01" },
+    ] as never);
+    vi.mocked(api.restoreTasting).mockResolvedValue({ id: "dt1" } as never);
+    vi.mocked(api.commitLegacyCsv).mockResolvedValue({
+      products_created: 3,
+      purchases_created: 4,
+      bottles_created: 5,
+    } as never);
+
+    // Tab 1: AI & Search
+    const u1 = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=ai"],
+    );
+    expect(await screen.findByText("OpenAI")).toBeInTheDocument();
+    expect(screen.getByText("Naver Search")).toBeInTheDocument();
+    const saveBtns = screen.getAllByRole("button", { name: "저장" });
+    if (saveBtns[0]) fireEvent.click(saveBtns[0]);
+    await waitFor(() => expect(api.upsertAiSetting).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "기본 AI로 지정" }));
+    const testBtns = screen.getAllByRole("button", { name: "연결 테스트" });
+    if (testBtns[0]) fireEvent.click(testBtns[0]);
+    expect(await screen.findByText("OpenAI 연결 성공")).toBeInTheDocument();
+    u1.unmount();
+
+    // Tab 2: Appearance & Account
+    const u2 = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=appearance"],
+    );
+    expect(await screen.findByText("테마 · 화면 스타일")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Tasting Light" }));
+    fireEvent.change(screen.getByLabelText("표시 이름"), { target: { value: "새이름" } });
+    fireEvent.click(screen.getByRole("button", { name: "이름 저장" }));
+    await waitFor(() => expect(api.updateProfile).toHaveBeenCalledWith("새이름"));
+    fireEvent.change(screen.getByPlaceholderText("현재 비밀번호"), {
+      target: { value: "oldpassword1" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("새 비밀번호 (10자 이상)"), {
+      target: { value: "newpassword12" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "비밀번호 변경" }));
+    await waitFor(() => expect(api.changePassword).toHaveBeenCalled());
+    u2.unmount();
+
+    // Tab 3: Master Data
+    const u3 = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=master"],
+    );
+    expect(await screen.findByText("보관 위치")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("예: 거실 장식장, 와인셀러"), {
+      target: { value: "와인셀러" },
+    });
+    const addBtns = screen.getAllByRole("button", { name: "추가" });
+    if (addBtns[0]) fireEvent.click(addBtns[0]);
+    await waitFor(() => expect(api.createStorageLocation).toHaveBeenCalled());
+    fireEvent.click(screen.getByLabelText("거실 장식장 삭제"));
+    await waitFor(() => expect(api.deleteStorageLocation).toHaveBeenCalledWith("loc1"));
+
+    fireEvent.change(screen.getByPlaceholderText("예: 피트, 데일리, 기념일"), {
+      target: { value: "피트" },
+    });
+    if (addBtns[1]) fireEvent.click(addBtns[1]);
+    await waitFor(() => expect(api.createTag).toHaveBeenCalled());
+    fireEvent.click(screen.getByLabelText("셰리 삭제"));
+    await waitFor(() => expect(api.deleteTag).toHaveBeenCalledWith("tg1"));
+
+    fireEvent.change(screen.getByPlaceholderText("최상위 주종 이름"), { target: { value: "진" } });
+    if (addBtns[2]) fireEvent.click(addBtns[2]);
+    await waitFor(() => expect(api.createCategory).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByPlaceholderText("새 구매처 이름"), {
+      target: { value: "면세점" },
+    });
+    if (addBtns[3]) fireEvent.click(addBtns[3]);
+    await waitFor(() => expect(api.createVendor).toHaveBeenCalled());
+    u3.unmount();
+
+    // Tab 4: Maintenance
+    wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=maintenance"],
+    );
+    expect(await screen.findByText("데이터 품질 점검")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /복구/ }));
+    await waitFor(() => expect(api.restoreTasting).toHaveBeenCalledWith("dt1"));
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const csv = new File(["col1,col2\na,b"], "legacy.csv", { type: "text/csv" });
+    fireEvent.change(fileInput, { target: { files: [csv] } });
+    fireEvent.click(screen.getByRole("button", { name: "가져오기 실행" }));
+    await waitFor(() => expect(api.commitLegacyCsv).toHaveBeenCalled());
+  });
+
+  it("handles empty states, not-found states, calendar day filter, and error branches across pages", async () => {
+    // 1. CellarPage empty state + sold-out item + toggle deselect
+    vi.mocked(api.listProducts).mockResolvedValueOnce({ items: [], next_cursor: null });
+    const uEmptyCellar = wrap(<CellarPage quickActions={QUICK_MOCK} />);
+    expect(await screen.findByText("조건에 맞는 술이 없습니다")).toBeInTheDocument();
+    uEmptyCellar.unmount();
+
+    vi.mocked(api.listProducts).mockResolvedValueOnce({
+      items: [
+        {
+          ...(SAMPLE_PRODUCT as Record<string, unknown>),
+          id: "p-empty",
+          name: "소진된 와인",
+          abv: null,
           vintage: null,
-          vintage_confidence: 0,
-          age_years: null,
-          age_years_confidence: 0,
-          category_guess: null,
-          category_guess_confidence: 0,
+          effective_rating: null,
+          tags: [],
+          metrics: { in_stock_count: 0, avg_paid_price: null, price_per_100ml: null },
         },
-      },
-      { match: "/products", method: "POST", status: 201, body: created },
-      { match: "/attachments", method: "POST", status: 201, body: { id: "att1" } },
-    ]);
+      ],
+      next_cursor: null,
+    } as never);
+    const uSoldOut = wrap(<CellarPage quickActions={QUICK_MOCK} />);
+    expect(await screen.findByText("소진")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("소진된 와인 선택"));
+    fireEvent.click(screen.getByLabelText("소진된 와인 선택"));
+    expect(screen.queryByText("1개 선택됨")).toBeNull();
+    uSoldOut.unmount();
 
-    renderProductsPage();
-    const fileInput = await screen.findByLabelText("라벨 사진으로 등록", { selector: "input" });
-    await userEvent.upload(
-      fileInput,
-      new File(["fake-png-bytes"], "label.png", { type: "image/png" }),
+    // 2. ProductDetailPage not-found + empty sub-tabs + open bottle
+    vi.mocked(api.getProduct).mockResolvedValueOnce(undefined as never);
+    vi.mocked(api.listBottles).mockResolvedValueOnce([]);
+    vi.mocked(api.listTastings).mockResolvedValueOnce({ items: [], next_cursor: null });
+    vi.mocked(api.listPurchases).mockResolvedValueOnce([]);
+    vi.mocked(api.listAttachments).mockResolvedValueOnce([]);
+    const uNotFound = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+      </Routes>,
+      ["/cellar/missing"],
     );
-
-    await userEvent.click(await screen.findByRole("button", { name: "이 정보로 등록" }));
-
-    // 프리필된 채 폼이 열린다 — 사용자가 다시 입력할 필요가 없다.
-    const form = screen.getByRole("heading", { name: "새 술 등록" }).closest("form") as HTMLElement;
-    expect(within(form).getByLabelText("이름 *")).toHaveValue("라벨로 등록한 위스키");
-    expect(within(form).getByLabelText("도수 (%)")).toHaveValue(43);
-
-    await userEvent.click(within(form).getByRole("button", { name: "등록" }));
-
-    await waitFor(() => {
-      expect(
-        calls.some((call) => call.method === "POST" && call.url.includes("/attachments")),
-      ).toBe(true);
-    });
-    const attachmentCall = calls.find(
-      (call) => call.method === "POST" && call.url.includes("/attachments"),
-    );
-    expect(attachmentCall?.body).toMatchObject({ kind: "label", product_id: "labeled" });
-  });
-
-  it("오프라인일 때는 outbox 로 제품·규격·구매·병을 한 번에 만든다", async () => {
-    vi.stubGlobal("navigator", { ...navigator, onLine: false });
-
-    renderProductsPage();
-    await userEvent.click(await screen.findByRole("button", { name: "새 술 등록" }));
-    await userEvent.type(screen.getByLabelText("이름 *"), "오프라인 위스키");
-    await userEvent.type(screen.getByLabelText("용량 (ml)"), "700");
-    await userEvent.type(screen.getByLabelText("병수"), "2");
-    await userEvent.click(screen.getByRole("button", { name: "등록" }));
-
-    await waitFor(async () => {
-      const entries = await db.outbox.toArray();
-      // product.create + sku.create + purchase.create — bottle 은 outbox 가 아니라
-      // 로컬 미러에 직접 반영된다(서버가 purchase.create 안에서 자동 생성하므로).
-      expect(entries.map((entry) => entry.entity)).toEqual(["product", "sku", "purchase"]);
-    });
-    const bottles = await db.bottle.toArray();
-    expect(bottles).toHaveLength(2);
-    expect(bottles.every((bottle) => bottle.status === "unopened")).toBe(true);
-  });
-
-  it("제품을 선택하면 상세와 구매 이력을 불러온다", async () => {
-    await seedProductWithPurchase("p1", "상세 대상");
-
-    renderProductsPage();
-    const [firstLink] = await screen.findAllByRole("button", { name: "상세 대상" });
-    await userEvent.click(firstLink as Element);
-
-    expect(await screen.findByRole("heading", { name: /상세 대상/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "← 목록으로" })).toBeInTheDocument();
-    // 제목은 상세의 제품 조회가 끝난 뒤 effect로 바뀐다. 목록 카드 제목이 먼저 잡힐 수 있어 기다린다.
-    await waitFor(() => expect(document.title).toBe("상세 대상 · 술장"));
-  });
-
-  it("제품 상세에서 수정하면 필드가 갱신된다(온라인)", async () => {
-    await seedProductWithPurchase("p1", "수정 전 이름");
-    const { calls } = stubRoutes([
-      { match: "/products/p1", method: "PATCH", body: { ...product("p1", "수정 후 이름") } },
-    ]);
-
-    renderProductsPage();
-    await userEvent.click(
-      (await screen.findAllByRole("button", { name: "수정 전 이름" }))[0] as Element,
-    );
-    await userEvent.click(await screen.findByRole("button", { name: "수정" }));
-
-    const nameInput = await screen.findByLabelText("이름 *");
-    expect(nameInput).toHaveValue("수정 전 이름");
-    await userEvent.clear(nameInput);
-    await userEvent.type(nameInput, "수정 후 이름");
-    await userEvent.click(screen.getByRole("button", { name: "저장" }));
-
-    await waitFor(() => {
-      const patchCall = calls.find((call) => call.method === "PATCH");
-      expect(patchCall?.body).toMatchObject({ name: "수정 후 이름" });
-    });
-    // 저장 후에는 수정 폼이 아니라 상세로 돌아간다.
-    expect(await screen.findByRole("button", { name: "수정" })).toBeInTheDocument();
-  });
-
-  it("외화 구매 수정은 외화 칸을 고칠 때만 통화·환율·외화 단가와 환산 실구매가를 보낸다", async () => {
-    await seedProduct("p1", "해외 구매 술");
-    await db.sku.put(row({ id: "p1-sku", product_id: "p1", volume_ml: 700 }));
-    await db.purchase.put(
-      row({
-        id: "p1-pu",
-        sku_id: "p1-sku",
-        quantity: 1,
-        unit_list_price: null,
-        unit_paid_price: "66827.00",
-        currency: "USD",
-        fx_rate: "1431.900000",
-        foreign_unit_price: "46.67",
-      }),
-    );
-    const { calls } = stubRoutes([
-      { match: "/purchases/p1-pu", method: "PATCH", body: { id: "p1-pu" } },
-    ]);
-    const patches = () =>
-      calls.filter((call) => call.method === "PATCH").map((call) => call.body as object);
-
-    renderProductsPage({ productId: "p1" });
-    const edit = async () => {
-      await userEvent.click(await screen.findByRole("button", { name: "구매 기록 수정" }));
-      return screen.getByRole("form", { name: "구매 건 수정" });
-    };
-    let form = await edit();
-    await userEvent.type(within(form).getByLabelText("병당 정가 (원)"), "70000");
-    await userEvent.click(within(form).getByRole("button", { name: "수정 저장" }));
-    await waitFor(() => expect(patches()).toHaveLength(1));
-    form = await edit();
-    const rate = within(form).getByLabelText("환율 (1 USD당 원)");
-    await userEvent.clear(rate);
-    await userEvent.type(rate, "1500");
-    await userEvent.click(within(form).getByRole("button", { name: "수정 저장" }));
-    await waitFor(() => expect(patches()).toHaveLength(2));
-
-    expect(patches()[0]).toEqual({
-      vendor_id: null,
-      purchased_on: null,
-      quantity: 1,
-      unit_list_price: "70000",
-    });
-    expect(patches()[1]).toMatchObject({
-      unit_paid_price: "70005",
-      currency: "USD",
-      fx_rate: "1500",
-      foreign_unit_price: "46.67",
-    });
-  });
-
-  it("구매 추가 폼을 제출하면 새 구매 건을 만든다", async () => {
-    await seedProductWithPurchase("p1", "구매 추가 대상");
-    const { calls } = stubRoutes([
-      { match: "/purchases", method: "POST", status: 201, body: { id: "pu-new" } },
-    ]);
-
-    renderProductsPage();
-    await userEvent.click(
-      (await screen.findAllByRole("button", { name: "구매 추가 대상" }))[0] as Element,
-    );
-    await userEvent.click(
-      within(await screen.findByRole("region", { name: "구매 이력" })).getByRole("button", {
-        name: "구매 추가",
-      }),
-    );
-    await userEvent.clear(screen.getByLabelText("병수"));
-    await userEvent.type(screen.getByLabelText("병수"), "3");
-    await userEvent.click(screen.getByRole("button", { name: "구매 저장" }));
-
-    await waitFor(() => {
-      const call = calls.find((c) => c.method === "POST" && c.url.includes("/purchases"));
-      expect(call?.body).toMatchObject({ quantity: 3, vendor_id: null });
-    });
-  });
-
-  it("이 술에 구매 추가로 연 폼을 닫고 제품 수정을 취소해도 폼을 다시 열지 않는다", async () => {
-    await seedProductWithPurchase("p1", "다시 열지 않을 술");
-
-    renderProductsPage({ productId: "p1", context: { addPurchase: true } });
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-    await waitFor(() => expect(form).toHaveFocus());
-    await userEvent.click(
-      within(screen.getByRole("region", { name: "구매 이력" })).getByRole("button", {
-        name: "취소",
-      }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "수정" }));
-    await userEvent.click(await screen.findByRole("button", { name: "취소" }));
-
-    expect(await screen.findByRole("button", { name: "수정" })).toBeInTheDocument();
-    expect(screen.queryByRole("form", { name: "구매 추가" })).not.toBeInTheDocument();
-  });
-
-  /** 새 술 폼에 적은 뒤 "이 술에 구매 추가"를 누른 상태(D273). */
-  function handOff(values: Partial<typeof EMPTY_PRODUCT_FORM>, matchingSkus: number) {
-    sessionStorage.setItem("sooljang-draft-tab", "handoff-tab");
-    const draft = { ...EMPTY_PRODUCT_FORM, name: "넘겨받을 술", ...values };
-    localStorage.setItem(
-      "sooljang-draft-v1:u1:handoff-tab:product:create",
-      JSON.stringify({ value: draft, updatedAt: 1, revision: "handoff" }),
-    );
-    return {
-      quantity: draft.quantity,
-      purchasedOn: draft.purchasedOn,
-      unitListPrice: draft.unitListPrice,
-      unitPaidPrice: draft.unitPaidPrice,
-      vendorName: draft.vendorName,
-      volumeMl: draft.volumeMl,
-      matchingSkus,
-      draft: captureFormDraft("product:create"),
-    };
-  }
-  const createDraft = () => localStorage.getItem("sooljang-draft-v1:u1:handoff-tab:product:create");
-
-  it("이 술에 구매 추가로 넘긴 구매 칸을 채우고 구매를 저장하면 넘겨준 새 술 초안을 지운다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    const { calls } = stubRoutes([
-      { match: "/purchases", method: "POST", status: 201, body: { id: "pu-new" } },
-    ]);
-    const purchaseHandoff = handOff(
-      { volumeMl: "700", quantity: "2", unitPaidPrice: "50000", purchasedOn: "2026-10-30" },
-      1,
-    );
-
-    renderProductsPage({
-      productId: "p1",
-      context: { skuId: "p1-sku", addPurchase: true, purchaseHandoff },
-    });
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-    expect(within(form).getByLabelText("병수")).toHaveValue(2);
-    expect(within(form).getByLabelText("병당 실구매가 (원)")).toHaveValue(50000);
-    expect(within(form).getByLabelText("구매일")).toHaveValue("2026-10-30");
-    expect(
-      within(form).getByText(
-        "새 술 폼의 구매 입력을 가져왔습니다. 구매를 저장하면 새 술 입력은 지웁니다.",
-      ),
-    ).toBeInTheDocument();
-    await userEvent.click(within(form).getByRole("button", { name: "구매 저장" }));
-
-    await waitFor(() => expect(createDraft()).toBeNull());
-    const call = calls.find((c) => c.method === "POST" && c.url.includes("/purchases"));
-    expect(call?.body).toMatchObject({
-      sku_id: "p1-sku",
-      quantity: 2,
-      unit_paid_price: "50000",
-      purchased_on: "2026-10-30",
-    });
-  });
-
-  it("이 술에 작성 중인 구매 입력이 있으면 넘긴 칸으로 덮지 않고 새 술 초안도 남긴다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    stubRoutes([{ match: "/purchases", method: "POST", status: 201, body: { id: "pu-new" } }]);
-    const purchaseHandoff = handOff({ volumeMl: "700", quantity: "2" }, 1);
-    localStorage.setItem(
-      "sooljang-draft-v1:u1:handoff-tab:purchase:p1:quantity",
-      JSON.stringify({ value: "5", updatedAt: 2, revision: "mine" }),
-    );
-
-    renderProductsPage({
-      productId: "p1",
-      context: { skuId: "p1-sku", addPurchase: true, purchaseHandoff },
-    });
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-    expect(within(form).getByLabelText("병수")).toHaveValue(5);
-    expect(
-      within(form).getByText(
-        "이 술에 작성 중인 구매 입력이 있어 새 술 폼의 구매 입력은 가져오지 않았습니다.",
-      ),
-    ).toBeInTheDocument();
-    await userEvent.click(within(form).getByRole("button", { name: "구매 저장" }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("form", { name: "구매 추가" })).not.toBeInTheDocument(),
-    );
-    expect(createDraft()).not.toBeNull();
-  });
-
-  it("넘긴 용량과 맞는 규격이 없으면 하나뿐인 다른 용량을 고르지 않고 그 용량 추가를 권한다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    const { calls } = stubRoutes([
-      { match: "/purchases", method: "POST", status: 201, body: { id: "pu-new" } },
-    ]);
-    const purchaseHandoff = handOff({ volumeMl: "500", quantity: "1" }, 0);
-
-    renderProductsPage({ productId: "p1", context: { addPurchase: true, purchaseHandoff } });
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-    expect(within(form).getByLabelText("규격")).toHaveValue("");
-    expect(within(form).getByLabelText("용량 (ml)")).toHaveValue(500);
-    expect(within(form).getByText(/500ml 규격이 아직 없습니다/)).toBeInTheDocument();
-    await userEvent.click(within(form).getByRole("button", { name: "구매 저장" }));
-
-    expect(await within(form).findByText("규격을 선택하세요")).toBeInTheDocument();
-    expect(calls.some((c) => c.method === "POST" && c.url.includes("/purchases"))).toBe(false);
-    expect(createDraft()).not.toBeNull();
-  });
-
-  /** 상세 머리부의 "구매 추가". 구매 이력 구역의 같은 이름 단추보다 앞에 있다. */
-  const heroAddPurchase = () =>
-    screen.getAllByRole("button", { name: "구매 추가" })[0] as HTMLElement;
-  const purchasePosts = (calls: { method: string; url: string }[]) =>
-    calls.filter((call) => call.method === "POST" && call.url.includes("/purchases"));
-
-  it("넘겨받은 구매를 저장한 뒤 머리부 구매 추가는 넘긴 값 없이 연다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    const { calls } = stubRoutes([
-      { match: "/purchases", method: "POST", status: 201, body: { id: "pu-new" } },
-    ]);
-    const purchaseHandoff = handOff({ volumeMl: "700", quantity: "2", unitPaidPrice: "50000" }, 1);
-
-    renderProductsPage({
-      productId: "p1",
-      context: { skuId: "p1-sku", addPurchase: true, purchaseHandoff },
-    });
-    let form = await screen.findByRole("form", { name: "구매 추가" });
-    await userEvent.click(within(form).getByRole("button", { name: "구매 저장" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("form", { name: "구매 추가" })).not.toBeInTheDocument(),
-    );
-    await userEvent.click(heroAddPurchase());
-    form = await screen.findByRole("form", { name: "구매 추가" });
-
-    // 같은 값이 다시 채워지면 한 번 더 저장해 같은 구매가 둘이 되기 쉽다.
-    expect(within(form).getByLabelText("병수")).toHaveValue(1);
-    expect(within(form).getByLabelText("병당 실구매가 (원)")).toHaveValue(null);
-    expect(within(form).queryByText(/새 술 폼의 구매 입력/)).not.toBeInTheDocument();
-    expect(purchasePosts(calls)).toHaveLength(1);
-  });
-
-  it("넘겨받은 폼을 취소하고 머리부 구매 추가로 다시 열면 넘긴 값을 쓰지 않고 새 술 초안도 남긴다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    const { calls } = stubRoutes([
-      { match: "/purchases", method: "POST", status: 201, body: { id: "pu-new" } },
-    ]);
-    const purchaseHandoff = handOff({ volumeMl: "500", quantity: "3" }, 0);
-
-    renderProductsPage({ productId: "p1", context: { addPurchase: true, purchaseHandoff } });
-    await screen.findByRole("form", { name: "구매 추가" });
-    await userEvent.click(
-      within(screen.getByRole("region", { name: "구매 이력" })).getByRole("button", {
-        name: "취소",
-      }),
-    );
-    await userEvent.click(heroAddPurchase());
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-
-    expect(within(form).getByLabelText("병수")).toHaveValue(1);
-    expect(within(form).queryByText(/새 술 폼의 구매 입력/)).not.toBeInTheDocument();
-    await userEvent.click(within(form).getByRole("button", { name: "구매 저장" }));
-    await waitFor(() => expect(purchasePosts(calls)).toHaveLength(1));
-    await waitFor(() =>
-      expect(screen.queryByRole("form", { name: "구매 추가" })).not.toBeInTheDocument(),
-    );
-    expect(createDraft()).not.toBeNull();
-  });
-
-  it("넘겨받은 폼이 열린 채 머리부 구매 추가를 눌러도 넘긴 값과 안내를 그대로 둔다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    stubRoutes([{ match: "/purchases", method: "POST", status: 201, body: { id: "pu-new" } }]);
-    const purchaseHandoff = handOff({ volumeMl: "700", quantity: "2" }, 1);
-
-    renderProductsPage({
-      productId: "p1",
-      context: { skuId: "p1-sku", addPurchase: true, purchaseHandoff },
-    });
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-    await userEvent.click(heroAddPurchase());
-
-    expect(within(form).getByLabelText("병수")).toHaveValue(2);
-    expect(
-      within(form).getByText(
-        "새 술 폼의 구매 입력을 가져왔습니다. 구매를 저장하면 새 술 입력은 지웁니다.",
-      ),
-    ).toBeInTheDocument();
-    await userEvent.click(within(form).getByRole("button", { name: "구매 저장" }));
-    await waitFor(() => expect(createDraft()).toBeNull());
-  });
-
-  it("맥락으로 고른 규격만 남은 구매 초안은 작성 중인 입력으로 보지 않는다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    const purchaseHandoff = handOff({ volumeMl: "700", quantity: "2" }, 1);
-    // 규격 칩을 고른 채 구매 추가 폼을 열었다 닫으면 규격만 초안에 남는다.
-    localStorage.setItem(
-      "sooljang-draft-v1:u1:handoff-tab:purchase:p1:skuId",
-      JSON.stringify({ value: "p1-sku", updatedAt: 2, revision: "context" }),
-    );
-
-    renderProductsPage({
-      productId: "p1",
-      context: { skuId: "p1-sku", addPurchase: true, purchaseHandoff },
-    });
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-
-    expect(within(form).getByLabelText("병수")).toHaveValue(2);
-    expect(within(form).getByText(/새 술 폼의 구매 입력을 가져왔습니다/)).toBeInTheDocument();
-  });
-
-  it("새 술 폼에서 비운 구매처·구매일은 비운 채로 넘긴다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    setLastVendorName("지난번 가게");
-    const purchaseHandoff = handOff({ volumeMl: "700", quantity: "1" }, 1);
-
-    renderProductsPage({
-      productId: "p1",
-      context: { skuId: "p1-sku", addPurchase: true, purchaseHandoff },
-    });
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-
-    expect(within(form).getByLabelText("구매처")).toHaveValue("");
-    expect(within(form).getByLabelText("구매일")).toHaveValue("");
-  });
-
-  it("넘긴 뒤 새 술 초안이 바뀌었거나 구매 저장이 실패하면 새 술 초안을 지우지 않는다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    const { calls } = stubRoutes([
-      { match: "/purchases", method: "POST", status: 500, body: { detail: "저장 실패" } },
-    ]);
-    const purchaseHandoff = handOff({ volumeMl: "700", quantity: "2" }, 1);
-
-    renderProductsPage({
-      productId: "p1",
-      context: { skuId: "p1-sku", addPurchase: true, purchaseHandoff },
-    });
-    let form = await screen.findByRole("form", { name: "구매 추가" });
-    await userEvent.click(within(form).getByRole("button", { name: "구매 저장" }));
-    await waitFor(() => expect(purchasePosts(calls)).toHaveLength(1));
-    expect(await within(form).findByRole("alert")).toBeInTheDocument();
-    expect(createDraft()).not.toBeNull();
-
-    // 다른 탭에서 새 술 초안을 고친 뒤 저장이 성공해도 고친 초안은 남긴다.
-    const edited = JSON.parse(createDraft() ?? "{}");
-    localStorage.setItem(
-      "sooljang-draft-v1:u1:handoff-tab:product:create",
-      JSON.stringify({ ...edited, value: { ...edited.value, note: "고침" }, revision: "edited" }),
-    );
-    stubRoutes([{ match: "/purchases", method: "POST", status: 201, body: { id: "pu-new" } }]);
-    form = screen.getByRole("form", { name: "구매 추가" });
-    await userEvent.click(within(form).getByRole("button", { name: "구매 저장" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("form", { name: "구매 추가" })).not.toBeInTheDocument(),
-    );
-    expect(JSON.parse(createDraft() ?? "{}").value).toMatchObject({ note: "고침" });
-  });
-
-  it("같은 용량 규격이 여럿이면 고르지 않고 규격을 고르라고 안내한다", async () => {
-    await seedProductWithPurchase("p1", "넘겨받을 술");
-    await db.sku.put(row({ id: "p1-sku-2", product_id: "p1", volume_ml: 700 }));
-    const purchaseHandoff = handOff({ volumeMl: "700", quantity: "1" }, 2);
-
-    renderProductsPage({ productId: "p1", context: { addPurchase: true, purchaseHandoff } });
-    const form = await screen.findByRole("form", { name: "구매 추가" });
-
-    expect(within(form).getByLabelText("규격")).toHaveValue("");
-    expect(
-      within(form).getByText("700ml 규격이 여럿이라 고르지 않았습니다. 규격을 고르세요."),
-    ).toBeInTheDocument();
-  });
-
-  it("구매 건 삭제를 확인하면 삭제 요청을 보낸다", async () => {
-    await seedProductWithPurchase("p1", "구매 삭제 대상");
-    const { calls } = stubRoutes([
-      { match: "/purchases/p1-pu", method: "DELETE", status: 204, body: null },
-    ]);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-
-    renderProductsPage();
-    await userEvent.click(
-      (await screen.findAllByRole("button", { name: "구매 삭제 대상" }))[0] as Element,
-    );
-    // 상단 "삭제"(제품 자체)와 구별하려고 구매 행 안에서 버튼을 찾는다.
-    const table = await screen.findByRole("table");
-    await userEvent.click(within(table).getByRole("button", { name: "구매 기록 삭제" }));
-
-    await waitFor(() => {
-      expect(calls.some((c) => c.method === "DELETE" && c.url.includes("/purchases/p1-pu"))).toBe(
-        true,
-      );
-    });
-
-    vi.restoreAllMocks();
-  });
-
-  it("구매 건 분할 폼을 제출하면 분할 요청을 보낸다", async () => {
-    // 분할 버튼은 quantity > 1 일 때만 있다 — 병 2개로 시딩한다.
-    await seedProduct("p1", "구매 분할 대상");
-    await db.sku.put(row({ id: "p1-sku", product_id: "p1", volume_ml: 700 }));
-    await db.purchase.put(row({ id: "p1-pu", sku_id: "p1-sku", quantity: 2 }));
-    const { calls } = stubRoutes([
-      { match: "/purchases/p1-pu:split", method: "POST", body: [{ id: "a" }, { id: "b" }] },
-    ]);
-
-    renderProductsPage();
-    await userEvent.click(
-      (await screen.findAllByRole("button", { name: "구매 분할 대상" }))[0] as Element,
-    );
-    await userEvent.click(await screen.findByRole("button", { name: "분할" }));
-    await userEvent.click(screen.getByRole("button", { name: "분할 실행" }));
-
-    await waitFor(() => {
-      const call = calls.find((c) => c.method === "POST" && c.url.includes(":split"));
-      expect(call?.body).toEqual({
-        parts: [
-          { quantity: 1, vendor_id: null },
-          { quantity: 1, vendor_id: null },
-        ],
-      });
-    });
-  });
-
-  it("규격이 없는 제품은 규격 추가 후에야 구매를 추가할 수 있다", async () => {
-    await seedProduct("p1", "규격 없는 술");
-    const { calls } = stubRoutes([
-      {
-        match: "/products/p1/skus",
-        method: "POST",
-        body: {
-          id: "sku-new",
-          volume_ml: 500,
-          barcode: null,
-          barcode_type: null,
-          package_note: null,
-        },
-      },
-    ]);
-
-    renderProductsPage();
-    await userEvent.click(
-      (await screen.findAllByRole("button", { name: "규격 없는 술" }))[0] as Element,
-    );
-    await userEvent.click(
-      within(await screen.findByRole("region", { name: "구매 이력" })).getByRole("button", {
-        name: "구매 추가",
-      }),
-    );
-    await userEvent.type(screen.getByLabelText("용량 (ml)"), "500");
-    await userEvent.click(screen.getByRole("button", { name: "규격 추가" }));
-
-    await waitFor(() => {
-      const call = calls.find((c) => c.method === "POST" && c.url.includes("/skus"));
-      expect(call?.body).toMatchObject({ volume_ml: 500 });
-    });
-  });
-
-  it("병 섹션에서 병을 펼치면 상태 전이 버튼이 나온다", async () => {
-    await seedProductWithPurchase("p1", "병 있는 대상");
-    stubRoutes([
-      { match: "/bottles/p1-b1/tastings/page", body: { items: [], next_cursor: null } },
-      {
-        match: "/tastings/summary",
-        body: { session_count: 0, average_rating: null, rating_change: null, total_poured_ml: 0 },
-      },
-    ]);
-
-    renderProductsPage();
-    await userEvent.click(
-      (await screen.findAllByRole("button", { name: "병 있는 대상" }))[0] as Element,
-    );
-    await userEvent.click(await screen.findByRole("button", { name: /1번 병/ }));
-
-    expect(await screen.findByRole("button", { name: "개봉" })).toBeInTheDocument();
-  });
-
-  it("상세에서 목록으로 돌아온다", async () => {
-    await seedProductWithPurchase("p1", "왕복 대상");
-
-    renderProductsPage();
-    const [link] = await screen.findAllByRole("button", { name: "왕복 대상" });
-    await userEvent.click(link as Element);
-    await userEvent.click(await screen.findByRole("button", { name: "← 목록으로" }));
-
-    expect(await screen.findByRole("table")).toBeInTheDocument();
-  });
-
-  it("상세에서 돌아오면 들어가기 전 스크롤 위치를 복원한다", async () => {
-    await seedProductWithPurchase("p1", "스크롤 대상");
-    const scrollToSpy = vi.spyOn(window, "scrollTo");
-    Object.defineProperty(window, "scrollY", { value: 500, configurable: true });
-
-    renderProductsPage();
-    const [link] = await screen.findAllByRole("button", { name: "스크롤 대상" });
-    const scroller = document.querySelector<HTMLElement>(".product-list-results .table-scroll");
-    if (!scroller) throw new Error("목록 스크롤 영역 누락");
-    scroller.scrollTop = 330;
-    await userEvent.click(link as Element);
-    await userEvent.click(await screen.findByRole("button", { name: "← 목록으로" }));
-
-    expect(scrollToSpy).toHaveBeenCalledWith(0, 500);
-    expect(
-      document.querySelector<HTMLElement>(".product-list-results .table-scroll")?.scrollTop,
-    ).toBe(330);
-    scrollToSpy.mockRestore();
-    Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
-  });
-
-  describe("키보드 단축키", () => {
-    it("/ 를 누르면 이름 검색으로 포커스를 옮긴다", async () => {
-      await seedProduct("p1", "아무 술");
-      renderProductsPage();
-      await screen.findByRole("table");
-
-      await userEvent.keyboard("/");
-
-      // 검색창은 필터를 접어도 보이므로 단축키가 패널을 펼치지 않아도 된다(D263).
-      expect(screen.getByLabelText("이름 검색")).toHaveFocus();
-    });
-
-    it("이미 입력 중이면 / 를 그냥 문자로 받는다", async () => {
-      await seedProduct("p1", "아무 술");
-      renderProductsPage();
-      const search = await screen.findByLabelText("이름 검색");
-
-      await userEvent.click(search);
-      await userEvent.keyboard("/");
-
-      expect(search).toHaveValue("/");
-    });
-
-    it("Esc 를 누르면 등록 폼을 닫는다", async () => {
-      await seedProduct("p1", "아무 술");
-      renderProductsPage();
-      await userEvent.click(await screen.findByRole("button", { name: "새 술 등록" }));
-      expect(screen.getByRole("heading", { name: "새 술 등록" })).toBeInTheDocument();
-
-      await userEvent.keyboard("{Escape}");
-
-      expect(screen.queryByRole("heading", { name: "새 술 등록" })).not.toBeInTheDocument();
-    });
-  });
-
-  it("보던 중 제품이 사라지면 알리고 돌아갈 길을 남긴다", async () => {
-    await seedProduct("p1", "실패 대상");
-
-    renderProductsPage();
-    const [link] = await screen.findAllByRole("button", { name: "실패 대상" });
-    await userEvent.click(link as Element);
-    await screen.findByRole("heading", { name: /실패 대상/ });
-
-    // 다른 기기가 동기화로 지운 상황을 흉내낸다.
-    await db.product.update("p1", { deleted_at: NOW });
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("제품을 불러올 수 없습니다");
-    expect(screen.getByRole("button", { name: "← 목록으로" })).toBeInTheDocument();
-  });
-
-  it("필터 결과 전체를 골라 주종을 바꾸면 제품마다 outbox 명령을 남기고 실행 취소할 수 있다", async () => {
-    await db.category.bulkPut([
-      row({ id: "liquor", parent_id: null, name: "양주" }),
-      row({ id: "whisky", parent_id: "liquor", name: "위스키" }),
-    ]);
-    await seedProduct("p1", "첫 번째 술", { category_id: null });
-    await seedProduct("p2", "두 번째 술", { category_id: null });
-    stubRoutes([
-      { match: "/sync/batch", method: "POST", body: { stopped: false, results: [] } },
-      { match: "/sync", method: "GET", body: { changes: {}, next_cursor: null, has_more: false } },
-    ]);
-
-    renderProductsPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "여러 개 선택" }));
-    await userEvent.click(screen.getByRole("button", { name: "필터 결과 2건 모두 선택" }));
-    const bar = screen.getByRole("toolbar", { name: "선택한 술 처리" });
-    await userEvent.selectOptions(within(bar).getByLabelText("옮길 주종"), "whisky");
-    await userEvent.click(within(bar).getByRole("button", { name: "주종 변경" }));
-
-    await waitFor(async () => {
-      expect((await db.product.get("p1"))?.category_id).toBe("whisky");
-      expect((await db.product.get("p2"))?.category_id).toBe("whisky");
-    });
-    const updates = (await db.outbox.toArray()).filter((entry) => entry.op === "update");
-    expect(updates.map((entry) => entry.fields)).toEqual([
-      { category_id: "whisky" },
-      { category_id: "whisky" },
-    ]);
-
-    await userEvent.click(await screen.findByRole("button", { name: "실행 취소" }));
-    await waitFor(async () => expect((await db.product.get("p1"))?.category_id).toBeNull());
-  });
-
-  it("선택한 술을 확인 후 함께 삭제하고 하위 병도 지운다", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
-    await seedProductWithPurchase("p1", "지울 술");
-
-    renderProductsPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "여러 개 선택" }));
-    const [checkbox] = await screen.findAllByRole("checkbox", { name: "지울 술 선택" });
-    await userEvent.click(checkbox as Element);
-    const bar = screen.getByRole("toolbar", { name: "선택한 술 처리" });
-    await userEvent.click(within(bar).getByRole("button", { name: "삭제" }));
-
-    expect(confirmSpy.mock.calls[0]?.[0]).toMatch(/1건과 그 구매·병 \d+병/);
-    await waitFor(async () => expect((await db.product.get("p1"))?.deleted_at).not.toBeNull());
-    const bottles = await db.bottle.toArray();
-    expect(bottles.every((item) => item.deleted_at !== null)).toBe(true);
-    confirmSpy.mockRestore();
-  });
-
-  it("표 머리글 체크박스로 보이는 술을 모두 고르고 해제한다", async () => {
-    await seedProduct("p1", "첫 번째 술");
-    await seedProduct("p2", "두 번째 술");
-
-    renderProductsPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "여러 개 선택" }));
-    const all = await screen.findByRole("checkbox", { name: "보이는 술 모두 선택" });
-    await userEvent.click(all);
-    expect(await screen.findByText("2건 선택됨")).toBeInTheDocument();
-    await userEvent.click(all);
-    expect(await screen.findByText("0건 선택됨")).toBeInTheDocument();
-  });
-
-  it("결과가 없으면 적용 중인 조건을 보여 주고 한 번에 해제한다", async () => {
-    await seedProduct("p1", "위스키 하나");
-
-    renderProductsPage();
-
-    await userEvent.type((await screen.findAllByLabelText(/이름 검색/))[0] as Element, "없는술");
-    expect(await screen.findByText('이름 "없는술"')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "조건 모두 해제" }));
-    expect((await screen.findAllByText("위스키 하나")).length).toBeGreaterThan(0);
-  });
-
-  it("필터에서 빠진 선택은 일괄 동작 대상에서 제외한다", async () => {
-    await seedProduct("p1", "위스키 하나", { category_id: null });
-    await seedProduct("p2", "와인 하나", { category_id: null });
-
-    renderProductsPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "여러 개 선택" }));
-    await userEvent.click(screen.getByRole("button", { name: "필터 결과 2건 모두 선택" }));
-    expect(await screen.findByText("2건 선택됨")).toBeInTheDocument();
-    await userEvent.type(screen.getAllByLabelText(/이름 검색/)[0] as Element, "와인");
-
-    expect(await screen.findByText(/1건 선택됨 · 필터 밖 1건은 제외/)).toBeInTheDocument();
-  });
-});
-
-describe("CategoriesPage", () => {
-  const NOW = "2026-01-01T00:00:00Z";
-
-  function categoryRow(overrides: Record<string, unknown>) {
-    return {
-      id: "row",
-      user_id: "u1",
-      created_at: NOW,
-      updated_at: NOW,
-      deleted_at: null,
-      parent_id: null,
-      slug: "row",
-      sort_order: 0,
-      is_seeded: false,
+    expect(await screen.findByText("제품을 찾을 수 없습니다")).toBeInTheDocument();
+    uNotFound.unmount();
+
+    // Open bottle + null personal_rating + empty tastings/purchases
+    vi.mocked(api.getProduct).mockResolvedValue({
+      ...(SAMPLE_PRODUCT as Record<string, unknown>),
+      personal_rating: null,
+      tasting_count: 0,
+      effective_rating: null,
       note: null,
-      ...overrides,
-    };
-  }
-
-  function renderCategoriesPage() {
-    return renderWithQuery(
-      <SyncStatusProvider>
-        <CategoriesPage onSelectCategory={vi.fn()} />
-      </SyncStatusProvider>,
+      skus: [],
+    } as never);
+    vi.mocked(api.listBottles).mockResolvedValue([
+      {
+        id: "b-open",
+        purchase_id: "pu1",
+        label_no: 1,
+        status: "open",
+        remaining_ml: 350,
+        opened_on: "2026-11-01",
+      },
+    ] as never);
+    vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(api.listPurchases).mockResolvedValue([]);
+    vi.mocked(api.listAttachments).mockResolvedValue([]);
+    const uOpen = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+      </Routes>,
+      ["/cellar/p1?tab=tastings"],
     );
-  }
+    expect(await screen.findByText("이 술의 시음 기록이 아직 없습니다")).toBeInTheDocument();
+    uOpen.unmount();
 
-  beforeEach(async () => {
-    await activateDatabase("u1");
-  });
+    const uEmptyPu = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+      </Routes>,
+      ["/cellar/p1?tab=purchases"],
+    );
+    expect(await screen.findByText("구매 이력이 없습니다")).toBeInTheDocument();
+    uEmptyPu.unmount();
 
-  afterEach(async () => {
-    await db.category.clear();
-    await db.product.clear();
-    await db.outbox.clear();
-  });
-
-  it("계층을 불러와 관리 화면을 보여준다", async () => {
-    await db.category.put(categoryRow({ id: "whisky", name: "위스키", is_seeded: true }));
-
-    renderCategoriesPage();
-
-    expect(await screen.findByRole("heading", { name: "주종 관리" })).toBeInTheDocument();
-    expect(
-      await screen.findByText("위스키", { selector: ".category-row .entity-link" }),
-    ).toBeInTheDocument();
-  });
-
-  it("주종을 추가하면 outbox 에 쌓이고 즉시 화면에 보인다", async () => {
-    renderCategoriesPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "+ 주종 추가" }));
-    await userEvent.type(screen.getByLabelText("이름"), "새 주종");
-    await userEvent.click(screen.getByRole("button", { name: "추가" }));
-
-    // "새 주종" 자체가 상위 주종 선택 드롭다운 옵션에도 나타나므로, 행에만 있는
-    // `.category-row .entity-link` 으로 범위를 좁혀 존재를 확인한다.
-    expect(
-      await screen.findByText("새 주종", { selector: ".category-row .entity-link" }),
-    ).toBeInTheDocument();
-    const entries = await db.outbox.toArray();
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ entity: "category", op: "create" });
-    expect(entries[0]?.fields).toMatchObject({ name: "새 주종", parent_id: null });
-  });
-
-  it("기본 주종을 복원한다", async () => {
-    const { calls } = stubRoutes([{ match: "/categories:reset-seed", method: "POST", body: {} }]);
-
-    renderCategoriesPage();
-    await userEvent.click(await screen.findByRole("button", { name: "기본 주종 복원" }));
-
-    await waitFor(() => {
-      expect(calls.some((call) => call.url.includes("reset-seed"))).toBe(true);
-    });
-  });
-
-  it("이름을 변경하면 outbox 에 쌓이고 즉시 화면에 반영된다", async () => {
-    await db.category.put(categoryRow({ id: "whisky", name: "위스키", is_seeded: true }));
-
-    renderCategoriesPage();
-    await userEvent.click(await screen.findByRole("button", { name: "위스키 관리 펼치기" }));
-    await userEvent.click(screen.getByRole("button", { name: "이름 변경" }));
-    const input = screen.getByLabelText("위스키 새 이름");
-    await userEvent.clear(input);
-    await userEvent.type(input, "양주");
-    await userEvent.click(screen.getByRole("button", { name: "저장" }));
-
-    expect(
-      await screen.findByText("양주", { selector: ".category-row .entity-link" }),
-    ).toBeInTheDocument();
-    const entries = await db.outbox.toArray();
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ entity: "category", op: "update", entity_id: "whisky" });
-    expect(entries[0]?.fields).toMatchObject({ name: "양주" });
-  });
-
-  it("삭제 시 소속 제품 처리 방식을 서버에 전달한다", async () => {
-    await db.category.bulkPut([
-      categoryRow({ id: "whisky", name: "위스키" }),
-      categoryRow({ id: "target", name: "옮길 곳", sort_order: 1 }),
+    // 3. TastingLogPage empty state + day selection filter
+    const today = new Date();
+    const ym = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+    vi.mocked(api.tastingCalendar).mockResolvedValue([
+      { date: `${ym}-10`, count: 1, total_poured_ml: 30, avg_rating: "8.0" },
+      { date: `${ym}-11`, count: 3, total_poured_ml: 90, avg_rating: "9.0" },
     ]);
-    await db.product.put({
-      id: "p1",
-      user_id: "u1",
-      created_at: NOW,
-      updated_at: NOW,
-      deleted_at: null,
-      category_id: "whisky",
-      name: "글렌알라키",
-    });
-    const { calls } = stubRoutes([
-      { match: "/categories/whisky", method: "DELETE", body: emptyTree },
-    ]);
+    vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
+    const uTast = wrap(<TastingLogPage onOpenQuickPour={vi.fn()} />);
+    expect(await screen.findByText("표시할 시음 기록이 없습니다")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^10/ }));
+    expect(await screen.findByText(/필터 해제/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /필터 해제/ }));
+    uTast.unmount();
 
-    renderCategoriesPage();
-    const row = (await screen.findByRole("button", { name: "위스키 관리 펼치기" })).closest(
-      ".category-row",
-    ) as HTMLElement;
-    await userEvent.click(within(row).getByRole("button", { name: "위스키 관리 펼치기" }));
-    await userEvent.click(within(row).getByRole("button", { name: "삭제" }));
-    await userEvent.selectOptions(within(row).getByLabelText("위스키 의 술을 옮길 주종"), "target");
-    await userEvent.click(within(row).getByRole("button", { name: "옮기고 삭제" }));
+    // 4. InsightsWishPage empty charts + empty wishlist
+    vi.mocked(api.statsInsights).mockResolvedValue({
+      period_spend: "0",
+      period_bottles: 0,
+      period_tastings: 0,
+      avg_paid_price: null,
+    } as never);
+    vi.mocked(api.statsByCategory).mockResolvedValue([]);
+    vi.mocked(api.statsTimeseries).mockResolvedValue([]);
+    vi.mocked(api.statsFlavors).mockResolvedValue({
+      top_flavors: [],
+      sensory_averages: [],
+      total_tastings: 0,
+    } as never);
+    vi.mocked(api.statsRankings).mockResolvedValue({
+      by_personal_rating: [],
+      by_value_for_money: [],
+      by_bottle_price: [],
+      by_price_per_100ml: [],
+    } as never);
+    vi.mocked(api.listWishlist).mockResolvedValue([]);
+    const uEmptyIns = wrap(<InsightsWishPage />, ["/insights"]);
+    expect(await screen.findByText(/취향 레이더가 완성됩니다/)).toBeInTheDocument();
+    uEmptyIns.unmount();
 
-    await waitFor(() => {
-      const call = calls.find((item) => item.method === "DELETE");
-      expect(call?.url).toContain("strategy=reassign");
-      expect(call?.url).toContain("target_id=target");
+    const uEmptyWish = wrap(<InsightsWishPage />, ["/insights?tab=wishlist"]);
+    expect(await screen.findByText("위시리스트가 비어 있습니다")).toBeInTheDocument();
+    uEmptyWish.unmount();
+
+    // 5. SettingsPage DB-stored key + failed connection test + empty deleted tastings
+    vi.mocked(api.aiSettings).mockResolvedValue({
+      active_ai_provider: null,
+      active_ai_model: null,
+      providers: [
+        {
+          provider: "claude",
+          kind: "ai",
+          label: "Anthropic Claude",
+          configured: true,
+          source: "db",
+          api_key_hint: "9999",
+          model: "claude-sonnet-4-5",
+          recommended_models: ["claude-sonnet-4-5"],
+          is_default: true,
+          is_enabled: true,
+          decryption_error: false,
+        },
+        {
+          provider: "naver_hub",
+          kind: "search",
+          label: "Naver Search",
+          configured: false,
+          source: "none",
+          api_key_hint: null,
+          model: null,
+          recommended_models: [],
+          is_default: false,
+          is_enabled: false,
+          decryption_error: false,
+        },
+      ],
     });
+    vi.mocked(api.testAiSetting).mockResolvedValue({
+      provider: "claude",
+      ok: false,
+      detail: "키 오류",
+    });
+    vi.mocked(api.listDeletedTastings).mockResolvedValue([]);
+
+    const uSetAi = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=ai"],
+    );
+    expect(await screen.findByText(/DB 암호화 저장됨/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Client Secret"), { target: { value: "sec-123" } });
+    fireEvent.change(screen.getByLabelText("모델"), { target: { value: "claude-sonnet-4-5" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "연결 테스트" })[0] as HTMLButtonElement);
+    expect(await screen.findByText("키 오류")).toBeInTheDocument();
+    vi.mocked(api.upsertAiSetting).mockRejectedValueOnce(new Error("err"));
+    fireEvent.click(screen.getAllByRole("button", { name: "저장" })[0] as HTMLButtonElement);
+    expect(await screen.findByText("저장 실패")).toBeInTheDocument();
+    uSetAi.unmount();
+
+    // 6. ProductDetailPage empty skus AddPurchaseDrawer + error toasts + bar pour fallback
+    vi.mocked(api.getProduct).mockResolvedValue({
+      ...(SAMPLE_PRODUCT as Record<string, unknown>),
+      skus: [],
+    } as never);
+    vi.mocked(api.listBottles).mockResolvedValue([]);
+    vi.mocked(api.addSku).mockResolvedValue({
+      id: "sku-added",
+      volume_ml: 700,
+      barcode: null,
+      barcode_type: null,
+      package_note: null,
+    });
+    vi.mocked(api.createPurchase).mockResolvedValue({ id: "pu-new" } as never);
+    vi.mocked(api.aiLookupProduct).mockRejectedValueOnce(new Error("ai-fail"));
+    const onPourBar = vi.fn();
+    const uNoSku = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={onPourBar} />}
+        />
+      </Routes>,
+      ["/cellar/p1"],
+    );
+    expect(await screen.findByText("등록된 병이 없습니다")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /한 잔 기록/ }));
+    expect(onPourBar).toHaveBeenCalledWith("p1");
+    fireEvent.click(screen.getByRole("button", { name: /AI 시세·정보/ }));
+    expect(await screen.findByText("AI 조회 실패")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /구매 추가/ }));
+    fireEvent.change(await screen.findByLabelText("새 용량 (ml)"), { target: { value: "750" } });
+    fireEvent.click(screen.getByRole("button", { name: "구매 저장" }));
+    await waitFor(() => expect(api.addSku).toHaveBeenCalled());
+    uNoSku.unmount();
+
+    vi.mocked(api.health).mockResolvedValue({
+      status: "degraded",
+      version: "2.0.0",
+      environment: "production",
+      database_connected: false,
+      schema_ready: false,
+      migration_revision: null,
+      supported_revisions: [],
+      migration_revisions: [],
+    });
+    vi.mocked(api.updateProfile).mockRejectedValueOnce(new Error("p-err"));
+    vi.mocked(api.changePassword).mockRejectedValueOnce(new Error("pw-err"));
+    const uDeg = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=appearance"],
+    );
+    expect(await screen.findByText("DEGRADED")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "이름 저장" }));
+    expect(await screen.findByText("변경 실패")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("현재 비밀번호"), {
+      target: { value: "old1234567" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("새 비밀번호 (10자 이상)"), {
+      target: { value: "new1234567" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "비밀번호 변경" }));
+    expect(await screen.findByText("비밀번호 변경 실패")).toBeInTheDocument();
+    uDeg.unmount();
+
+    wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=maintenance"],
+    );
+    expect(await screen.findByText("복구 가능한 삭제 시음 기록이 없습니다.")).toBeInTheDocument();
   });
 });

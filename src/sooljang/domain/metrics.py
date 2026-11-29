@@ -1,29 +1,22 @@
-"""파생 지표 계산.
+"""파생 지표 계산 (v2.0).
 
-`docs/architecture.md` §3 의 수식을 순수 함수로 구현한다. SQLAlchemy·HTTP 를 import 하지
-않으므로 DB 없이 단위 테스트할 수 있다. 같은 공식을 SQL 로도 구현하고
-(`infrastructure/database/metrics_sql.py`) 두 결과가 일치하는지 테스트로 보장한다.
-
-**파생값은 저장하지 않는다.** 저장하면 엑셀과 같은 불일치 문제가 재발한다(§9.5).
-
-핵심 규칙 세 가지를 기억할 것.
-
-1. **100ml당 가격은 정가 기준**이다. 레거시 통계와 일치시키기 위한 결정이며
-   실구매 기준으로 계산하면 168건이 불일치한다(`docs/legacy-schema.md` §4.2)
-2. **구매 가격 공란은 0원**이다. 선물·포인트 구매의 병수와 용량도 평균의 분모에 포함한다.
-3. **여러 용량이 섞인 제품**의 100ml당 가격은 가중 평균으로 계산한다
+v2.0 핵심 규칙:
+1. NULL 은 가격 미기록이다(평균·100ml당 가격 모수에서 제외). 0원만 명시적 무료/선물로 합산.
+2. 기본 `price_per_100ml`·가성비는 실구매가 기준이다. 정가 기준은 `price_per_100ml_list` 로 제공.
+3. 대표 평점(`effective_rating`)은 수동 총평(`personal_rating`)이 있으면 그 값을,
+   없으면 시음 세션 평균을 사용한다(10점 만점).
 """
+
+from __future__ import annotations
 
 import datetime
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-#: 금액을 원 단위 소수 둘째 자리까지 유지한다. 표시 단계에서 반올림한다.
 MONEY_QUANT = Decimal("0.01")
-#: 비율(할인율 등)은 소수 넷째 자리까지 유지한다.
 RATIO_QUANT = Decimal("0.0001")
-#: 100ml 단위 환산 계수.
+RATING_QUANT = Decimal("0.1")
 ML_PER_UNIT = Decimal(100)
 
 
@@ -31,16 +24,21 @@ def quantize_money(value: Decimal) -> Decimal:
     return value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
+def krw_from_foreign(foreign_amount: Decimal, fx_rate: Decimal) -> Decimal:
+    """외화 단가와 환율로 원화 금액을 환산한다."""
+    return quantize_money(foreign_amount * fx_rate)
+
+
 def quantize_ratio(value: Decimal) -> Decimal:
     return value.quantize(RATIO_QUANT, rounding=ROUND_HALF_UP)
 
 
-class BottleState:
-    """병 상태 문자열. 도메인 계층은 ORM enum 에 의존하지 않는다.
+def quantize_rating(value: Decimal) -> Decimal:
+    return value.quantize(RATING_QUANT, rounding=ROUND_HALF_UP)
 
-    도메인이 `infrastructure` 를 import 하면 의존 방향이 뒤집힌다. 값은 ORM 의
-    `BottleStatus` 와 같게 유지하고, 어긋나면 테스트가 잡는다.
-    """
+
+class BottleState:
+    """병 상태 문자열. 도메인은 ORM enum 에 의존하지 않는다."""
 
     UNOPENED = "unopened"
     OPEN = "open"
@@ -71,14 +69,18 @@ class PurchaseLot:
             raise ValueError(f"용량은 양수여야 합니다: {self.volume_ml}")
 
     @property
-    def list_total(self) -> Decimal:
-        """정가 총액. 기록의 공란은 0원이다."""
-        return (self.unit_list_price or Decimal(0)) * Decimal(self.quantity)
+    def list_total(self) -> Decimal | None:
+        """정가 총액. 정가가 미기록(None)이면 None."""
+        if self.unit_list_price is None:
+            return None
+        return self.unit_list_price * Decimal(self.quantity)
 
     @property
-    def paid_total(self) -> Decimal:
-        """실지불 총액. 선물·포인트 구매의 공란은 0원이다."""
-        return (self.unit_paid_price or Decimal(0)) * Decimal(self.quantity)
+    def paid_total(self) -> Decimal | None:
+        """실구매 총액. 실구매가가 미기록(None)이면 None."""
+        if self.unit_paid_price is None:
+            return None
+        return self.unit_paid_price * Decimal(self.quantity)
 
     @property
     def total_volume_ml(self) -> int:
@@ -100,7 +102,6 @@ class BottleRecord:
 
     @property
     def days_to_finish(self) -> int | None:
-        """개봉 후 소진까지 걸린 일수. 둘 중 하나라도 없으면 None."""
         if self.opened_on is None or self.finished_on is None:
             return None
         return (self.finished_on - self.opened_on).days
@@ -118,7 +119,6 @@ class BottleTally:
 
     @property
     def in_stock(self) -> int:
-        """재고 병수. 증여·판매·소진은 재고가 아니다."""
         return self.unopened + self.open
 
     @property
@@ -131,7 +131,6 @@ class BottleTally:
 
 
 def tally_bottles(bottles: Iterable[BottleRecord]) -> BottleTally:
-    """병 목록을 상태별로 집계한다. 알 수 없는 상태는 세지 않고 무시한다."""
     counts = dict.fromkeys(
         (
             BottleState.UNOPENED,
@@ -156,7 +155,7 @@ def tally_bottles(bottles: Iterable[BottleRecord]) -> BottleTally:
 
 @dataclass(frozen=True, slots=True)
 class PriceMetrics:
-    """금액 관련 파생 지표."""
+    """금액 관련 파생 지표 (v2.0: NULL 제외, 실구매가 기준 100ml 단가)."""
 
     purchased_count: int
     priced_quantity: int
@@ -165,8 +164,12 @@ class PriceMetrics:
     paid_total: Decimal | None
     avg_list_price: Decimal | None
     avg_paid_price: Decimal | None
+    #: 기본 100ml당 가격 = 실구매가 기준.
     price_per_100ml: Decimal | None
+    #: 호환 별칭 (실구매가 기준, `price_per_100ml` 과 동일).
     price_per_100ml_paid: Decimal | None
+    #: 보조 100ml당 가격 = 정가 기준.
+    price_per_100ml_list: Decimal | None
     discount_rate: Decimal | None
     total_volume_ml: int
 
@@ -176,13 +179,15 @@ class PriceMetrics:
 
 
 def _weighted_total(lots: Sequence[PurchaseLot], *, paid: bool) -> tuple[Decimal | None, int, int]:
-    """공란을 0원으로 합산한다. 구매 자체가 없을 때만 금액을 None으로 반환한다."""
+    """값이 기록된(NOT NULL) 구매만 합산한다. 0원은 포함하고 None은 모수에서 제외한다."""
     amount = Decimal(0)
     quantity = 0
     volume = 0
     found = False
     for lot in lots:
         total = lot.paid_total if paid else lot.list_total
+        if total is None:
+            continue
         found = True
         amount += total
         quantity += lot.quantity
@@ -191,7 +196,6 @@ def _weighted_total(lots: Sequence[PurchaseLot], *, paid: bool) -> tuple[Decimal
 
 
 def compute_price_metrics(lots: Sequence[PurchaseLot]) -> PriceMetrics:
-    """구매 건 목록에서 금액 파생 지표를 계산한다."""
     purchased = sum(lot.quantity for lot in lots)
     total_volume = sum(lot.total_volume_ml for lot in lots)
 
@@ -209,8 +213,7 @@ def compute_price_metrics(lots: Sequence[PurchaseLot]) -> PriceMetrics:
         else None
     )
 
-    # 여러 용량이 섞이면 가중 평균이어야 한다. 단일 용량이면 avg / (volume/100) 과 같다.
-    per_100ml = (
+    per_100ml_list = (
         quantize_money(list_total * ML_PER_UNIT / Decimal(list_volume))
         if list_total is not None and list_volume > 0
         else None
@@ -231,24 +234,21 @@ def compute_price_metrics(lots: Sequence[PurchaseLot]) -> PriceMetrics:
         paid_total=paid_total,
         avg_list_price=avg_list,
         avg_paid_price=avg_paid,
-        price_per_100ml=per_100ml,
+        price_per_100ml=per_100ml_paid,
         price_per_100ml_paid=per_100ml_paid,
+        price_per_100ml_list=per_100ml_list,
         discount_rate=discount,
         total_volume_ml=total_volume,
     )
 
 
 def _discount_rate(lots: Sequence[PurchaseLot]) -> Decimal | None:
-    """정가가 기록된(0원 초과) 구매만으로 계산한다.
-
-    가격 공란은 0원이지만(선물·포인트 구매) "정가 0원"은 할인의 기준이 될 수 없다. 포함하면
-    정가 없이 실구매가만 적은 구매가 할인율을 음수로 만든다. 정가 합계가 0이면 정의되지 않는다.
-    """
+    """정가(>0)와 실구매가(NOT NULL)가 모두 기록된 구매만으로 할인율을 계산한다."""
     list_amount = Decimal(0)
     paid_amount = Decimal(0)
     found = False
     for lot in lots:
-        if lot.list_total <= 0:
+        if lot.list_total is None or lot.list_total <= 0 or lot.paid_total is None:
             continue
         found = True
         list_amount += lot.list_total
@@ -256,6 +256,27 @@ def _discount_rate(lots: Sequence[PurchaseLot]) -> Decimal | None:
     if not found or list_amount == 0:
         return None
     return quantize_ratio(Decimal(1) - paid_amount / list_amount)
+
+
+def compute_effective_rating(
+    personal_rating: int | None, tasting_ratings: Sequence[int]
+) -> Decimal | None:
+    """제품 대표 평점(10점 만점). 수동 총평이 있으면 우선, 없으면 시음 평점 평균."""
+    if personal_rating is not None:
+        return quantize_rating(Decimal(personal_rating))
+    if not tasting_ratings:
+        return None
+    avg = sum((Decimal(r) for r in tasting_ratings), Decimal(0)) / Decimal(len(tasting_ratings))
+    return quantize_rating(avg)
+
+
+def compute_value_for_money(
+    rating: Decimal | None, price_per_100ml_paid: Decimal | None
+) -> Decimal | None:
+    """가성비 지수: 실구매가 기준 100ml당 1만원 대비 평점."""
+    if rating is None or price_per_100ml_paid is None or price_per_100ml_paid <= 0:
+        return None
+    return quantize_ratio(rating / (price_per_100ml_paid / Decimal(10_000)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,104 +301,82 @@ class ProductMetrics:
 def _inventory_value_at_cost(
     lots: Sequence[PurchaseLot], bottles: Sequence[BottleRecord]
 ) -> Decimal | None:
-    """SKU별 원가를 확정한 뒤 합산한다. 표시용 평균은 계산 입력으로 재사용하지 않는다."""
+    """SKU별 실구매 원가(기록된 구매만)를 확정해 보유 병수에 곱한다."""
     if not lots:
         return None
     if all(lot.purchase_id is None and lot.sku_id is None for lot in lots) and all(
         bottle.purchase_id is None for bottle in bottles
     ):
-        # 예전 순수 함수 호출은 단일 규격에 한해서 호환한다. 앱 입력은 연결을 모두 보존한다.
         if len({lot.volume_ml for lot in lots}) != 1:
             raise ValueError("여러 규격의 원가를 계산하려면 구매·SKU 연결이 필요합니다")
+        priced_lots = [lot for lot in lots if lot.paid_total is not None]
+        if not priced_lots:
+            return None
         return quantize_money(
-            sum((lot.paid_total for lot in lots), Decimal(0))
+            sum((lot.paid_total or Decimal(0) for lot in priced_lots), Decimal(0))
             * Decimal(tally_bottles(bottles).in_stock)
-            / Decimal(sum(lot.quantity for lot in lots))
+            / Decimal(sum(lot.quantity for lot in priced_lots))
         )
 
     purchases: dict[str, str] = {}
     amounts: dict[str, Decimal] = {}
     quantities: dict[str, int] = {}
-    stock: dict[str, int] = {}
     for lot in lots:
         if lot.purchase_id is None or lot.sku_id is None:
-            raise ValueError("구매와 SKU 식별자가 필요합니다")
+            raise ValueError("여러 규격의 원가를 계산하려면 구매·SKU 연결이 필요합니다")
         if lot.purchase_id in purchases:
-            raise ValueError("구매 식별자가 중복되었습니다")
+            raise ValueError(f"중복된 구매 건 ID 입니다: {lot.purchase_id}")
         purchases[lot.purchase_id] = lot.sku_id
-        amounts[lot.sku_id] = amounts.get(lot.sku_id, Decimal(0)) + lot.paid_total
-        quantities[lot.sku_id] = quantities.get(lot.sku_id, 0) + lot.quantity
+        if lot.paid_total is not None:
+            amounts[lot.sku_id] = amounts.get(lot.sku_id, Decimal(0)) + lot.paid_total
+            quantities[lot.sku_id] = quantities.get(lot.sku_id, 0) + lot.quantity
+
+    in_stock_by_sku: dict[str, int] = {}
     for bottle in bottles:
         if bottle.purchase_id is None or bottle.purchase_id not in purchases:
-            raise ValueError("병에 연결된 유효 구매가 필요합니다")
+            raise ValueError("병이 어느 구매 건에 속하는지 확인할 수 없습니다")
+        if not bottle.in_stock:
+            continue
         sku_id = purchases[bottle.purchase_id]
-        if bottle.in_stock:
-            stock[sku_id] = stock.get(sku_id, 0) + 1
-    return sum(
-        (
-            quantize_money(amount * Decimal(stock.get(sku_id, 0)) / Decimal(quantities[sku_id]))
-            for sku_id, amount in amounts.items()
-        ),
-        Decimal(0),
-    )
+        in_stock_by_sku[sku_id] = in_stock_by_sku.get(sku_id, 0) + 1
+
+    if not quantities:
+        return None
+    total = Decimal(0)
+    any_valued = False
+    for sku_id, count in in_stock_by_sku.items():
+        if sku_id in quantities and quantities[sku_id] > 0:
+            any_valued = True
+            total += quantize_money(amounts[sku_id] * Decimal(count) / Decimal(quantities[sku_id]))
+    if not any_valued and in_stock_by_sku:
+        return None
+    return quantize_money(total)
 
 
 def compute_product_metrics(
     lots: Sequence[PurchaseLot], bottles: Sequence[BottleRecord]
 ) -> ProductMetrics:
-    """제품 수준 파생 지표를 계산한다.
-
-    병수 정합성이 어긋나면 예외 대신 경고를 남긴다. 레거시에서 넘어온 데이터가
-    완벽하지 않을 수 있고, 지표를 아예 못 보는 것보다 경고와 함께 보는 것이 낫다.
-    """
     prices = compute_price_metrics(lots)
     tally = tally_bottles(bottles)
 
-    warnings: list[str] = []
-    if tally.total != prices.purchased_count:
-        warnings.append(
-            f"병 레코드 수({tally.total})가 구매 병수({prices.purchased_count})와 다릅니다"
-        )
-
-    inventory_value = _inventory_value_at_cost(lots, bottles)
-
-    durations = [bottle.days_to_finish for bottle in bottles if bottle.days_to_finish is not None]
-    average_days = (
-        quantize_ratio(Decimal(sum(durations)) / Decimal(len(durations))) if durations else None
+    inv_value = _inventory_value_at_cost(lots, bottles)
+    finish_days = [b.days_to_finish for b in bottles if b.days_to_finish is not None]
+    avg_finish = (
+        quantize_rating(Decimal(sum(finish_days)) / Decimal(len(finish_days)))
+        if finish_days
+        else None
     )
+
+    warnings: list[str] = []
+    if prices.purchased_count != tally.total:
+        warnings.append(
+            f"구매 병수({prices.purchased_count})와 개별 병 합계({tally.total})가 다릅니다"
+        )
 
     return ProductMetrics(
         prices=prices,
         bottles=tally,
-        inventory_value_at_cost=inventory_value,
-        average_days_to_finish=average_days,
+        inventory_value_at_cost=inv_value,
+        average_days_to_finish=avg_finish,
         consistency_warnings=tuple(warnings),
     )
-
-
-def value_for_money(rating: Decimal | None, price_per_100ml: Decimal | None) -> Decimal | None:
-    """가성비. 100ml당 가격 1,000원 기준으로 정규화해 값이 너무 작아지지 않게 한다.
-
-    높을수록 좋다. 가격이 0이면 정의되지 않는다.
-    """
-    if rating is None or price_per_100ml is None or price_per_100ml <= 0:
-        return None
-    return quantize_ratio(rating * Decimal(1000) / price_per_100ml)
-
-
-def consumption_rate_per_month(finished_count: int, days: int) -> Decimal | None:
-    """소비 속도(월 환산 병수). 기간이 0이면 정의되지 않는다."""
-    if days <= 0:
-        return None
-    return quantize_ratio(Decimal(finished_count) * Decimal(30) / Decimal(days))
-
-
-def krw_from_foreign(foreign_amount: Decimal | None, fx_rate: Decimal | None) -> Decimal | None:
-    """외화 금액을 구매 시점 환율로 원화 환산한다.
-
-    환율은 구매 시점 값으로 고정한다. 현재 환율로 재평가하면 과거 지출액이 매일 바뀌어
-    통계가 재현되지 않는다(`docs/architecture.md` §2.3 `purchase`).
-    """
-    if foreign_amount is None or fx_rate is None:
-        return None
-    return quantize_money(foreign_amount * fx_rate)

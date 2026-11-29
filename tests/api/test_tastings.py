@@ -97,14 +97,7 @@ class TestBottleTransitions:
         bottle_id = setup["bottles"][0]["id"]
 
         api_client.post(f"{prefix}/bottles/{bottle_id}:finish", json={})
-        response = api_client.post(
-            f"{prefix}/bottles/{bottle_id}:reopen",
-            json={
-                "expected_revision": api_client.get(f"{prefix}/bottles/{bottle_id}").json()[
-                    "revision"
-                ]
-            },
-        )
+        response = api_client.post(f"{prefix}/bottles/{bottle_id}:reopen")
         assert response.status_code == 200, response.text
         assert response.json()["status"] == "open"
         assert response.json()["finished_on"] is None
@@ -114,14 +107,7 @@ class TestBottleTransitions:
         bottle_id = setup["bottles"][0]["id"]
 
         api_client.post(f"{prefix}/bottles/{bottle_id}:open", json={})
-        response = api_client.post(
-            f"{prefix}/bottles/{bottle_id}:unopen",
-            json={
-                "expected_revision": api_client.get(f"{prefix}/bottles/{bottle_id}").json()[
-                    "revision"
-                ]
-            },
-        )
+        response = api_client.post(f"{prefix}/bottles/{bottle_id}:unopen")
         assert response.status_code == 200, response.text
         assert response.json()["status"] == "unopened"
         assert response.json()["opened_on"] is None
@@ -131,14 +117,7 @@ class TestBottleTransitions:
         setup = _create_product_with_bottle(api_client, prefix)
         bottle_id = setup["bottles"][0]["id"]
 
-        response = api_client.post(
-            f"{prefix}/bottles/{bottle_id}:unopen",
-            json={
-                "expected_revision": api_client.get(f"{prefix}/bottles/{bottle_id}").json()[
-                    "revision"
-                ]
-            },
-        )
+        response = api_client.post(f"{prefix}/bottles/{bottle_id}:unopen")
         assert response.status_code == 409
 
     def test_없는_병은_404(self, api_client: TestClient, prefix: str) -> None:
@@ -181,13 +160,13 @@ class TestTastingApi:
                 "bottle_id": bottle_id,
                 "tasted_on": "2026-07-01",
                 "poured_ml": 30,
-                "rating": "4.5",
+                "rating": 8,
                 "nose": "바닐라",
                 "place": "집",
             },
         )
         assert response.status_code == 201, response.text
-        assert response.json()["rating"] == "4.5"
+        assert response.json()["rating"] == 8
 
         bottle = api_client.get(f"{prefix}/bottles/{bottle_id}")
         assert bottle.json()["remaining_ml"] == 720
@@ -218,7 +197,7 @@ class TestTastingApi:
         assert response.status_code == 409
         assert "잔량이 부족" in response.json()["detail"]
 
-    def test_반점_단위가_아닌_평점은_422(self, api_client: TestClient, prefix: str) -> None:
+    def test_정수가_아닌_평점은_422(self, api_client: TestClient, prefix: str) -> None:
         setup = _create_product_with_bottle(api_client, prefix)
         response = api_client.post(
             f"{prefix}/tastings",
@@ -230,14 +209,14 @@ class TestTastingApi:
         )
         assert response.status_code == 422
 
-    def test_6점을_넘는_평점은_422(self, api_client: TestClient, prefix: str) -> None:
+    def test_10점을_넘는_평점은_422(self, api_client: TestClient, prefix: str) -> None:
         setup = _create_product_with_bottle(api_client, prefix)
         response = api_client.post(
             f"{prefix}/tastings",
             json={
                 "bottle_id": setup["bottles"][0]["id"],
                 "tasted_on": "2026-07-01",
-                "rating": "7.0",
+                "rating": 11,
             },
         )
         assert response.status_code == 422
@@ -251,7 +230,7 @@ class TestTastingApi:
         bottle_id = setup["bottles"][0]["id"]
         api_client.post(f"{prefix}/bottles/{bottle_id}:open", json={})
 
-        for date, rating in (("2026-07-01", "3.5"), ("2026-07-15", "4.0"), ("2026-08-01", "5.0")):
+        for date, rating in (("2026-07-01", 6), ("2026-07-15", 7), ("2026-08-01", 9)):
             created = api_client.post(
                 f"{prefix}/tastings",
                 json={
@@ -267,9 +246,9 @@ class TestTastingApi:
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["session_count"] == 3
-        assert body["first_rating"] == "3.5"
-        assert body["latest_rating"] == "5.0"
-        assert body["rating_change"] == "1.5"
+        assert body["first_rating"] == 6
+        assert body["latest_rating"] == 9
+        assert body["rating_change"] == 3
         assert body["total_poured_ml"] == 90
 
     def test_기록이_없어도_404가_아니다(self, api_client: TestClient, prefix: str) -> None:
@@ -304,8 +283,8 @@ class TestTastingApi:
         )
         tasting_id = created.json()["id"]
 
-        assert remove_tasting_record(api_client, prefix, tasting_id).status_code == 200
-        assert api_client.get(f"{prefix}/tastings").json() == []
+        assert remove_tasting_record(api_client, prefix, tasting_id).status_code == 204
+        assert api_client.get(f"{prefix}/tastings").json()["items"] == []
 
     def test_인증_없이는_거부된다(self, anon_client: TestClient, prefix: str) -> None:
         assert anon_client.get(f"{prefix}/bottles").status_code == 401
@@ -318,12 +297,7 @@ def test_reopened_finished_bottle_accepts_new_tasting(api_client: TestClient, pr
     bottle_id = data["bottles"][0]["id"]
     api_client.post(f"{prefix}/bottles/{bottle_id}:finish", json={})
 
-    reopened = api_client.post(
-        f"{prefix}/bottles/{bottle_id}:reopen",
-        json={
-            "expected_revision": api_client.get(f"{prefix}/bottles/{bottle_id}").json()["revision"]
-        },
-    ).json()
+    reopened = api_client.post(f"{prefix}/bottles/{bottle_id}:reopen").json()
     tasting = api_client.post(
         f"{prefix}/tastings",
         json={"bottle_id": bottle_id, "tasted_on": "2026-10-04", "poured_ml": 50},
@@ -340,27 +314,11 @@ def test_remaining_can_be_adjusted_and_zero_finishes_the_bottle(
     bottle_id = data["bottles"][0]["id"]
     api_client.post(f"{prefix}/bottles/{bottle_id}:open", json={})
 
-    half = api_client.post(
-        f"{prefix}/bottles/{bottle_id}:remaining",
-        json={
-            "remaining_ml": 350,
-            "expected_revision": api_client.get(f"{prefix}/bottles/{bottle_id}").json()["revision"],
-        },
-    )
+    half = api_client.post(f"{prefix}/bottles/{bottle_id}:remaining", json={"remaining_ml": 350})
     too_much = api_client.post(
-        f"{prefix}/bottles/{bottle_id}:remaining",
-        json={
-            "remaining_ml": 701,
-            "expected_revision": api_client.get(f"{prefix}/bottles/{bottle_id}").json()["revision"],
-        },
+        f"{prefix}/bottles/{bottle_id}:remaining", json={"remaining_ml": 701}
     )
-    empty = api_client.post(
-        f"{prefix}/bottles/{bottle_id}:remaining",
-        json={
-            "remaining_ml": 0,
-            "expected_revision": api_client.get(f"{prefix}/bottles/{bottle_id}").json()["revision"],
-        },
-    )
+    empty = api_client.post(f"{prefix}/bottles/{bottle_id}:remaining", json={"remaining_ml": 0})
 
     assert half.json()["remaining_ml"] == 350
     assert too_much.status_code == 409
@@ -404,12 +362,7 @@ def test_bottle_history_lists_transitions_and_tasting_changes(
         json={"bottle_id": bottle_id, "tasted_on": "2026-10-02", "poured_ml": 100},
     )
     api_client.post(f"{prefix}/bottles/{bottle_id}:finish", json={"finished_on": "2026-10-03"})
-    api_client.post(
-        f"{prefix}/bottles/{bottle_id}:reopen",
-        json={
-            "expected_revision": api_client.get(f"{prefix}/bottles/{bottle_id}").json()["revision"]
-        },
-    )
+    api_client.post(f"{prefix}/bottles/{bottle_id}:reopen")
 
     history = api_client.get(f"{prefix}/bottles/{bottle_id}/history").json()
 

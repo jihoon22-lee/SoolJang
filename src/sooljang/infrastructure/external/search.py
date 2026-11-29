@@ -1,31 +1,78 @@
-"""제공자별 비생성 검색 계약. HTTP와 순수 문서 변환을 분리하고 원문을 보관하지 않는다."""
+"""경량 외부 웹 검색 어댑터 (v2.0: Naver / Brave / Exa).
+
+HTTP 송신과 순수 문서 파싱을 분리하고 원문 HTML 을 보관하지 않는다.
+`SafeHttpClient` 를 통해 허용 호스트·DNS 검증·리다이렉트·응답 크기 제한을 적용한다.
+"""
+
+from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 import httpx
-from bs4 import BeautifulSoup
 
-from sooljang.domain.discovery import RequestBudgetExceeded, SourceOutcome
-from sooljang.infrastructure.external.providers import ProviderRequest, build_test_request
 from sooljang.infrastructure.external.safe_http import (
-    BeforeRequest,
     HttpLimits,
     SafeHttpClient,
     UnsafeRequest,
+    validate_url,
 )
 
 SEARCH_KINDS = frozenset({"naver_hub", "naver_legacy", "brave", "exa"})
 _SECRET_QUERY = re.compile(r"token|secret|password|api.?key|authorization|signature", re.I)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+class SearchOutcome(StrEnum):
+    SUCCESS = "success"
+    EMPTY = "empty"
+    PARTIAL = "partial"
+    AUTHENTICATION_FAILED = "authentication_failed"
+    FORBIDDEN = "forbidden"
+    RATE_LIMITED = "rate_limited"
+    NETWORK_ERROR = "network_error"
+    PARSE_ERROR = "parse_error"
+    POLICY_BLOCKED = "policy_blocked"
+
+
+@dataclass(frozen=True)
+class ProviderRequest:
+    method: str
+    url: str
+    headers: dict[str, str]
+    params: dict[str, str] = field(default_factory=dict)
+    body: dict[str, Any] | None = None
+
+
+@dataclass
+class SearchDocument:
+    id: str
+    url: str
+    domain: str
+    title: str
+    excerpt: str
+    fetched_at: datetime
+    published_at: str | None = None
+    provider: str = ""
+
+
+@dataclass
+class SearchResult:
+    outcome: SearchOutcome
+    documents: list[SearchDocument] = field(default_factory=list)
+    warning: str | None = None
+    requests: int = 0
 
 
 def canonical_document_url(value: Any) -> str | None:
-    """추적 매개변수만 제거한다. SKU/빈티지/SPA fragment는 원문 identity다."""
+    """추적 파라미터를 제거하고 공개 HTTP(S) URL 만 허용한다."""
     if not isinstance(value, str) or len(value) > 2000:
         return None
     try:
@@ -40,9 +87,6 @@ def canonical_document_url(value: Any) -> str | None:
             or any(_SECRET_QUERY.search(key) for key, _ in parse_qsl(parts.query))
         ):
             return None
-        # 검색 결과 URL은 자동 요청하지 않지만 사설/로컬 링크도 표시하지 않는다.
-        from sooljang.infrastructure.external.safe_http import validate_url
-
         validate_url(value, allowed_hosts=frozenset({host}))
         query = urlencode(
             [
@@ -59,8 +103,6 @@ def canonical_document_url(value: Any) -> str | None:
 
 
 def _reflects_credentials(value: str, secrets: tuple[str, ...]) -> bool:
-    # URL의 중첩 percent-encoding을 풀어도 인증 값이 드러나는 문서는 반환하지 않는다.
-    # 매 회 문자열이 줄어들며 입력은 URL/title/excerpt 상한으로 제한된다.
     while True:
         if any(secret and secret in value for secret in secrets):
             return True
@@ -71,104 +113,101 @@ def _reflects_credentials(value: str, secrets: tuple[str, ...]) -> bool:
 
 
 def plain_excerpt(value: Any, limit: int = 500) -> str:
+    """HTML 태그를 제거한 짧은 순수 텍스트 발췌를 반환한다."""
     if not isinstance(value, str):
         return ""
-    soup = BeautifulSoup(value[:20_000], "html.parser")
-    for tag in soup(["script", "style"]):
-        tag.decompose()
-    return " ".join(soup.get_text(" ").split())[:limit]
+    stripped = _TAG_RE.sub(" ", value[:20_000])
+    unescaped = html.unescape(stripped)
+    return " ".join(unescaped.split())[:limit]
 
 
-@dataclass
-class SearchDocument:
-    id: str
-    url: str
-    domain: str
-    title: str
-    excerpt: str
-    fetched_at: datetime
-    published_at: str | None = None
-    evidence: str = "search_excerpt"
-    kind: str = "unknown"
-    discovered_by: list[str] = field(default_factory=list)
-    rating: str | None = None
-    rating_scale: str | None = None
-    rating_count: int | None = None
-    origins: list[dict[str, Any]] = field(default_factory=list)
-
-
-@dataclass
-class SearchResult:
-    outcome: SourceOutcome
-    documents: list[SearchDocument] = field(default_factory=list)
-    warning: str | None = None
-    requests: int = 0
+def normalized_publication_date(value: Any) -> str | None:
+    """제공자가 명시한 절대 날짜만 정규화한다."""
+    if not isinstance(value, str):
+        return None
+    try:
+        text = value.strip()
+        if re.fullmatch(r"\d{8}", text):
+            return datetime.strptime(text, "%Y%m%d").date().isoformat()
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return parsed.astimezone(UTC).isoformat() if parsed.tzinfo else parsed.date().isoformat()
+    except ValueError, OverflowError:
+        return None
 
 
 def build_search_requests(
-    kind: str, credentials: dict[str, str], *, query: str, page: int = 1, language: str = "ko"
+    kind: str,
+    credentials: dict[str, str],
+    *,
+    query: str,
+    limit: int = 6,
+    language: str = "ko",
 ) -> list[ProviderRequest]:
-    if kind not in SEARCH_KINDS or not 1 <= page <= 3 or not query.strip() or len(query) > 300:
-        raise ValueError("검색 제공자·검색명·페이지를 확인하세요")
-    base = build_test_request(kind, credentials)
-    if kind.startswith("naver_"):
+    """검색 제공자별 요청 사양을 생성한다."""
+    clean_query = query.strip()
+    if kind not in SEARCH_KINDS or not clean_query or len(clean_query) > 300:
+        raise ValueError("검색 제공자와 검색어를 확인하세요")
+
+    count = max(1, min(limit, 10))
+    if kind in {"naver_hub", "naver_legacy"}:
+        client_id = (credentials.get("client_id") or "").strip()
+        client_secret = (credentials.get("client_secret") or "").strip()
+        if not client_id or not client_secret:
+            raise ValueError("Naver 검색 인증 키(client_id, client_secret)가 필요합니다")
+        headers = {
+            "X-Naver-Client-Id": client_id,
+            "X-Naver-Client-Secret": client_secret,
+            "Accept": "application/json",
+        }
         return [
             ProviderRequest(
                 "GET",
-                base.url.replace("webkr", vertical),
-                base.headers,
-                {"query": query, "display": "10", "start": str((page - 1) * 10 + 1)},
+                f"https://openapi.naver.com/v1/search/{vertical}.json",
+                headers,
+                {"query": clean_query, "display": str(count), "start": "1"},
             )
-            for vertical in ("webkr", "blog")
+            for vertical in ("webkr", "shop")
         ]
+
     if kind == "brave":
+        api_key = (credentials.get("api_key") or "").strip()
+        if not api_key:
+            raise ValueError("Brave 검색 API 키가 필요합니다")
         return [
             ProviderRequest(
                 "GET",
-                base.url,
-                base.headers,
+                "https://api.search.brave.com/res/v1/web/search",
+                {"X-Subscription-Token": api_key, "Accept": "application/json"},
                 {
-                    "q": query,
-                    "count": "10",
-                    "offset": str(page - 1),
+                    "q": clean_query,
+                    "count": str(count),
                     "result_filter": "web",
                     "text_decorations": "false",
-                    "summary": "false",
                     "search_lang": language,
                 },
             )
         ]
-    if page != 1:
-        raise ValueError("Exa 검색은 첫 결과 묶음만 지원합니다")
+
+    api_key = (credentials.get("api_key") or "").strip()
+    if not api_key:
+        raise ValueError("Exa 검색 API 키가 필요합니다")
     return [
         ProviderRequest(
             "POST",
-            base.url,
-            base.headers,
+            "https://api.exa.ai/search",
+            {
+                "x-api-key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
             body={
-                "query": query,
+                "query": clean_query,
                 "type": "fast",
-                "numResults": 10,
-                "contents": {"text": {"maxCharacters": 1500}},
+                "numResults": count,
+                "contents": {"text": {"maxCharacters": 800}},
             },
         )
     ]
-
-
-def normalized_publication_date(value: Any) -> str | None:
-    """제공자가 명시한 절대 날짜만 정규화한다. 조회일/상대 날짜로 추정하지 않는다."""
-    if not isinstance(value, str):
-        return None
-    try:
-        value = value.strip()
-        if re.fullmatch(r"\d{8}", value):
-            return datetime.strptime(value, "%Y%m%d").date().isoformat()
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return parsed.astimezone(UTC).isoformat() if parsed.tzinfo else parsed.date().isoformat()
-    # 9999-12-31T23:59:59-14:00 은 UTC 로 바꾸면 10000년이 되어 OverflowError 다. 그대로 두면
-    # 채널 조회 전체가 실패하고 앞서 받은 문서도 버려진다.
-    except ValueError, OverflowError:
-        return None
 
 
 def parse_search_response(
@@ -177,54 +216,51 @@ def parse_search_response(
     *,
     fetched_at: datetime,
     secrets: tuple[str, ...] = (),
-    query: str = "",
-    language: str = "ko",
-    page: int = 1,
-    channel: str = "web",
 ) -> list[SearchDocument]:
     if not isinstance(payload, dict):
         raise ValueError("검색 응답 형식을 확인할 수 없습니다")
+
     if kind.startswith("naver_"):
         rows = payload.get("items")
     elif kind == "brave":
         web = payload.get("web", {})
         rows = web.get("results", []) if isinstance(web, dict) else None
-        if "web" not in payload and not isinstance(payload.get("query"), dict):
-            rows = None
     else:
         rows = payload.get("results")
+
     if not isinstance(rows, list):
         raise ValueError("검색 결과 목록이 없습니다")
+
     results: list[SearchDocument] = []
-    for rank, row in enumerate(rows[:10], start=(page - 1) * 10 + 1):
+    seen_urls: set[str] = set()
+    for row in rows[:10]:
         if not isinstance(row, dict):
             continue
         url = canonical_document_url(
             row.get("link") if kind.startswith("naver_") else row.get("url")
         )
         title = plain_excerpt(row.get("title"), 300)
-        text = row.get("text") if kind == "exa" else row.get("description")
-        excerpt = plain_excerpt(text)
-        if not url or not title or _reflects_credentials(url + title + excerpt, secrets):
+        if kind == "exa":
+            raw_text = row.get("text") or ""
+        elif kind.startswith("naver_") and row.get("lprice"):
+            mall = plain_excerpt(row.get("mallName"), 80)
+            raw_text = f"최저가 {row.get('lprice')}원" + (f" · {mall}" if mall else "")
+        else:
+            raw_text = row.get("description") or ""
+        excerpt = plain_excerpt(raw_text)
+        if (
+            not url
+            or url in seen_urls
+            or not title
+            or _reflects_credentials(url + title + excerpt, secrets)
+        ):
             continue
-        published = row.get("publishedDate") or row.get("postdate") or row.get("page_age")
-        published = normalized_publication_date(published)
+        seen_urls.add(url)
+        published = normalized_publication_date(
+            row.get("publishedDate") or row.get("postdate") or row.get("page_age")
+        )
         if published and _reflects_credentials(published, secrets):
             published = None
-        # 제목·발췌에 명시된 종류만 구분한다. 맛/평점/긍부정은 추론하지 않는다.
-        corpus = f"{title} {excerpt}".lower()
-        category = "unknown"
-        for label, terms in (
-            ("service_review", ("배송 후기", "포장 후기", "매장 평가")),
-            ("seller_note", ("판매자 테이스팅", "seller tasting", "판매자 노트")),
-            ("customer_tasting", ("시음 후기", "음용 후기", "tasting review")),
-            ("review", ("review", "리뷰", "평론")),
-            ("offer", ("판매 가격", "구매 안내", "판매가", "장바구니", "buy now", "add to cart")),
-            ("info", ("제품 정보", "product information", "양조장", "distillery")),
-        ):
-            if any(term in corpus for term in terms):
-                category = label
-                break
         results.append(
             SearchDocument(
                 id=hashlib.sha256(url.encode()).hexdigest()[:24],
@@ -232,63 +268,12 @@ def parse_search_response(
                 domain=urlsplit(url).hostname or "",
                 title=title,
                 excerpt=excerpt,
-                published_at=published,
                 fetched_at=fetched_at,
-                evidence="provider_text" if kind == "exa" and excerpt else "search_excerpt",
-                kind=category,
-                discovered_by=[kind],
-                origins=[
-                    {
-                        "provider": kind,
-                        "channel": channel,
-                        "rank": rank,
-                        "query": query,
-                        "language": language,
-                    }
-                ],
+                published_at=published,
+                provider=kind,
             )
         )
-    return deduplicate_documents(results)
-
-
-def deduplicate_documents(documents: list[SearchDocument]) -> list[SearchDocument]:
-    merged: dict[str, SearchDocument] = {}
-    for doc in documents:
-        if doc.url not in merged:
-            merged[doc.url] = doc
-        else:
-            prior = merged[doc.url]
-            best = max(
-                (prior, doc),
-                key=lambda row: (
-                    bool(row.excerpt) and row.evidence == "provider_text",
-                    len(row.excerpt),
-                    row.title,
-                    row.excerpt,
-                    row.fetched_at,
-                ),
-            )
-            origins = {
-                tuple(sorted(origin.items())): origin for origin in prior.origins + doc.origins
-            }
-            purposes = (
-                "service_review",
-                "seller_note",
-                "customer_tasting",
-                "review",
-                "offer",
-                "info",
-                "unknown",
-            )
-            dates = [value for value in (prior.published_at, doc.published_at) if value]
-            merged[doc.url] = replace(
-                best,
-                discovered_by=sorted(set(prior.discovered_by + doc.discovered_by)),
-                origins=[origins[key] for key in sorted(origins)],
-                kind=min((prior.kind, doc.kind), key=purposes.index),
-                published_at=max(dates) if dates else None,
-            )
-    return list(merged.values())
+    return results
 
 
 async def search_provider(
@@ -296,66 +281,65 @@ async def search_provider(
     credentials: dict[str, str],
     *,
     query: str,
-    before_request: BeforeRequest,
-    page: int = 1,
+    limit: int = 6,
     language: str = "ko",
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> SearchResult:
-    requests = build_search_requests(kind, credentials, query=query, page=page, language=language)
+    """안전한 HTTP 클라이언트로 단일 검색 제공자를 조회한다."""
+    requests = build_search_requests(kind, credentials, query=query, limit=limit, language=language)
     documents: list[SearchDocument] = []
-    outcome = SourceOutcome.EMPTY
+    seen_urls: set[str] = set()
+    outcome = SearchOutcome.EMPTY
     count = 0
+    secrets = tuple(credentials.values())
+
     try:
         host = httpx.URL(requests[0].url).host
         async with (
-            asyncio.timeout(18),
+            asyncio.timeout(15),
             SafeHttpClient(
                 [host],
                 credential_host=host,
                 credential_headers=requests[0].headers,
-                before_request=before_request,
                 transport=transport,
-                limits=HttpLimits(deadline_seconds=18, max_retries=0, max_redirects=0),
+                limits=HttpLimits(deadline_seconds=15, max_retries=0, max_redirects=0),
             ) as client,
         ):
-            for request in requests:
+            for req in requests:
                 count += 1
                 response = await client.request(
-                    request.method, request.url, params=request.params, json=request.body
+                    req.method, req.url, params=req.params, json=req.body
                 )
                 if response.status_code != 200:
                     outcome = {
-                        401: SourceOutcome.AUTHENTICATION_FAILED,
-                        403: SourceOutcome.FORBIDDEN,
-                        429: SourceOutcome.RATE_LIMITED,
-                    }.get(response.status_code, SourceOutcome.NETWORK_ERROR)
+                        401: SearchOutcome.AUTHENTICATION_FAILED,
+                        403: SearchOutcome.FORBIDDEN,
+                        429: SearchOutcome.RATE_LIMITED,
+                    }.get(response.status_code, SearchOutcome.NETWORK_ERROR)
                     break
-                documents.extend(
-                    parse_search_response(
-                        kind,
-                        response.json(),
-                        fetched_at=datetime.now(UTC),
-                        secrets=tuple(credentials.values()),
-                        query=query,
-                        language=language,
-                        page=page,
-                        channel="blog" if "blog" in request.url else "web",
-                    )
+                parsed = parse_search_response(
+                    kind,
+                    response.json(),
+                    fetched_at=datetime.now(UTC),
+                    secrets=secrets,
                 )
+                for doc in parsed:
+                    if doc.url not in seen_urls:
+                        seen_urls.add(doc.url)
+                        documents.append(doc)
             else:
-                outcome = SourceOutcome.SUCCESS if documents else SourceOutcome.EMPTY
-    except RequestBudgetExceeded:
-        outcome = SourceOutcome.RATE_LIMITED
+                outcome = SearchOutcome.SUCCESS if documents else SearchOutcome.EMPTY
     except UnsafeRequest:
-        outcome = SourceOutcome.POLICY_BLOCKED
+        outcome = SearchOutcome.POLICY_BLOCKED
     except httpx.HTTPError, TimeoutError:
-        outcome = SourceOutcome.NETWORK_ERROR
+        outcome = SearchOutcome.NETWORK_ERROR
     except ValueError, TypeError:
-        outcome = SourceOutcome.PARSE_ERROR
-    failed = outcome not in {SourceOutcome.SUCCESS, SourceOutcome.EMPTY}
+        outcome = SearchOutcome.PARSE_ERROR
+
+    failed = outcome not in {SearchOutcome.SUCCESS, SearchOutcome.EMPTY}
     return SearchResult(
-        outcome=SourceOutcome.PARTIAL if failed and documents else outcome,
-        documents=deduplicate_documents(documents),
+        outcome=SearchOutcome.PARTIAL if failed and documents else outcome,
+        documents=documents,
         requests=count,
-        warning="일부 검색을 완료하지 못했습니다. 확인된 결과는 유지합니다." if failed else None,
+        warning="일부 검색을 완료하지 못했습니다." if failed else None,
     )

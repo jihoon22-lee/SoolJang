@@ -1,29 +1,20 @@
 import { registerSW } from "virtual:pwa-register";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
 import { App } from "@/App";
+import { createQueryClient, queryPersister } from "@/api/queryClient";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import "@/styles.css";
-import { initializeDraftTab } from "@/sync/drafts";
-import { controllerChanged, markUpdateReady, protectFormUpdates } from "@/sync/update";
+import { ToastProvider } from "@/components/ui/Toast";
+import { ThemeProvider } from "@/lib/theme";
+import "@/styles/index.css";
 
-initializeDraftTab();
-protectFormUpdates();
-const updateSW = registerSW({
+registerSW({
   immediate: true,
-  onNeedRefresh: () => markUpdateReady(() => updateSW(true)),
-  onNeedReload: () => controllerChanged(() => window.location.reload()),
 });
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
+const queryClient = createQueryClient();
 
 const container = document.getElementById("root");
 if (!container) {
@@ -33,9 +24,18 @@ if (!container) {
 createRoot(container).render(
   <StrictMode>
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
+      <ThemeProvider>
+        <PersistQueryClientProvider
+          client={queryClient}
+          persistOptions={{ persister: queryPersister, maxAge: 1000 * 60 * 60 * 24 }}
+        >
+          <ToastProvider>
+            <BrowserRouter>
+              <App />
+            </BrowserRouter>
+          </ToastProvider>
+        </PersistQueryClientProvider>
+      </ThemeProvider>
     </ErrorBoundary>
   </StrictMode>,
 );

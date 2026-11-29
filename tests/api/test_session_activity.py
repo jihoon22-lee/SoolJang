@@ -15,12 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sooljang.api import deps
 from sooljang.api.routes import auth as auth_routes
 from sooljang.api.routes.auth import CSRF_HEADER, SESSION_COOKIE
-from sooljang.application import auth, discovery
-from sooljang.domain.discovery import SourceOutcome
+from sooljang.application import auth
 from sooljang.infrastructure.database.models import Session
 from sooljang.infrastructure.database.session import get_engine, get_session_factory
-from sooljang.infrastructure.external.search import SearchResult
-from tests.api.test_provider_connections import create, patch
+from sooljang.infrastructure.external import open_food_facts
 from tests.conftest import TEST_EMAIL, TEST_PASSWORD
 
 
@@ -58,15 +56,13 @@ def _activity(
 def test_slow_external_request_does_not_block_another_request_with_the_same_cookie(
     api_client: TestClient, prefix: str, monkeypatch: pytest.MonkeyPatch, other_request: str
 ) -> None:
-    connection = create(api_client, prefix, kind="exa", values={"api_key": "synthetic-session-key"})
-    assert patch(api_client, prefix, connection, is_active=True).status_code == 200
     before = _activity(api_client, ago=datetime.timedelta(hours=1))
     held, release, completed = (threading.Event() for _ in range(3))
 
-    async def slow_search(*args: Any, **kwargs: Any) -> SearchResult:
+    async def slow_lookup(*args: Any, **kwargs: Any) -> None:
         held.set()
         assert await asyncio.to_thread(release.wait, 5)
-        return SearchResult(SourceOutcome.SUCCESS)
+        return None
 
     def another_request() -> Any:
         try:
@@ -80,13 +76,9 @@ def test_slow_external_request_does_not_block_another_request_with_the_same_cook
         finally:
             completed.set()
 
-    monkeypatch.setattr(discovery, "search_provider", slow_search)
+    monkeypatch.setattr(open_food_facts, "lookup", slow_lookup)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        searching = pool.submit(
-            api_client.post,
-            f"{prefix}/discovery/search",
-            json={"connection_id": connection["id"], "query": "합성 위스키"},
-        )
+        searching = pool.submit(api_client.get, f"{prefix}/barcodes/8801007051234")
         try:
             assert held.wait(5)
             other = pool.submit(another_request)

@@ -1,213 +1,720 @@
+import * as Tabs from "@radix-ui/react-tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useState } from "react";
-import { ApiError, authApi } from "@/api/client";
-import { ConnectionsPanel } from "@/components/ConnectionsPanel";
-import { type Density, getDensity, setDensity } from "@/displayPreferences";
+import { CheckCircle2, KeyRound, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { useSearchParams } from "react-router";
+import { ApiError, api, type ProviderStatus } from "@/api/client";
+import { useAuth } from "@/components/AuthGate";
+import {
+  Badge,
+  Button,
+  Card,
+  FieldLabel,
+  Input,
+  SelectField,
+  Skeleton,
+} from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/Toast";
+import { type ThemePreference, useTheme } from "@/lib/theme";
 
-/** 프로필·비밀번호와 API·외부 연결의 단일 설정 진입점. */
 export function SettingsPage() {
-  const [density, setDensityState] = useState<Density>(getDensity);
-  const queryClient = useQueryClient();
-  // 헤더의 계정 표시 이름과 같은 캐시 키를 써서, 여기서 바꾸면 재조회 없이 헤더도 즉시
-  // 갱신된다(`App.tsx` 가 이미 로그인 단계에서 채워 둔 캐시를 그대로 재사용).
-  const me = useQuery({
-    queryKey: ["auth", "me"],
-    queryFn: ({ signal }) => authApi.me(signal),
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const initialTab =
+    tabParam === "appearance" || tabParam === "master" || tabParam === "maintenance"
+      ? tabParam
+      : "ai";
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl font-bold">설정 · 데이터 관리</h1>
+        <p className="text-xs text-[var(--ink-muted)]">
+          AI 제공자(OpenAI·Gemini·Claude·Claude Extra), 테마, 마스터 데이터, 백업·복구를 관리합니다
+        </p>
+      </div>
+
+      <Tabs.Root defaultValue={initialTab} className="space-y-5">
+        <Tabs.List className="flex flex-wrap gap-1 border-b border-[var(--border)]">
+          {[
+            { value: "ai", label: "AI · 검색 키" },
+            { value: "appearance", label: "화면 · 계정" },
+            { value: "master", label: "주종 · 보관위치 · 태그 · 구매처" },
+            { value: "maintenance", label: "품질 · 휴지통 · CSV" },
+          ].map((tab) => (
+            <Tabs.Trigger
+              key={tab.value}
+              value={tab.value}
+              className="border-b-2 border-transparent px-4 py-2.5 text-sm font-medium text-[var(--ink-muted)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--accent)]"
+            >
+              {tab.label}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+
+        <Tabs.Content value="ai">
+          <AiSettingsTab />
+        </Tabs.Content>
+        <Tabs.Content value="appearance">
+          <AppearanceAndAccountTab />
+        </Tabs.Content>
+        <Tabs.Content value="master">
+          <MasterDataTab />
+        </Tabs.Content>
+        <Tabs.Content value="maintenance">
+          <MaintenanceTab />
+        </Tabs.Content>
+      </Tabs.Root>
+    </div>
+  );
+}
+
+function AiSettingsTab() {
+  const settingsQuery = useQuery({
+    queryKey: ["ai", "settings"],
+    queryFn: () => api.aiSettings(),
   });
-  const [displayName, setDisplayName] = useState(() => me.data?.display_name ?? "");
-  const [profileSaved, setProfileSaved] = useState(false);
 
-  // 마운트 시점엔 아직 캐시가 없을 수 있다(예: 이 페이지를 단독으로 렌더하는 테스트).
-  // 실제 화면에서는 `App` 이 로그인 단계에서 이미 캐시를 채워 둬 즉시 반영된다.
-  useEffect(() => {
-    if (me.data) setDisplayName(me.data.display_name);
-  }, [me.data]);
-
-  const updateProfile = useMutation({
-    mutationFn: () => authApi.updateProfile({ display_name: displayName }),
-    onSuccess: (user) => {
-      queryClient.setQueryData(["auth", "me"], user);
-      setDisplayName(user.display_name);
-      setProfileSaved(true);
-    },
-  });
-
-  function handleProfileSubmit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    setProfileSaved(false);
-    updateProfile.mutate();
+  if (settingsQuery.isLoading) {
+    return <Skeleton className="h-64" />;
   }
 
-  const profileError = updateProfile.error instanceof ApiError ? updateProfile.error : null;
-
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [newPasswordConfirm, setNewPasswordConfirm] = useState("");
-  const [passwordLocalError, setPasswordLocalError] = useState<string | null>(null);
-  const [passwordChanged, setPasswordChanged] = useState(false);
-
-  const changePassword = useMutation({
-    mutationFn: () =>
-      authApi.changePassword({
-        current_password: currentPassword,
-        new_password: newPassword,
-      }),
-    onSuccess: () => {
-      setCurrentPassword("");
-      setNewPassword("");
-      setNewPasswordConfirm("");
-      setPasswordChanged(true);
-    },
-  });
-
-  function handlePasswordSubmit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    setPasswordLocalError(null);
-    setPasswordChanged(false);
-
-    if (newPassword !== newPasswordConfirm) {
-      setPasswordLocalError("새 비밀번호가 서로 다릅니다");
-      return;
-    }
-    changePassword.mutate();
-  }
-
-  const passwordApiError = changePassword.error instanceof ApiError ? changePassword.error : null;
-  const passwordErrorMessage = passwordLocalError ?? passwordApiError?.message ?? null;
+  const data = settingsQuery.data;
+  const aiProviders = data?.providers.filter((p) => p.kind === "ai") ?? [];
+  const searchProviders = data?.providers.filter((p) => p.kind === "search") ?? [];
 
   return (
-    <section aria-labelledby="settings-heading" className="panel">
-      <h2 id="settings-heading" className="page-title">
-        앱 설정
-      </h2>
+    <div className="space-y-6">
+      <Card className="flex flex-wrap items-center justify-between gap-2 border-[var(--accent)]/40 bg-[var(--accent-soft)] p-4">
+        <div className="flex items-center gap-2 text-sm">
+          <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+          <span>
+            현재 활성 AI:{" "}
+            <strong>
+              {data?.active_ai_provider
+                ? `${data.active_ai_provider} (${data.active_ai_model})`
+                : "미설정"}
+            </strong>
+          </span>
+        </div>
+        <span className="text-xs text-[var(--ink-muted)]">
+          호스트 환경 변수 키 자동 감지 + 사용자 암호화 키 덮어쓰기 지원
+        </span>
+      </Card>
 
-      <div className="field">
-        <h3>프로필</h3>
-        <p className="muted">화면 상단에 표시되는 이름입니다.</p>
+      <div className="space-y-3">
+        <h2 className="font-display text-lg font-bold">AI 제공자</h2>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {aiProviders.map((item) => (
+            <ProviderCard key={item.provider} status={item} />
+          ))}
+        </div>
+      </div>
 
-        {profileSaved && <output>이름을 바꿨습니다.</output>}
+      <div className="space-y-3">
+        <h2 className="font-display text-lg font-bold">경량 외부 검색 키 (선택)</h2>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {searchProviders.map((item) => (
+            <ProviderCard key={item.provider} status={item} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
-        {profileError && (
-          <p className="alert" role="alert">
-            {profileError.message}
-          </p>
-        )}
+function ProviderCard({ status }: { status: ProviderStatus }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const isNaver = status.provider === "naver_hub" || status.provider === "naver_legacy";
 
-        <form onSubmit={handleProfileSubmit}>
-          <div className="field">
-            <label htmlFor="settings-display-name">표시 이름</label>
-            <input
-              id="settings-display-name"
-              value={displayName}
-              onChange={(event) => {
-                setDisplayName(event.target.value);
-                setProfileSaved(false);
-              }}
-              required
-            />
+  const [apiKey, setApiKey] = useState("");
+  const [extraSecret, setExtraSecret] = useState("");
+  const [model, setModel] = useState(status.model ?? "");
+
+  const saveMutation = useMutation({
+    mutationFn: (override?: { is_default?: boolean }) =>
+      api.upsertAiSetting(status.provider, {
+        api_key: apiKey.trim() || null,
+        extra_secret: isNaver ? extraSecret.trim() || null : null,
+        model: status.kind === "ai" ? model.trim() || null : null,
+        is_default: override?.is_default ?? null,
+        clear_stored_key: false,
+      }),
+    onSuccess: () => {
+      setApiKey("");
+      setExtraSecret("");
+      qc.invalidateQueries({ queryKey: ["ai", "settings"] });
+      toast.success(`${status.label} 설정을 저장했습니다`);
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "저장 실패"),
+  });
+
+  const testMutation = useMutation({
+    mutationFn: () => api.testAiSetting(status.provider),
+    onSuccess: (res) => {
+      if (res.ok) toast.success(res.detail);
+      else toast.error(res.detail);
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "테스트 실패"),
+  });
+
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-[var(--accent)]" />
+            <h3 className="font-semibold">{status.label}</h3>
           </div>
-          <div className="button-row">
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+            {status.source === "db"
+              ? `DB 암호화 저장됨 (끝자리 ${status.api_key_hint ?? "****"})`
+              : status.source === "env"
+                ? `서버 환경 변수 주입됨 (끝자리 ${status.api_key_hint ?? "****"})`
+                : "키 미설정"}
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {status.is_default && <Badge tone="accent">기본</Badge>}
+          <Badge tone={status.configured ? "success" : "default"}>
+            {status.configured ? "연결 가능" : "미설정"}
+          </Badge>
+        </div>
+      </div>
+
+      {status.kind === "ai" && (
+        <div>
+          <FieldLabel htmlFor={`model-${status.provider}`}>모델</FieldLabel>
+          <SelectField
+            id={`model-${status.provider}`}
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+          >
+            {model && !(status.recommended_models ?? []).includes(model) && (
+              <option value={model}>{model} (현재 설정)</option>
+            )}
+            {(status.recommended_models ?? []).map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+      )}
+
+      <div>
+        <FieldLabel htmlFor={`key-${status.provider}`}>
+          {isNaver ? "Client ID (새 값 입력 시 교체)" : "API 키 (새 값 입력 시 암호화 저장)"}
+        </FieldLabel>
+        <Input
+          id={`key-${status.provider}`}
+          type="password"
+          value={apiKey}
+          onChange={(e) => setApiKey(e.target.value)}
+          placeholder="비워 두면 기존 키 유지"
+        />
+      </div>
+
+      {isNaver && (
+        <div>
+          <FieldLabel htmlFor={`sec-${status.provider}`}>Client Secret</FieldLabel>
+          <Input
+            id={`sec-${status.provider}`}
+            type="password"
+            value={extraSecret}
+            onChange={(e) => setExtraSecret(e.target.value)}
+            placeholder="비워 두면 기존 시크릿 유지"
+          />
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2 pt-1">
+        <Button
+          size="sm"
+          variant="primary"
+          loading={saveMutation.isPending}
+          onClick={() => saveMutation.mutate(undefined)}
+        >
+          저장
+        </Button>
+        {status.kind === "ai" && status.configured && !status.is_default && (
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={saveMutation.isPending}
+            onClick={() => saveMutation.mutate({ is_default: true })}
+          >
+            기본 AI로 지정
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!status.configured}
+          loading={testMutation.isPending}
+          onClick={() => testMutation.mutate()}
+        >
+          연결 테스트
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function AppearanceAndAccountTab() {
+  const { user, refreshUser } = useAuth();
+  const { preference, setPreference } = useTheme();
+  const toast = useToast();
+
+  const [displayName, setDisplayName] = useState(user.display_name);
+  const [currentPw, setCurrentPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+
+  const healthQuery = useQuery({
+    queryKey: ["health"],
+    queryFn: () => api.health(),
+  });
+
+  const profileMutation = useMutation({
+    mutationFn: () => api.updateProfile(displayName),
+    onSuccess: async () => {
+      await refreshUser();
+      toast.success("표시 이름을 변경했습니다");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "변경 실패"),
+  });
+
+  const pwMutation = useMutation({
+    mutationFn: () => api.changePassword(currentPw, newPw),
+    onSuccess: () => {
+      setCurrentPw("");
+      setNewPw("");
+      toast.success("비밀번호를 변경하고 다른 기기 세션을 모두 종료했습니다");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "비밀번호 변경 실패"),
+  });
+
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <Card className="space-y-3 p-4">
+        <h2 className="font-display text-base font-bold">테마 · 화면 스타일</h2>
+        <div className="grid grid-cols-3 gap-2">
+          {(
+            [
+              { id: "system", label: "시스템 자동" },
+              { id: "dark", label: "Cellar Dark" },
+              { id: "light", label: "Tasting Light" },
+            ] as { id: ThemePreference; label: string }[]
+          ).map((opt) => (
             <button
-              type="submit"
-              className="primary"
-              disabled={updateProfile.isPending || !displayName.trim()}
+              key={opt.id}
+              type="button"
+              onClick={() => setPreference(opt.id)}
+              className={`rounded-xl border px-3 py-2.5 text-xs font-semibold ${
+                preference === opt.id
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : "border-[var(--border)] bg-[var(--surface-raised)] text-[var(--ink-muted)]"
+              }`}
             >
-              {updateProfile.isPending ? "저장 중…" : "이름 저장"}
+              {opt.label}
             </button>
+          ))}
+        </div>
+
+        <div className="border-t border-[var(--border)] pt-3">
+          <h3 className="mb-2 text-xs font-semibold text-[var(--ink-muted)]">시스템 상태</h3>
+          {healthQuery.data && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge tone={healthQuery.data.status === "ok" ? "success" : "danger"}>
+                <CheckCircle2 className="h-3 w-3" /> {healthQuery.data.status.toUpperCase()}
+              </Badge>
+              <span>버전 v{healthQuery.data.version}</span>
+              <span>스키마 {healthQuery.data.migration_revision ?? "미확인"}</span>
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card className="space-y-4 p-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            profileMutation.mutate();
+          }}
+          className="space-y-2.5"
+        >
+          <h2 className="font-display text-base font-bold">내 계정 ({user.email})</h2>
+          <div>
+            <FieldLabel htmlFor="prof-name">표시 이름</FieldLabel>
+            <Input
+              id="prof-name"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              required
+            />
           </div>
+          <Button type="submit" size="sm" variant="secondary" loading={profileMutation.isPending}>
+            이름 저장
+          </Button>
         </form>
-      </div>
 
-      <div className="field">
-        <h3>화면 표시</h3>
-        <p className="muted">이 기기에서만 적용됩니다.</p>
-        <fieldset>
-          <legend>표 밀도</legend>
-          <label className="checkbox-field">
-            <input
-              type="radio"
-              name="table-density"
-              checked={density === "comfortable"}
-              onChange={() => {
-                setDensity("comfortable");
-                setDensityState("comfortable");
-              }}
-            />{" "}
-            넉넉하게(기본)
-          </label>
-          <label className="checkbox-field">
-            <input
-              type="radio"
-              name="table-density"
-              checked={density === "compact"}
-              onChange={() => {
-                setDensity("compact");
-                setDensityState("compact");
-              }}
-            />{" "}
-            촘촘하게 — 한 화면에 더 많은 행
-          </label>
-        </fieldset>
-      </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            pwMutation.mutate();
+          }}
+          className="space-y-2.5 border-t border-[var(--border)] pt-3"
+        >
+          <h3 className="text-xs font-semibold text-[var(--ink-muted)]">비밀번호 변경</h3>
+          <Input
+            type="password"
+            value={currentPw}
+            onChange={(e) => setCurrentPw(e.target.value)}
+            placeholder="현재 비밀번호"
+            required
+          />
+          <Input
+            type="password"
+            value={newPw}
+            onChange={(e) => setNewPw(e.target.value)}
+            placeholder="새 비밀번호 (10자 이상)"
+            minLength={10}
+            required
+          />
+          <Button type="submit" size="sm" variant="primary" loading={pwMutation.isPending}>
+            비밀번호 변경
+          </Button>
+        </form>
+      </Card>
+    </div>
+  );
+}
 
-      <div className="field">
-        <h3>비밀번호 변경</h3>
-        <p className="muted">
-          비밀번호를 바꾸면 이 기기를 제외한 다른 모든 기기의 로그인이 풀립니다.
-        </p>
+function MasterDataTab() {
+  const qc = useQueryClient();
+  const toast = useToast();
 
-        {passwordChanged && <output>비밀번호를 바꿨습니다.</output>}
+  const [newLoc, setNewLoc] = useState("");
+  const [newTag, setNewTag] = useState("");
+  const [newCat, setNewCat] = useState("");
+  const [newVendor, setNewVendor] = useState("");
 
-        {passwordErrorMessage && (
-          <p className="alert" role="alert">
-            {passwordErrorMessage}
-          </p>
+  const locationsQuery = useQuery({
+    queryKey: ["storage-locations"],
+    queryFn: () => api.listStorageLocations(),
+  });
+  const tagsQuery = useQuery({ queryKey: ["tags"], queryFn: () => api.listTags() });
+  const catsQuery = useQuery({ queryKey: ["categories"], queryFn: () => api.listCategories() });
+  const vendorsQuery = useQuery({ queryKey: ["vendors"], queryFn: () => api.listVendors() });
+
+  const addLoc = useMutation({
+    mutationFn: () => api.createStorageLocation({ name: newLoc.trim(), kind: "cabinet" }),
+    onSuccess: () => {
+      setNewLoc("");
+      qc.invalidateQueries({ queryKey: ["storage-locations"] });
+      toast.success("보관 위치를 추가했습니다");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "추가 실패"),
+  });
+
+  const delLoc = useMutation({
+    mutationFn: (id: string) => api.deleteStorageLocation(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["storage-locations"] }),
+  });
+
+  const addTag = useMutation({
+    mutationFn: () => api.createTag({ name: newTag.trim() }),
+    onSuccess: () => {
+      setNewTag("");
+      qc.invalidateQueries({ queryKey: ["tags"] });
+      toast.success("태그를 추가했습니다");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "추가 실패"),
+  });
+
+  const delTag = useMutation({
+    mutationFn: (id: string) => api.deleteTag(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["tags"] }),
+  });
+
+  const addCat = useMutation({
+    mutationFn: () => api.createCategory({ name: newCat.trim(), sort_order: 0 }),
+    onSuccess: () => {
+      setNewCat("");
+      qc.invalidateQueries({ queryKey: ["categories"] });
+      toast.success("주종을 추가했습니다");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "추가 실패"),
+  });
+
+  const addVendor = useMutation({
+    mutationFn: () => api.createVendor({ name: newVendor.trim(), kind: "other" }),
+    onSuccess: () => {
+      setNewVendor("");
+      qc.invalidateQueries({ queryKey: ["vendors"] });
+      toast.success("구매처를 추가했습니다");
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "추가 실패"),
+  });
+
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <Card className="space-y-3 p-4">
+        <h2 className="font-display text-base font-bold">보관 위치</h2>
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (newLoc.trim()) addLoc.mutate();
+          }}
+          className="flex gap-2"
+        >
+          <Input
+            value={newLoc}
+            onChange={(e) => setNewLoc(e.target.value)}
+            placeholder="예: 거실 장식장, 와인셀러"
+          />
+          <Button type="submit" size="md" variant="primary" loading={addLoc.isPending}>
+            추가
+          </Button>
+        </form>
+        <div className="space-y-1.5">
+          {locationsQuery.data?.map((loc) => (
+            <div
+              key={loc.id}
+              className="flex items-center justify-between rounded-xl bg-[var(--surface-raised)] px-3 py-2 text-xs"
+            >
+              <span>
+                {loc.name} <span className="text-[var(--ink-muted)]">({loc.in_stock_count}병)</span>
+              </span>
+              <button
+                type="button"
+                aria-label={`${loc.name} 삭제`}
+                onClick={() => delLoc.mutate(loc.id)}
+                className="text-[var(--ink-muted)] hover:text-[var(--danger)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="space-y-3 p-4">
+        <h2 className="font-display text-base font-bold">사용자 태그</h2>
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (newTag.trim()) addTag.mutate();
+          }}
+          className="flex gap-2"
+        >
+          <Input
+            value={newTag}
+            onChange={(e) => setNewTag(e.target.value)}
+            placeholder="예: 피트, 데일리, 기념일"
+          />
+          <Button type="submit" size="md" variant="primary" loading={addTag.isPending}>
+            추가
+          </Button>
+        </form>
+        <div className="flex flex-wrap gap-1.5">
+          {tagsQuery.data?.map((tag) => (
+            <Badge key={tag.id} tone="accent" className="gap-1.5 py-1">
+              #{tag.name} ({tag.product_count})
+              <button
+                type="button"
+                aria-label={`${tag.name} 삭제`}
+                onClick={() => delTag.mutate(tag.id)}
+                className="hover:text-[var(--danger)]"
+              >
+                ×
+              </button>
+            </Badge>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="space-y-3 p-4">
+        <h2 className="font-display text-base font-bold">주종 계층</h2>
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (newCat.trim()) addCat.mutate();
+          }}
+          className="flex gap-2"
+        >
+          <Input
+            value={newCat}
+            onChange={(e) => setNewCat(e.target.value)}
+            placeholder="최상위 주종 이름"
+          />
+          <Button type="submit" size="md" variant="primary" loading={addCat.isPending}>
+            추가
+          </Button>
+        </form>
+        <div className="max-h-48 space-y-1 overflow-y-auto text-xs">
+          {catsQuery.data?.items.map((c) => (
+            <div key={c.id} className="flex justify-between py-1">
+              <span>{c.path.join(" › ")}</span>
+              <span className="tabular-nums text-[var(--ink-muted)]">{c.product_count}종</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="space-y-3 p-4">
+        <h2 className="font-display text-base font-bold">구매처</h2>
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            if (newVendor.trim()) addVendor.mutate();
+          }}
+          className="flex gap-2"
+        >
+          <Input
+            value={newVendor}
+            onChange={(e) => setNewVendor(e.target.value)}
+            placeholder="새 구매처 이름"
+          />
+          <Button type="submit" size="md" variant="primary" loading={addVendor.isPending}>
+            추가
+          </Button>
+        </form>
+        <div className="max-h-48 space-y-1 overflow-y-auto text-xs">
+          {vendorsQuery.data?.map((v) => (
+            <div key={v.id} className="flex justify-between py-1">
+              <span>{v.name}</span>
+              <span className="tabular-nums text-[var(--ink-muted)]">{v.purchase_count}건</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function MaintenanceTab() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+
+  const qualityQuery = useQuery({
+    queryKey: ["quality"],
+    queryFn: () => api.qualityReport(),
+  });
+
+  const deletedTastingsQuery = useQuery({
+    queryKey: ["tastings", "deleted"],
+    queryFn: () => api.listDeletedTastings(),
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: (id: string) => api.restoreTasting(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tastings"] });
+      toast.success("시음 기록을 복구했습니다");
+    },
+  });
+
+  const importMutation = useMutation({
+    mutationFn: async () => {
+      if (!csvFile) throw new Error("CSV 파일을 선택하세요");
+      return api.commitLegacyCsv(csvFile);
+    },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["stats"] });
+      toast.success(
+        `임포트 완료: 제품 ${res.products_created}건, 구매 ${res.purchases_created}건, 병 ${res.bottles_created}개`,
+      );
+      setCsvFile(null);
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : String(err)),
+  });
+
+  const q = qualityQuery.data;
+
+  return (
+    <div className="space-y-4">
+      <Card className="space-y-3 p-4">
+        <h2 className="font-display text-base font-bold">데이터 품질 점검</h2>
+        {q ? (
+          <div className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
+            <div className="rounded-xl bg-[var(--surface-raised)] p-3">
+              <p className="text-xs text-[var(--ink-muted)]">주종 미지정</p>
+              <p className="tabular-nums text-lg font-bold">{q.missing_category.length}건</p>
+            </div>
+            <div className="rounded-xl bg-[var(--surface-raised)] p-3">
+              <p className="text-xs text-[var(--ink-muted)]">가격 미기록</p>
+              <p className="tabular-nums text-lg font-bold">{q.missing_price.length}건</p>
+            </div>
+            <div className="rounded-xl bg-[var(--surface-raised)] p-3">
+              <p className="text-xs text-[var(--ink-muted)]">구매처 미지정</p>
+              <p className="tabular-nums text-lg font-bold">{q.missing_vendor.length}건</p>
+            </div>
+            <div className="rounded-xl bg-[var(--surface-raised)] p-3">
+              <p className="text-xs text-[var(--ink-muted)]">중복 구매처 후보</p>
+              <p className="tabular-nums text-lg font-bold">{q.duplicate_vendors.length}그룹</p>
+            </div>
+          </div>
+        ) : (
+          <Skeleton className="h-20" />
         )}
+      </Card>
 
-        <form onSubmit={handlePasswordSubmit}>
-          <div className="field">
-            <label htmlFor="settings-current-password">현재 비밀번호</label>
-            <input
-              id="settings-current-password"
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-              required
-            />
+      <Card className="space-y-3 p-4">
+        <h2 className="font-display text-base font-bold">최근 30일 삭제 시음 휴지통</h2>
+        {(deletedTastingsQuery.data?.length ?? 0) === 0 ? (
+          <p className="text-xs text-[var(--ink-muted)]">복구 가능한 삭제 시음 기록이 없습니다.</p>
+        ) : (
+          <div className="space-y-2">
+            {deletedTastingsQuery.data?.map((t) => (
+              <div
+                key={t.id}
+                className="flex items-center justify-between rounded-xl bg-[var(--surface-raised)] px-3 py-2 text-xs"
+              >
+                <span>
+                  <strong>{t.product_name}</strong> ({t.tasted_on})
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={restoreMutation.isPending}
+                  onClick={() => restoreMutation.mutate(t.id)}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  복구
+                </Button>
+              </div>
+            ))}
           </div>
-          <div className="field">
-            <label htmlFor="settings-new-password">새 비밀번호</label>
-            <input
-              id="settings-new-password"
-              type="password"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(event) => setNewPassword(event.target.value)}
-              required
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="settings-new-password-confirm">새 비밀번호 확인</label>
-            <input
-              id="settings-new-password-confirm"
-              type="password"
-              autoComplete="new-password"
-              value={newPasswordConfirm}
-              onChange={(event) => setNewPasswordConfirm(event.target.value)}
-              required
-            />
-          </div>
-          <p className="muted">비밀번호는 10자 이상이어야 합니다.</p>
-          <div className="button-row">
-            <button type="submit" className="primary" disabled={changePassword.isPending}>
-              {changePassword.isPending ? "변경 중…" : "비밀번호 변경"}
-            </button>
-          </div>
-        </form>
-      </div>
+        )}
+      </Card>
 
-      <ConnectionsPanel />
-    </section>
+      <Card className="space-y-3 p-4">
+        <h2 className="font-display text-base font-bold">레거시 엑셀 CSV 일괄 가져오기</h2>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-2 text-xs">
+            <Upload className="h-4 w-4 text-[var(--accent)]" />
+            {csvFile ? csvFile.name : "CSV 파일 선택 (CP949/UTF-8)"}
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)}
+            />
+          </label>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!csvFile}
+            loading={importMutation.isPending}
+            onClick={() => importMutation.mutate()}
+          >
+            가져오기 실행
+          </Button>
+        </div>
+      </Card>
+    </div>
   );
 }

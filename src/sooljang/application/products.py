@@ -1,11 +1,6 @@
-"""제품 조회·필터·검색.
+"""제품 조회·필터·검색 서비스 (v2.0: 통합 10점 평점, 태그·보관위치 필터)."""
 
-필터는 모두 AND 로 결합한다(`docs/architecture.md` §4.3). 주종 필터는 **하위를 포함**하므로
-재귀 CTE 로 후손 집합을 구해 `IN` 조건으로 넣는다.
-
-정렬 대상 중 `price_per_100ml` 처럼 파생 지표인 것이 있어, 지표 서브쿼리를 조인한 뒤
-정렬한다. 파생값을 저장하지 않기로 했으므로(§9.5) 정렬을 위해 저장하는 예외를 두지 않는다.
-"""
+from __future__ import annotations
 
 import datetime
 import uuid
@@ -15,24 +10,35 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
-from sqlalchemy import Select, func, literal, select
+from sqlalchemy import Numeric, Select, cast, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from sooljang.api.errors import NotFoundError, ValidationFailedError
 from sooljang.application.categories import descendant_ids_query, load_tree
 from sooljang.application.skus import load_live_sku_for_write
-from sooljang.domain.metrics import quantize_money, quantize_ratio, value_for_money
+from sooljang.domain.metrics import (
+    compute_value_for_money,
+    quantize_money,
+    quantize_rating,
+    quantize_ratio,
+)
 from sooljang.domain.search import matches_query
-from sooljang.infrastructure.database.metrics_sql import product_metrics_query, sku_metrics_query
+from sooljang.infrastructure.database.metrics_sql import (
+    product_metrics_query,
+    product_tasting_rating_query,
+    sku_metrics_query,
+)
 from sooljang.infrastructure.database.models import (
     Bottle,
     Category,
     Producer,
     Product,
+    ProductTag,
     ProductVariety,
     Purchase,
     Sku,
+    Tag,
     Variety,
 )
 from sooljang.infrastructure.database.purchase_filter_sql import (
@@ -43,7 +49,6 @@ from sooljang.infrastructure.database.purchase_filter_sql import (
 from sooljang.infrastructure.legacy.normalize import normalize_name_for_matching
 from sooljang.infrastructure.legacy.varieties import normalize_varieties
 
-#: 정렬 가능한 키. 파생 지표는 지표 서브쿼리 컬럼을 가리킨다.
 SortKey = Literal[
     "name",
     "created_at",
@@ -65,7 +70,6 @@ _PRODUCT_SORT_COLUMNS = {
     "updated_at": Product.updated_at,
     "abv": Product.abv,
     "vintage": Product.vintage,
-    "personal_rating": Product.personal_rating,
 }
 
 _METRIC_SORT_KEYS = {
@@ -80,8 +84,6 @@ _METRIC_SORT_KEYS = {
 
 @dataclass(frozen=True, slots=True)
 class ProductFilters:
-    """제품 목록 필터. 모두 AND 로 결합한다."""
-
     q: str | None = None
     category_id: uuid.UUID | None = None
     include_descendants: bool = True
@@ -95,6 +97,8 @@ class ProductFilters:
     vendor_id: uuid.UUID | None = None
     volume_ml: int | None = None
     variety: str | None = None
+    tag_id: uuid.UUID | None = None
+    storage_location_id: uuid.UUID | None = None
     price_per_100ml_min: Decimal | None = None
     price_per_100ml_max: Decimal | None = None
     purchased_on_min: date | None = None
@@ -114,7 +118,6 @@ class ProductFilters:
 async def _category_scope(
     session: AsyncSession, category_id: uuid.UUID, include_descendants: bool
 ) -> list[uuid.UUID]:
-    """주종 필터 대상 id 집합. "위스키" 가 하위 전부를 포함해야 한다."""
     if not include_descendants:
         return [category_id]
     rows = await session.execute(descendant_ids_query(category_id))
@@ -124,18 +127,24 @@ async def _category_scope(
 
 async def build_product_query(
     session: AsyncSession, *, user_id: uuid.UUID, filters: ProductFilters
-) -> tuple[Select[Any], Any, Any]:
-    """필터가 적용된 제품 조회문과 지표 서브쿼리를 반환한다.
-
-    지표 서브쿼리를 LEFT JOIN 하는 이유는 구매 건이 없는 제품도 목록에 남아야 하기
-    때문이다. 등록만 하고 아직 구매 기록을 넣지 않은 술이 사라지면 사용자는 데이터가
-    없어진 것으로 오해한다.
-    """
+) -> tuple[Select[Any], Any, Any, Any]:
     metrics = product_metrics_query(user_id).subquery("metrics")
+    tasting_ratings = product_tasting_rating_query(user_id).subquery("tasting_ratings")
+    effective_rating = func.coalesce(
+        cast(Product.personal_rating, Numeric(4, 1)),
+        tasting_ratings.c.avg_tasting_rating,
+    )
 
     statement = (
-        select(Product, metrics)
+        select(
+            Product,
+            metrics,
+            effective_rating.label("effective_rating"),
+            tasting_ratings.c.avg_tasting_rating.label("avg_tasting_rating"),
+            func.coalesce(tasting_ratings.c.tasting_count, literal(0)).label("tasting_count"),
+        )
         .outerjoin(metrics, metrics.c.product_id == Product.id)
+        .outerjoin(tasting_ratings, tasting_ratings.c.product_id == Product.id)
         .where(Product.user_id == user_id, Product.deleted_at.is_(None))
     )
 
@@ -158,8 +167,6 @@ async def build_product_query(
             statement = statement.where(price_metrics.c.product_id.is_not(None))
 
     if filters.q:
-        # 이름 후보만 읽어 서버와 오프라인의 Unicode·별칭·초성 의미를 맞춘다.
-        # 제품 식별/재고는 변경하지 않고 이후 SQL 필터·페이지네이션을 유지한다.
         names = await session.execute(
             select(Product.id, Product.name, Product.name_en, Product.search_aliases).where(
                 Product.user_id == user_id, Product.deleted_at.is_(None)
@@ -177,8 +184,8 @@ async def build_product_query(
         statement = statement.where(Product.id.in_(matching_ids))
 
     if filters.category_id is not None:
-        scope = await _category_scope(session, filters.category_id, filters.include_descendants)
-        statement = statement.where(Product.category_id.in_(scope))
+        cat_scope = await _category_scope(session, filters.category_id, filters.include_descendants)
+        statement = statement.where(Product.category_id.in_(cat_scope))
 
     if filters.country:
         statement = statement.where(Product.country == filters.country)
@@ -191,7 +198,7 @@ async def build_product_query(
     if filters.vintage_max is not None:
         statement = statement.where(Product.vintage <= filters.vintage_max)
     if filters.rating_min is not None:
-        statement = statement.where(Product.personal_rating >= filters.rating_min)
+        statement = statement.where(effective_rating >= filters.rating_min)
 
     if filters.in_stock is True:
         statement = statement.where(func.coalesce(price_metrics.c.in_stock, 0) > 0)
@@ -212,15 +219,44 @@ async def build_product_query(
             )
         )
 
+    if filters.tag_id is not None:
+        statement = statement.where(
+            Product.id.in_(
+                select(ProductTag.product_id).where(
+                    ProductTag.tag_id == filters.tag_id,
+                    ProductTag.user_id == user_id,
+                    ProductTag.deleted_at.is_(None),
+                )
+            )
+        )
+
+    if filters.storage_location_id is not None:
+        statement = statement.where(
+            Product.id.in_(
+                select(Sku.product_id)
+                .join(Purchase, Purchase.sku_id == Sku.id)
+                .join(Bottle, Bottle.purchase_id == Purchase.id)
+                .where(
+                    Bottle.user_id == user_id,
+                    Bottle.deleted_at.is_(None),
+                    Bottle.storage_location_id == filters.storage_location_id,
+                    Purchase.deleted_at.is_(None),
+                    Sku.deleted_at.is_(None),
+                )
+            )
+        )
+
     statement = statement.options(
         selectinload(Product.skus),
         selectinload(Product.varieties).selectinload(ProductVariety.variety),
+        selectinload(Product.product_tags).selectinload(ProductTag.tag),
     )
-    return statement, metrics, price_metrics
+    return statement, metrics, price_metrics, effective_rating
 
 
-def sort_column_for(key: SortKey, metrics: Any) -> Any:
-    """정렬 키에 해당하는 컬럼. 파생 지표는 지표 서브쿼리에서 가져온다."""
+def sort_column_for(key: SortKey, metrics: Any, effective_rating: Any) -> Any:
+    if key == "personal_rating":
+        return effective_rating
     if key in _PRODUCT_SORT_COLUMNS:
         return _PRODUCT_SORT_COLUMNS[key]
     column = metrics.c[_METRIC_SORT_KEYS[key]]
@@ -232,7 +268,6 @@ def sort_column_for(key: SortKey, metrics: Any) -> Any:
 async def load_product(
     session: AsyncSession, *, user_id: uuid.UUID, product_id: uuid.UUID, for_update: bool = False
 ) -> Product:
-    """제품 하나를 읽는다. 수정용 호출은 for_update로 현재 행을 잠그고 다시 읽는다."""
     query = (
         select(Product)
         .where(
@@ -243,6 +278,7 @@ async def load_product(
         .options(
             selectinload(Product.skus),
             selectinload(Product.varieties).selectinload(ProductVariety.variety),
+            selectinload(Product.product_tags).selectinload(ProductTag.tag),
         )
     )
     if for_update:
@@ -256,7 +292,6 @@ async def load_product(
 async def load_sku(
     session: AsyncSession, *, user_id: uuid.UUID, sku_id: uuid.UUID, for_update: bool = False
 ) -> Sku:
-    """규격과 부모 제품이 모두 살아 있고 같은 사용자 소유인지 확인한다."""
     if for_update:
         return await load_live_sku_for_write(session, user_id=user_id, sku_id=sku_id)
     sku = await session.scalar(
@@ -278,7 +313,6 @@ async def load_sku(
 async def category_path_map(
     session: AsyncSession, user_id: uuid.UUID
 ) -> dict[uuid.UUID, list[str]]:
-    """카테고리 id → 이름 경로. 목록 응답에 계층을 실어 주기 위해 쓴다."""
     nodes = await load_tree(session, user_id)
     return {node.id: list(node.path) for node in nodes}
 
@@ -295,11 +329,6 @@ async def producer_name_map(session: AsyncSession, user_id: uuid.UUID) -> dict[u
 async def resolve_variety_ids(
     session: AsyncSession, *, user_id: uuid.UUID, names: list[str]
 ) -> list[uuid.UUID]:
-    """품종 이름을 id 로 바꾼다. 없으면 만든다.
-
-    사용자가 자유롭게 품종을 적을 수 있어야 한다. 미리 등록된 목록만 허용하면 새 술을
-    등록할 때마다 막힌다.
-    """
     resolved: list[uuid.UUID] = []
     for item in normalize_varieties(names):
         existing = await session.scalar(
@@ -317,11 +346,32 @@ async def resolve_variety_ids(
     return resolved
 
 
-async def resolve_producer_id(session: AsyncSession, *, user_id: uuid.UUID, name: str) -> uuid.UUID:
-    """생산자 이름을 id 로 바꾼다. 없으면 만든다(자동 생성·재사용 — 품종과 같은 판단).
+async def resolve_tag_ids(
+    session: AsyncSession, *, user_id: uuid.UUID, names: list[str]
+) -> list[uuid.UUID]:
+    seen: set[str] = set()
+    resolved: list[uuid.UUID] = []
+    for raw in names:
+        clean = raw.strip().lstrip("#").strip()
+        if not clean or clean.lower() in seen:
+            continue
+        seen.add(clean.lower())
+        existing = await session.scalar(
+            select(Tag).where(
+                Tag.user_id == user_id,
+                func.lower(Tag.name) == clean.lower(),
+                Tag.deleted_at.is_(None),
+            )
+        )
+        if existing is None:
+            existing = Tag(user_id=user_id, name=clean[:80])
+            session.add(existing)
+            await session.flush()
+        resolved.append(existing.id)
+    return resolved
 
-    대소문자만 다른 중복("GLENFIDDICH" vs "Glenfiddich")이 생기지 않게 소문자로 비교한다.
-    """
+
+async def resolve_producer_id(session: AsyncSession, *, user_id: uuid.UUID, name: str) -> uuid.UUID:
     normalized = name.strip()
     existing = await session.scalar(
         select(Producer).where(
@@ -341,7 +391,6 @@ async def resolve_producer_id(session: AsyncSession, *, user_id: uuid.UUID, name
 async def ensure_producer_exists(
     session: AsyncSession, *, user_id: uuid.UUID, producer_id: uuid.UUID | None
 ) -> None:
-    """다른 사용자의 생산자 id 를 FK 로만 통과시키지 않는다."""
     if producer_id is None:
         return
     found = await session.scalar(
@@ -356,12 +405,6 @@ async def ensure_producer_exists(
 
 
 async def soft_delete_product(session: AsyncSession, product: Product) -> None:
-    """제품과 그 아래 규격·구매·병을 같은 시각으로 함께 soft delete 한다.
-
-    제품만 지우면 하위 병이 재고·실사·병 목록에 계속 남고 통계에서만 빠져 화면마다 숫자가
-    달라진다. 구매 삭제가 병을 함께 지우는 것과 같은 규칙이다. 시음 기록은 지우지 않는다 —
-    마신 사실은 별개의 기록이며, 조회 쪽에서 삭제된 규격의 기록을 제외한다.
-    """
     if product.deleted_at is not None:
         return
     now = datetime.datetime.now(datetime.UTC)
@@ -411,12 +454,18 @@ async def ensure_category_exists(
 
 
 async def sku_summaries_for_products(
-    session: AsyncSession, *, user_id: uuid.UUID, products: Sequence[Product]
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    products: Sequence[Product],
+    effective_ratings: dict[uuid.UUID, Decimal | None] | None = None,
 ) -> dict[uuid.UUID, list[dict[str, Any]]]:
-    """한 페이지의 SKU 요약을 한 번에 읽는다. 카드·SKU별 추가 조회를 만들지 않는다."""
     if not products:
         return {}
-    ratings = {product.id: product.personal_rating for product in products}
+    ratings = effective_ratings or {
+        p.id: (Decimal(p.personal_rating) if p.personal_rating is not None else None)
+        for p in products
+    }
     metrics = sku_metrics_query(user_id).subquery("visible_sku_metrics")
     rows = await session.execute(
         select(metrics)
@@ -434,14 +483,13 @@ async def sku_summaries_for_products(
             {
                 "sku_id": row.sku_id,
                 "volume_ml": row.volume_ml,
-                "metrics": metrics_from_row(row, personal_rating=ratings[row.product_id]),
+                "metrics": metrics_from_row(row, effective_rating=ratings[row.product_id]),
             }
         )
     return summaries
 
 
 def filtered_prices_from_row(row: Any) -> dict[str, Any]:
-    """목록의 M 전용 가격 DTO. 전체 병수나 SKU 원가를 섞지 않는다."""
     result: dict[str, Any] = {}
     for name in PRICE_FIELDS:
         value = getattr(row, f"filtered_{name}", None)
@@ -454,20 +502,7 @@ def filtered_prices_from_row(row: Any) -> dict[str, Any]:
     return result
 
 
-def metrics_from_row(row: Any, *, personal_rating: Decimal | None = None) -> dict[str, Any]:
-    """지표 서브쿼리 행을 응답 스키마 필드로 옮긴다.
-
-    LEFT JOIN 이라 구매 건이 없는 제품은 모든 값이 NULL 이다. 병수는 0 으로, 금액은
-    None 으로 둔다. 금액 0 과 "가격 정보 없음" 은 다른 의미다(§5-D35).
-
-    금액은 소수 둘째 자리로 정규화한다. SQL 은 `Numeric(20,4)` 로 계산해 나눗셈 결과가
-    `12857.142857142857900000` 처럼 길게 나오는데, 그대로 내보내면 화면에서 잘라야 하고
-    순수 함수 구현(`domain/metrics.py`)의 출력과도 형식이 달라진다.
-
-    `personal_rating` 은 지표 서브쿼리가 아니라 `Product` 자체의 컬럼이라 이 함수에
-    직접 실려 있지 않다 — 호출부가 넘겨줘야 가성비(`value_for_money`, Task 20)를 계산할
-    수 있다.
-    """
+def metrics_from_row(row: Any, *, effective_rating: Decimal | None = None) -> dict[str, Any]:
     if row is None or getattr(row, "product_id", None) is None:
         return {}
     price_per_100ml = _money(row.price_per_100ml)
@@ -483,25 +518,27 @@ def metrics_from_row(row: Any, *, personal_rating: Decimal | None = None) -> dic
         "avg_paid_price": _money(row.avg_paid_price),
         "price_per_100ml": price_per_100ml,
         "price_per_100ml_paid": _money(row.price_per_100ml_paid),
+        "price_per_100ml_list": _money(getattr(row, "price_per_100ml_list", None)),
         "list_total": _money(row.list_total),
         "paid_total": _money(row.paid_total),
         "discount_rate": _ratio(row.discount_rate),
         "total_volume_ml": int(row.total_volume_ml or 0),
         "inventory_value_at_cost": _money(row.inventory_value_at_cost),
-        "value_for_money": value_for_money(personal_rating, price_per_100ml),
+        "value_for_money": compute_value_for_money(effective_rating, price_per_100ml),
     }
 
 
 def _money(value: Any) -> Decimal | None:
-    """금액을 도메인 계층과 같은 정밀도로 맞춘다."""
     return None if value is None else quantize_money(Decimal(str(value)))
 
 
 def _ratio(value: Any) -> Decimal | None:
-    """비율(할인율)을 도메인 계층과 같은 정밀도로 맞춘다."""
     return None if value is None else quantize_ratio(Decimal(str(value)))
 
 
+def _rating(value: Any) -> Decimal | None:
+    return None if value is None else quantize_rating(Decimal(str(value)))
+
+
 def normalized_name_of(name: str) -> str:
-    """제품 중복 판정용 정규화 키."""
     return normalize_name_for_matching(name)
