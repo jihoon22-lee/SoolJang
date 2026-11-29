@@ -42,11 +42,22 @@ class ProviderSettingUpsert(BaseModel):
     clear_stored_key: bool = False
 
 
+class ProviderTestRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=120)
+
+
 class ProviderTestOut(BaseModel):
     provider: ProviderKind
     ok: bool
     detail: str
     model: str | None = None
+
+
+class ProviderModelsOut(BaseModel):
+    provider: ProviderKind
+    models: list[str] = Field(default_factory=list)
+    fetched_live: bool = False
+    detail: str | None = None
 
 
 class DuplicateProductCandidateOut(BaseModel):

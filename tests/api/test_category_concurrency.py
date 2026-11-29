@@ -7,7 +7,6 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,16 +18,16 @@ from tests.api.test_sku_usage_concurrency import _first_session_headers
 
 
 def _race(
-    first: Callable[[], httpx.Response],
-    second: Callable[[], httpx.Response],
+    first: Callable[[], Any],
+    second: Callable[[], Any],
     held: threading.Event,
     release: threading.Event,
     started: threading.Event,
-) -> tuple[httpx.Response, httpx.Response]:
+) -> tuple[Any, Any]:
     """첫 검증 뒤에 두 번째 요청을 진입시킨다. 첫 transaction은 마지막에만 풀어 준다."""
     completed = threading.Event()
 
-    def run_second() -> httpx.Response:
+    def run_second() -> Any:
         started.set()
         try:
             return second()
@@ -177,7 +176,7 @@ def test_category_deletion_prevents_concurrent_product_assignment(
             assert await asyncio.to_thread(release.wait, 5)
         return rows
 
-    def assign() -> httpx.Response:
+    def assign() -> Any:
         if assignment == "create":
             return api_client.post(
                 f"{prefix}/products", json={"name": "새 제품", "category_id": category["id"]}

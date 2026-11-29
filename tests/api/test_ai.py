@@ -85,14 +85,41 @@ def test_ai_provider_connection_test_ai_and_search(
     async def fake_ping(*, provider: ProviderKind, api_key: str, model: str | None = None) -> str:
         assert provider is ProviderKind.CLAUDE
         assert api_key == "synthetic-claude-5555"
-        return model or "claude-sonnet-4-6"
+        return model or "claude-sonnet-5-5"
 
     monkeypatch.setattr(ai_service, "ping_ai_provider", fake_ping)
     res = api_client.post(f"{prefix}/ai/settings/claude/test")
     assert res.status_code == 200, res.text
     assert res.json()["ok"] is True
 
-    # 검색 제공자 테스트
+    # 미저장 모델 오버라이드 테스트 및 실시간 모델 목록 조회
+    res_override = api_client.post(
+        f"{prefix}/ai/settings/claude/test", json={"model": "claude-opus-5-5"}
+    )
+    assert res_override.status_code == 200, res_override.text
+    assert res_override.json()["model"] == "claude-opus-5-5"
+
+    async def fake_list_models(*, provider: ProviderKind, api_key: str) -> list[str]:
+        assert provider is ProviderKind.CLAUDE
+        assert api_key == "synthetic-claude-5555"
+        return ["claude-sonnet-5-5", "claude-opus-5-5"]
+
+    monkeypatch.setattr(ai_service, "list_provider_models", fake_list_models)
+    models_res = api_client.get(f"{prefix}/ai/settings/claude/models")
+    assert models_res.status_code == 200, models_res.text
+    assert models_res.json()["fetched_live"] is True
+    assert models_res.json()["models"] == ["claude-sonnet-5-5", "claude-opus-5-5"]
+
+    # 검색 제공자 env 키 폴백 및 테스트
+    monkeypatch.setenv("EXA_API_KEY", "synthetic-exa-env-7788")
+    get_settings.cache_clear()
+    overview = api_client.get(f"{prefix}/ai/settings").json()
+    exa_status = next(p for p in overview["providers"] if p["provider"] == "exa")
+    assert exa_status["source"] == "env"
+    assert exa_status["configured"] is True
+    assert exa_status["api_key_hint"] == "7788"
+
+    # 검색 제공자 DB 저장 테스트
     api_client.put(f"{prefix}/ai/settings/brave", json={"api_key": "synthetic-brave-key"})
 
     async def fake_search(*args: Any, **kwargs: Any) -> SearchResult:

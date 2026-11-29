@@ -1467,6 +1467,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/settings/{provider}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 제공자 API 에서 최신 모델 목록 조회 */
+        get: operations["fetch_ai_provider_models_api_v1_ai_settings__provider__models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/settings/{provider}/test": {
         parameters: {
             query?: never;
@@ -2350,7 +2367,7 @@ export interface components {
             status: "ok";
             /**
              * Version
-             * @default 1.13.0
+             * @default 2.0.0
              */
             version: string;
         };
@@ -2867,6 +2884,19 @@ export interface components {
          * @enum {string}
          */
         ProviderKind: "openai" | "gemini" | "claude" | "claude_extra" | "naver_hub" | "naver_legacy" | "brave" | "exa";
+        /** ProviderModelsOut */
+        ProviderModelsOut: {
+            provider: components["schemas"]["ProviderKind"];
+            /** Models */
+            models?: string[];
+            /**
+             * Fetched Live
+             * @default false
+             */
+            fetched_live: boolean;
+            /** Detail */
+            detail?: string | null;
+        };
         /** ProviderSettingUpsert */
         ProviderSettingUpsert: {
             /** Api Key */
@@ -2933,6 +2963,11 @@ export interface components {
             ok: boolean;
             /** Detail */
             detail: string;
+            /** Model */
+            model?: string | null;
+        };
+        /** ProviderTestRequest */
+        ProviderTestRequest: {
             /** Model */
             model?: string | null;
         };
@@ -12932,7 +12967,7 @@ export interface operations {
             };
         };
     };
-    test_ai_setting_api_v1_ai_settings__provider__test_post: {
+    fetch_ai_provider_models_api_v1_ai_settings__provider__models_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -12942,6 +12977,95 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderModelsOut"];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    test_ai_setting_api_v1_ai_settings__provider__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: components["schemas"]["ProviderKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProviderTestRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

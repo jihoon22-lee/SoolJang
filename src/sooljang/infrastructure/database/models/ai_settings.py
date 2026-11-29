@@ -46,10 +46,10 @@ SEARCH_PROVIDER_KINDS = frozenset(
 )
 
 DEFAULT_MODELS: dict[ProviderKind, str] = {
-    ProviderKind.OPENAI: "gpt-4o-mini",
-    ProviderKind.GEMINI: "gemini-2.5-flash",
-    ProviderKind.CLAUDE: "claude-sonnet-4-6",
-    ProviderKind.CLAUDE_EXTRA: "claude-sonnet-4-6",
+    ProviderKind.OPENAI: "gpt-6-luna",
+    ProviderKind.GEMINI: "gemini-4-hydrogen",
+    ProviderKind.CLAUDE: "claude-sonnet-5-5",
+    ProviderKind.CLAUDE_EXTRA: "claude-sonnet-5-5",
 }
 
 

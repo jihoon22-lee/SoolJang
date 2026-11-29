@@ -1,7 +1,15 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, KeyRound, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import {
+  CheckCircle2,
+  KeyRound,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { ApiError, api, type ProviderStatus } from "@/api/client";
 import { useAuth } from "@/components/AuthGate";
@@ -130,27 +138,62 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
   const [apiKey, setApiKey] = useState("");
   const [extraSecret, setExtraSecret] = useState("");
   const [model, setModel] = useState(status.model ?? "");
+  const [liveModels, setLiveModels] = useState<string[] | null>(null);
+  const [customMode, setCustomMode] = useState(false);
+
+  useEffect(() => {
+    setModel(status.model ?? "");
+  }, [status.model]);
+
+  const modelOptions = Array.from(
+    new Set([
+      ...(liveModels ?? status.recommended_models ?? []),
+      ...(model.trim() ? [model.trim()] : []),
+    ]),
+  );
 
   const saveMutation = useMutation({
-    mutationFn: (override?: { is_default?: boolean }) =>
+    mutationFn: (override?: { is_default?: boolean; clear_stored_key?: boolean }) =>
       api.upsertAiSetting(status.provider, {
-        api_key: apiKey.trim() || null,
-        extra_secret: isNaver ? extraSecret.trim() || null : null,
+        api_key: override?.clear_stored_key ? null : apiKey.trim() || null,
+        extra_secret: override?.clear_stored_key
+          ? null
+          : isNaver
+            ? extraSecret.trim() || null
+            : null,
         model: status.kind === "ai" ? model.trim() || null : null,
         is_default: override?.is_default ?? null,
-        clear_stored_key: false,
+        clear_stored_key: override?.clear_stored_key ?? false,
       }),
-    onSuccess: () => {
+    onSuccess: (_res, vars) => {
       setApiKey("");
       setExtraSecret("");
       qc.invalidateQueries({ queryKey: ["ai", "settings"] });
-      toast.success(`${status.label} 설정을 저장했습니다`);
+      toast.success(
+        vars?.clear_stored_key
+          ? `${status.label} DB 저장 키를 삭제했습니다 (환경 변수 키 사용)`
+          : `${status.label} 설정을 저장했습니다`,
+      );
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : "저장 실패"),
   });
 
+  const modelsMutation = useMutation({
+    mutationFn: () => api.listAiModels(status.provider),
+    onSuccess: (res) => {
+      setLiveModels(res.models ?? []);
+      if (res.fetched_live) {
+        toast.success(res.detail ?? `${res.models?.length ?? 0}개 모델을 불러왔습니다`);
+      } else {
+        toast.error(res.detail ?? "실시간 모델 목록 조회 실패 (기본 추천 목록 표시)");
+      }
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "모델 목록 조회 실패"),
+  });
+
   const testMutation = useMutation({
-    mutationFn: () => api.testAiSetting(status.provider),
+    mutationFn: () =>
+      api.testAiSetting(status.provider, status.kind === "ai" ? model.trim() || null : null),
     onSuccess: (res) => {
       if (res.ok) toast.success(res.detail);
       else toast.error(res.detail);
@@ -183,22 +226,57 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
       </div>
 
       {status.kind === "ai" && (
-        <div>
-          <FieldLabel htmlFor={`model-${status.provider}`}>모델</FieldLabel>
-          <SelectField
-            id={`model-${status.provider}`}
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-          >
-            {model && !(status.recommended_models ?? []).includes(model) && (
-              <option value={model}>{model} (현재 설정)</option>
-            )}
-            {(status.recommended_models ?? []).map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </SelectField>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <FieldLabel htmlFor={`model-${status.provider}`}>모델</FieldLabel>
+            <div className="flex items-center gap-2">
+              {status.configured && (
+                <button
+                  type="button"
+                  disabled={modelsMutation.isPending}
+                  onClick={() => modelsMutation.mutate()}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${modelsMutation.isPending ? "animate-spin" : ""}`}
+                  />
+                  최신 목록 조회
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCustomMode((prev) => !prev)}
+                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] hover:underline"
+              >
+                {customMode ? "목록에서 선택" : "직접 입력"}
+              </button>
+            </div>
+          </div>
+          {customMode ? (
+            <Input
+              id={`model-${status.provider}`}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="예: gpt-6.2-sol, gemini-4-hydrogen, claude-sonnet-5-5"
+            />
+          ) : (
+            <SelectField
+              id={`model-${status.provider}`}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+            >
+              {modelOptions.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                  {m === status.model &&
+                  !(status.recommended_models ?? []).includes(m) &&
+                  !liveModels
+                    ? " (현재 설정)"
+                    : ""}
+                </option>
+              ))}
+            </SelectField>
+          )}
         </div>
       )}
 
@@ -256,6 +334,16 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
         >
           연결 테스트
         </Button>
+        {status.source === "db" && (
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={saveMutation.isPending}
+            onClick={() => saveMutation.mutate({ clear_stored_key: true })}
+          >
+            DB 키 삭제 (env 사용)
+          </Button>
+        )}
       </div>
     </Card>
   );
