@@ -60,7 +60,9 @@ class Settings(BaseSettings):
     gemini_api_key: str = Field(
         default="",
         repr=False,
-        validation_alias=AliasChoices("GEMINI_API_KEY", "SOOLJANG_GEMINI_API_KEY"),
+        validation_alias=AliasChoices(
+            "GEMINI_API_KEY", "GOOGLE_API_KEY", "SOOLJANG_GEMINI_API_KEY"
+        ),
     )
     claude_api_key: str = Field(
         default="",
@@ -73,6 +75,26 @@ class Settings(BaseSettings):
         default="",
         repr=False,
         validation_alias=AliasChoices("CLAUDE_EXTRA_API_KEY", "SOOLJANG_CLAUDE_EXTRA_API_KEY"),
+    )
+    exa_api_key: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices("EXA_API_KEY", "SOOLJANG_EXA_API_KEY"),
+    )
+    brave_api_key: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices("BRAVE_API_KEY", "SOOLJANG_BRAVE_API_KEY"),
+    )
+    naver_client_id: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices("NAVER_CLIENT_ID", "SOOLJANG_NAVER_CLIENT_ID"),
+    )
+    naver_client_secret: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices("NAVER_CLIENT_SECRET", "SOOLJANG_NAVER_CLIENT_SECRET"),
     )
 
     # 레거시 호환 설정(Phase 2 정리 전까지 유지).

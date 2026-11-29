@@ -16,9 +16,11 @@ from sooljang.api.schemas.ai import (
     IntakeExtractOut,
     ProductLookupOut,
     ProductLookupRequest,
+    ProviderModelsOut,
     ProviderSettingUpsert,
     ProviderStatusOut,
     ProviderTestOut,
+    ProviderTestRequest,
     SommelierRequest,
     SommelierResponseOut,
 )
@@ -26,6 +28,7 @@ from sooljang.application.ai_service import (
     delete_provider_setting,
     extract_intake_from_images,
     get_settings_overview,
+    list_available_models,
     lookup_product_with_ai,
     recommend_from_cellar,
     suggest_flavors_from_note,
@@ -87,13 +90,34 @@ async def remove_ai_setting(provider: ProviderKind, session: SessionDep, user_id
     await delete_provider_setting(session, user_id, provider)
 
 
+@router.get(
+    "/settings/{provider}/models",
+    response_model=ProviderModelsOut,
+    summary="제공자 API 에서 최신 모델 목록 조회",
+)
+async def fetch_ai_provider_models(
+    provider: ProviderKind, session: SessionDep, settings: SettingsDep, user_id: UserDep
+) -> ProviderModelsOut:
+    return await list_available_models(session, settings, user_id, provider)
+
+
 @router.post(
     "/settings/{provider}/test", response_model=ProviderTestOut, summary="제공자 연결 테스트"
 )
 async def test_ai_setting(
-    provider: ProviderKind, session: SessionDep, settings: SettingsDep, user_id: UserDep
+    provider: ProviderKind,
+    session: SessionDep,
+    settings: SettingsDep,
+    user_id: UserDep,
+    payload: ProviderTestRequest | None = None,
 ) -> ProviderTestOut:
-    return await test_provider_connection(session, settings, user_id, provider)
+    return await test_provider_connection(
+        session,
+        settings,
+        user_id,
+        provider,
+        model_override=payload.model if payload else None,
+    )
 
 
 async def _prepare_vision_image(upload: UploadFile) -> ImageInput:

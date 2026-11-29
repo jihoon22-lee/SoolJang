@@ -215,9 +215,11 @@ describe("api/client", () => {
     await api.statsInsights();
     await api.statsPivot({ row_dimension: "category", metric: "paid_total" });
     await api.aiSettings();
-    await api.upsertAiSetting("openai", { model: "gpt-4.1-mini", clear_stored_key: false });
+    await api.upsertAiSetting("openai", { model: "gpt-6-luna", clear_stored_key: false });
     await api.deleteAiSetting("openai");
+    await api.listAiModels("openai");
     await api.testAiSetting("openai");
+    await api.testAiSetting("openai", "gpt-6.2-sol");
     await api.aiExtractIntake(fd);
     await api.aiSommelier({ mood: "비 오는 날", open_only: false });
     await api.aiLookupProduct({ query: "글렌알라키 15", use_web_search: true });

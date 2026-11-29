@@ -55,6 +55,7 @@ export type ProviderKind = Schemas["ProviderKind"];
 export type ProviderStatus = Schemas["ProviderStatusOut"];
 export type AiSettingsOverview = Schemas["AiSettingsOverviewOut"];
 export type ProviderTestResult = Schemas["ProviderTestOut"];
+export type ProviderModels = Schemas["ProviderModelsOut"];
 export type DuplicateProductCandidateOut = Schemas["DuplicateProductCandidateOut"];
 export type IntakeExtractResult = Schemas["IntakeExtractOut"];
 export type SommelierResponse = Schemas["SommelierResponseOut"];
@@ -393,8 +394,14 @@ export const api = {
   upsertAiSetting: (provider: ProviderKind, body: Schemas["ProviderSettingUpsert"]) =>
     request<ProviderStatus>("PUT", `/ai/settings/${provider}`, { body }),
   deleteAiSetting: (provider: ProviderKind) => request<void>("DELETE", `/ai/settings/${provider}`),
-  testAiSetting: (provider: ProviderKind) =>
-    request<ProviderTestResult>("POST", `/ai/settings/${provider}/test`),
+  listAiModels: (provider: ProviderKind) =>
+    request<ProviderModels>("GET", `/ai/settings/${provider}/models`),
+  testAiSetting: (provider: ProviderKind, model?: string | null) =>
+    request<ProviderTestResult>(
+      "POST",
+      `/ai/settings/${provider}/test`,
+      model ? { body: { model } } : undefined,
+    ),
   aiExtractIntake: (formData: FormData) =>
     request<IntakeExtractResult>("POST", "/ai/extract-intake", { formData }),
   aiSommelier: (body: Schemas["SommelierRequest"]) =>

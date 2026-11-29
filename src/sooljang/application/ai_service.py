@@ -26,6 +26,7 @@ from sooljang.api.schemas.ai import (
     IntakeExtractOut,
     LookupSourceOut,
     ProductLookupOut,
+    ProviderModelsOut,
     ProviderSettingUpsert,
     ProviderStatusOut,
     ProviderTestOut,
@@ -46,6 +47,7 @@ from sooljang.infrastructure.ai.providers import (
     AiProviderError,
     ImageInput,
     generate_json,
+    list_provider_models,
     ping_ai_provider,
 )
 from sooljang.infrastructure.database.models import (
@@ -123,7 +125,17 @@ def _env_key(settings: Settings, provider: ProviderKind) -> str:
         ProviderKind.GEMINI: settings.gemini_api_key,
         ProviderKind.CLAUDE: settings.claude_api_key,
         ProviderKind.CLAUDE_EXTRA: settings.claude_extra_api_key,
+        ProviderKind.EXA: settings.exa_api_key,
+        ProviderKind.BRAVE: settings.brave_api_key,
+        ProviderKind.NAVER_HUB: settings.naver_client_id,
+        ProviderKind.NAVER_LEGACY: settings.naver_client_id,
     }.get(provider, "").strip()
+
+
+def _env_extra_secret(settings: Settings, provider: ProviderKind) -> str:
+    if provider in {ProviderKind.NAVER_HUB, ProviderKind.NAVER_LEGACY}:
+        return settings.naver_client_secret.strip()
+    return ""
 
 
 def _decrypt_row_secret(blob: bytes | None, settings: Settings) -> tuple[str | None, bool]:
@@ -171,7 +183,8 @@ def _build_provider_status(
         decryption_error = err
         db_has_key = bool(plain)
 
-    env_val = _env_key(settings, provider) if is_ai else ""
+    env_val = _env_key(settings, provider)
+    env_extra = _env_extra_secret(settings, provider)
     source: Literal["db", "env", "none"]
     if db_has_key:
         source = "db"
@@ -186,11 +199,17 @@ def _build_provider_status(
             extra_plain, extra_err = _decrypt_row_secret(row.extra_encrypted_secret, settings)
             decryption_error = decryption_error or extra_err
             has_extra = bool(extra_plain)
-        configured = db_has_key and has_extra
+        has_extra = has_extra or bool(env_extra)
+        configured = (db_has_key or bool(env_val)) and has_extra
     else:
         configured = source != "none"
 
     hint = row.api_key_hint if row and db_has_key else (key_hint(env_val) if env_val else None)
+    extra_hint = (
+        row.extra_secret_hint
+        if row and row.extra_encrypted_secret
+        else (key_hint(env_extra) if env_extra else None)
+    )
     model = (row.model if row and row.model else DEFAULT_MODELS.get(provider)) if is_ai else None
 
     return ProviderStatusOut(
@@ -200,7 +219,7 @@ def _build_provider_status(
         source=source,
         configured=configured,
         api_key_hint=hint,
-        extra_secret_hint=row.extra_secret_hint if row and row.extra_encrypted_secret else None,
+        extra_secret_hint=extra_hint,
         model=model,
         recommended_models=list(RECOMMENDED_MODELS.get(provider, ())),
         is_default=bool(row.is_default) if row else False,
@@ -273,6 +292,48 @@ async def resolve_ai_credentials(
     )
 
 
+def _resolve_single_search_credential(
+    provider: ProviderKind,
+    row: AiProviderSetting | None,
+    settings: Settings,
+) -> tuple[dict[str, str] | None, str | None, str | None]:
+    """단일 검색 제공자의 자격증명(DB 우선 → env 폴백)을 해석한다."""
+    primary: str | None = None
+    source: str | None = None
+    if row is not None and row.encrypted_api_key:
+        plain, err = _decrypt_row_secret(row.encrypted_api_key, settings)
+        if err:
+            return None, None, "저장된 키를 복호화하지 못했습니다"
+        if plain:
+            primary = plain
+            source = "db"
+    if not primary:
+        env_val = _env_key(settings, provider)
+        if env_val:
+            primary = env_val
+            source = "env"
+    if not primary:
+        return None, None, "저장된 검색 API 키가 없습니다"
+
+    if provider in {ProviderKind.NAVER_HUB, ProviderKind.NAVER_LEGACY}:
+        sec: str | None = None
+        if row is not None and row.extra_encrypted_secret:
+            extra_plain, err2 = _decrypt_row_secret(row.extra_encrypted_secret, settings)
+            if err2:
+                return None, None, "저장된 Naver Client Secret 을 복호화하지 못했습니다"
+            if extra_plain:
+                sec = extra_plain
+        if not sec:
+            env_sec = _env_extra_secret(settings, provider)
+            if env_sec:
+                sec = env_sec
+        if not sec:
+            return None, None, "Naver Client Secret 이 필요합니다"
+        return {"client_id": primary, "client_secret": sec}, source, None
+
+    return {"api_key": primary}, source, None
+
+
 async def _resolve_search_credentials(
     session: AsyncSession,
     settings: Settings,
@@ -287,18 +348,11 @@ async def _resolve_search_credentials(
         ProviderKind.EXA,
     ):
         row = rows.get(provider)
-        if row is None or not row.is_enabled or not row.encrypted_api_key:
+        if row is not None and not row.is_enabled:
             continue
-        primary, err1 = _decrypt_row_secret(row.encrypted_api_key, settings)
-        if err1 or not primary:
-            continue
-        if provider in {ProviderKind.NAVER_HUB, ProviderKind.NAVER_LEGACY}:
-            sec, err2 = _decrypt_row_secret(row.extra_encrypted_secret, settings)
-            if err2 or not sec:
-                continue
-            ready.append((provider, {"client_id": primary, "client_secret": sec}))
-        else:
-            ready.append((provider, {"api_key": primary}))
+        creds_dict, _source, _err = _resolve_single_search_credential(provider, row, settings)
+        if creds_dict:
+            ready.append((provider, creds_dict))
     return ready
 
 
@@ -403,19 +457,24 @@ async def test_provider_connection(
     settings: Settings,
     user_id: uuid.UUID,
     provider: ProviderKind,
+    *,
+    model_override: str | None = None,
 ) -> ProviderTestOut:
     if provider in AI_PROVIDER_KINDS:
         try:
             creds = await resolve_ai_credentials(
                 session, settings, user_id, preferred_provider=provider
             )
+            target_model = (model_override or creds.model).strip() or creds.model
             model = await ping_ai_provider(
-                provider=creds.provider, api_key=creds.api_key, model=creds.model
+                provider=creds.provider, api_key=creds.api_key, model=target_model
             )
             return ProviderTestOut(
                 provider=provider,
                 ok=True,
-                detail=f"{PROVIDER_LABELS[provider]} 연결 정상 ({creds.source.upper()} 키)",
+                detail=(
+                    f"{PROVIDER_LABELS[provider]} 연결 정상 ({creds.source.upper()} 키 · {model})"
+                ),
                 model=model,
             )
         except (ValidationFailedError, AiProviderError) as error:
@@ -423,36 +482,62 @@ async def test_provider_connection(
 
     if provider in SEARCH_PROVIDER_KINDS:
         rows = await _load_user_rows(session, user_id)
-        row = rows.get(provider)
-        if row is None or not row.encrypted_api_key:
+        creds_dict, source, err_detail = _resolve_single_search_credential(
+            provider, rows.get(provider), settings
+        )
+        if err_detail or not creds_dict:
             return ProviderTestOut(
-                provider=provider, ok=False, detail="저장된 검색 API 키가 없습니다"
+                provider=provider, ok=False, detail=err_detail or "저장된 검색 API 키가 없습니다"
             )
-        primary, err1 = _decrypt_row_secret(row.encrypted_api_key, settings)
-        if err1 or not primary:
-            return ProviderTestOut(
-                provider=provider, ok=False, detail="저장된 키를 복호화하지 못했습니다"
-            )
-        creds_dict: dict[str, str]
-        if provider in {ProviderKind.NAVER_HUB, ProviderKind.NAVER_LEGACY}:
-            sec, err2 = _decrypt_row_secret(row.extra_encrypted_secret, settings)
-            if err2 or not sec:
-                return ProviderTestOut(
-                    provider=provider, ok=False, detail="Naver Client Secret 이 필요합니다"
-                )
-            creds_dict = {"client_id": primary, "client_secret": sec}
-        else:
-            creds_dict = {"api_key": primary}
         res = await search_provider(provider.value, creds_dict, query="whisky", limit=1)
         ok = res.outcome in {SearchOutcome.SUCCESS, SearchOutcome.EMPTY}
+        src_label = f"{(source or 'db').upper()} 키 · "
         detail = (
-            f"{PROVIDER_LABELS[provider]} 연결 정상 (결과 {len(res.documents)}건)"
+            f"{PROVIDER_LABELS[provider]} 연결 정상 ({src_label}결과 {len(res.documents)}건)"
             if ok
             else f"{PROVIDER_LABELS[provider]} 연결 실패 ({res.outcome.value})"
         )
         return ProviderTestOut(provider=provider, ok=ok, detail=detail)
 
     raise ValidationFailedError(f"지원하지 않는 제공자입니다: {provider}")
+
+
+async def list_available_models(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    provider: ProviderKind,
+) -> ProviderModelsOut:
+    """현재 계정의 API 키로 제공자 Models API 를 조회해 최신 모델 목록을 반환한다."""
+    if provider not in AI_PROVIDER_KINDS:
+        raise ValidationFailedError(f"AI 제공자가 아닙니다: {provider}")
+    fallback = list(RECOMMENDED_MODELS.get(provider, ()))
+    try:
+        creds = await resolve_ai_credentials(
+            session, settings, user_id, preferred_provider=provider
+        )
+    except ValidationFailedError as error:
+        return ProviderModelsOut(
+            provider=provider,
+            models=fallback,
+            fetched_live=False,
+            detail=str(error),
+        )
+    try:
+        models = await list_provider_models(provider=provider, api_key=creds.api_key)
+        return ProviderModelsOut(
+            provider=provider,
+            models=models or fallback,
+            fetched_live=True,
+            detail=f"{PROVIDER_LABELS[provider]}에서 {len(models)}개 모델을 불러왔습니다",
+        )
+    except AiProviderError as error:
+        return ProviderModelsOut(
+            provider=provider,
+            models=fallback,
+            fetched_live=False,
+            detail=str(error),
+        )
 
 
 # --- 파싱 도우미 --------------------------------------------------------------

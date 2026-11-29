@@ -91,6 +91,7 @@ vi.mock("@/api/client", async (orig) => {
       aiLookupProduct: vi.fn(),
       aiSettings: vi.fn(),
       upsertAiSetting: vi.fn(),
+      listAiModels: vi.fn(),
       testAiSetting: vi.fn(),
       qualityReport: vi.fn(),
       analyzeLegacyCsv: vi.fn(),
@@ -656,6 +657,12 @@ describe("v2 Pages", () => {
       provider: "openai",
       configured: true,
     } as never);
+    vi.mocked(api.listAiModels).mockResolvedValue({
+      provider: "openai",
+      models: ["gpt-6-luna", "gpt-6.2-sol"],
+      fetched_live: true,
+      detail: "OpenAI에서 2개 모델을 불러왔습니다",
+    });
     vi.mocked(api.testAiSetting).mockResolvedValue({
       provider: "openai",
       ok: true,
@@ -719,6 +726,11 @@ describe("v2 Pages", () => {
     );
     expect(await screen.findByText("OpenAI")).toBeInTheDocument();
     expect(screen.getByText("Naver Search")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "최신 목록 조회" }));
+    expect(await screen.findByText("OpenAI에서 2개 모델을 불러왔습니다")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "직접 입력" }));
+    fireEvent.change(screen.getByLabelText("모델"), { target: { value: "gpt-6.2-sol" } });
+    fireEvent.click(screen.getByRole("button", { name: "목록에서 선택" }));
     const saveBtns = screen.getAllByRole("button", { name: "저장" });
     if (saveBtns[0]) fireEvent.click(saveBtns[0]);
     await waitFor(() => expect(api.upsertAiSetting).toHaveBeenCalled());
@@ -988,6 +1000,24 @@ describe("v2 Pages", () => {
       ["/settings?tab=ai"],
     );
     expect(await screen.findByText(/DB 암호화 저장됨/)).toBeInTheDocument();
+    vi.mocked(api.listAiModels).mockResolvedValueOnce({
+      provider: "claude",
+      models: ["claude-sonnet-5-5"],
+      fetched_live: false,
+      detail: "임시 오류",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "최신 목록 조회" }));
+    expect(await screen.findByText("임시 오류")).toBeInTheDocument();
+    vi.mocked(api.listAiModels).mockRejectedValueOnce(new Error("boom"));
+    fireEvent.click(screen.getByRole("button", { name: "최신 목록 조회" }));
+    expect(await screen.findByText("모델 목록 조회 실패")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "DB 키 삭제 (env 사용)" }));
+    await waitFor(() =>
+      expect(api.upsertAiSetting).toHaveBeenCalledWith(
+        "claude",
+        expect.objectContaining({ clear_stored_key: true }),
+      ),
+    );
     fireEvent.change(screen.getByLabelText("Client Secret"), { target: { value: "sec-123" } });
     fireEvent.change(screen.getByLabelText("모델"), { target: { value: "claude-sonnet-4-5" } });
     fireEvent.click(screen.getAllByRole("button", { name: "연결 테스트" })[0] as HTMLButtonElement);
