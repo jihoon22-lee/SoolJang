@@ -11,7 +11,7 @@ import dataclasses
 import hashlib
 import uuid
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
@@ -51,6 +51,16 @@ _VENDOR_KIND_HINTS: tuple[tuple[tuple[str, ...], VendorKind], ...] = (
     (("펍", "바", "창고"), VendorKind.BAR),
     (("온라인", "스마트오더", "데일리샷", "비타트라", "GS25", "위클리"), VendorKind.ONLINE),
 )
+
+
+def _legacy_rating_to_v2(value: Decimal | None) -> int | None:
+    """레거시 6점 만점 평점을 v2.0 10점 정수 체계(0..10)로 환산한다."""
+    if value is None:
+        return None
+    if value <= 0:
+        return 0
+    scaled = int((value * Decimal(10) / Decimal(6)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return max(1, min(10, scaled))
 
 
 def _failure_reason(error: Exception) -> str:
@@ -218,7 +228,7 @@ async def _apply_product(
             category_id=category_id,
             abv=planned.abv,
             vintage=planned.vintage,
-            personal_rating=planned.personal_rating,
+            personal_rating=_legacy_rating_to_v2(planned.personal_rating),
             note=planned.note,
             import_note=f"레거시 {planned.line_number}행",
         )

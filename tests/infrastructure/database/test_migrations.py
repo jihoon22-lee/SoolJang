@@ -16,29 +16,30 @@ from sooljang.infrastructure.database.session import get_engine
 pytestmark = pytest.mark.requires_db
 
 EXPECTED_TABLES = {
-    "bottle",
+    "app_user",
+    "app_session",
     "category",
+    "category_seed",
     "producer",
+    "variety",
     "product",
     "product_variety",
-    "purchase",
+    "tag",
+    "product_tag",
     "sku",
-    "variety",
     "vendor",
-    "conflict_log",
-    "outbox_receipt",
-    "sync_cursor",
-    # 서버 전용 설정(Task 17). 의도적으로 SYNC_TARGET_TABLES 에는 넣지 않는다 — API 키가
-    # 클라이언트 IndexedDB 로 미러링되면 안 된다.
-    "llm_setting",
-    # 통계 v2(Task 20). 통계 v2 전체가 온라인 전용이라 이것도 SYNC_TARGET_TABLES 에 넣지
-    # 않는다 — 피벗 재실행 자체가 서버 DB 조회를 전제한다.
+    "purchase",
+    "storage_location",
+    "bottle",
+    "tasting_session",
+    "attachment",
+    "record_event",
+    "wishlist_item",
+    "ai_provider_setting",
     "saved_view",
 }
 
-#: 동기화 델타 조회 기준(`docs/architecture.md` §2.4) — 이 12개 테이블 모두
-#: `(user_id, updated_at)` 인덱스가 있어야 한다.
-SYNC_TARGET_TABLES = {
+CORE_USER_TABLES = {
     "category",
     "producer",
     "variety",
@@ -50,7 +51,6 @@ SYNC_TARGET_TABLES = {
     "bottle",
     "tasting_session",
     "attachment",
-    "conflict_log",
 }
 
 
@@ -66,7 +66,8 @@ async def test_schema_created_from_metadata_has_no_drift() -> None:
     """
     engine = get_engine()
     async with engine.begin() as conn:
-        await conn.run_sync(lambda sync: Base.metadata.drop_all(sync, checkfirst=True))
+        await conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+        await conn.exec_driver_sql("CREATE SCHEMA public")
         await conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
         await conn.run_sync(Base.metadata.create_all)
 
@@ -82,7 +83,8 @@ async def test_trigram_index_exists_on_product_name() -> None:
     """한글 부분 문자열 검색이 인덱스를 타야 한다."""
     engine = get_engine()
     async with engine.begin() as conn:
-        await conn.run_sync(lambda sync: Base.metadata.drop_all(sync, checkfirst=True))
+        await conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+        await conn.exec_driver_sql("CREATE SCHEMA public")
         await conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
         await conn.run_sync(Base.metadata.create_all)
 
@@ -94,16 +96,17 @@ async def test_trigram_index_exists_on_product_name() -> None:
     assert trigram.get("dialect_options", {}).get("postgresql_using") == "gin"
 
 
-async def test_sync_target_tables_have_user_id_updated_at_index() -> None:
-    """`GET /sync` 델타 조회가 이 인덱스를 타야 한다. 없으면 순차 스캔이 된다."""
+async def test_core_tables_have_user_id_updated_at_index() -> None:
+    """핵심 사용자 테이블에 `(user_id, updated_at)` 인덱스가 존재해야 한다."""
     engine = get_engine()
     async with engine.begin() as conn:
-        await conn.run_sync(lambda sync: Base.metadata.drop_all(sync, checkfirst=True))
+        await conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+        await conn.exec_driver_sql("CREATE SCHEMA public")
         await conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
         await conn.run_sync(Base.metadata.create_all)
 
     async with engine.connect() as conn:
-        for table in SYNC_TARGET_TABLES:
+        for table in CORE_USER_TABLES:
             indexes = await conn.run_sync(lambda sync, t=table: inspect(sync).get_indexes(t))
             matching = [
                 index
@@ -117,7 +120,8 @@ async def test_partial_unique_indexes_exclude_soft_deleted_rows() -> None:
     """soft delete 후 같은 이름을 다시 만들 수 있어야 한다."""
     engine = get_engine()
     async with engine.begin() as conn:
-        await conn.run_sync(lambda sync: Base.metadata.drop_all(sync, checkfirst=True))
+        await conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+        await conn.exec_driver_sql("CREATE SCHEMA public")
         await conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
         await conn.run_sync(Base.metadata.create_all)
 

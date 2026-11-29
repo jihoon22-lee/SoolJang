@@ -120,7 +120,9 @@ def resolve_flavor_group(category_path: tuple[str, ...] | list[str]) -> str:
         return "beer"
     if any(k in joined for k in ("전통주", "막걸리", "탁주", "약주", "증류식 소주")):
         return "traditional"
-    if any(k in joined for k in ("진", "럼", "데낄라", "메즈칼", "보드카", "브랜디", "리큐르", "백주")):
+    if any(
+        k in joined for k in ("진", "럼", "데낄라", "메즈칼", "보드카", "브랜디", "리큐르", "백주")
+    ):
         return "spirits"
     return DEFAULT_FLAVOR_GROUP
 

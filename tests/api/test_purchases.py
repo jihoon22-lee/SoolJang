@@ -113,17 +113,12 @@ def test_merge_vendor_reassigns_purchases_and_deletes_source(
         {"sku_id": sku_id, "vendor_id": source["id"], "quantity": 2},
     )
 
-    preview = _post(
-        api_client,
-        f"{prefix}/collection/cleanup/preview",
-        {"kind": "vendor_merge", "ids": [source["id"]], "target_id": target["id"]},
-    )
     response = api_client.post(
-        f"{prefix}/vendors/{source['id']}:merge",
-        json={"target_id": target["id"], "preview_id": preview["id"]},
+        f"{prefix}/vendors/{source['id']}/merge",
+        json={"target_id": target["id"]},
     )
 
-    assert response.status_code == 204, response.text
+    assert response.status_code == 200, response.text
     listed = api_client.get(f"{prefix}/vendors").json()
     assert [vendor["name"] for vendor in listed] == ["남길 구매처"]
     # 원본의 구매 건 1건이 대상으로 옮겨진다.
@@ -134,7 +129,7 @@ def test_merge_vendor_rejects_self(api_client: TestClient, prefix: str) -> None:
     vendor = _vendor(api_client, prefix, "혼자 있는 구매처")
 
     response = api_client.post(
-        f"{prefix}/vendors/{vendor['id']}:merge", json={"target_id": vendor["id"]}
+        f"{prefix}/vendors/{vendor['id']}/merge", json={"target_id": vendor["id"]}
     )
 
     assert response.status_code == 409
@@ -349,7 +344,7 @@ def test_delete_purchase_also_removes_bottles(api_client: TestClient, prefix: st
 
     assert api_client.delete(f"{prefix}/purchases/{purchase['id']}").status_code == 204
 
-    metrics = api_client.get(f"{prefix}/products/{product['id']}/metrics").json()
+    metrics = api_client.get(f"{prefix}/products/{product['id']}").json()["metrics"]
     assert metrics["purchased_count"] == 0
     assert metrics["in_stock_count"] == 0
 
@@ -501,8 +496,8 @@ def test_split_explicit_blank_price_is_zero_and_omitted_price_is_inherited(
     )
     assert response.status_code == 200, response.text
     parts = api_client.get(f"{prefix}/purchases").json()
-    assert {part["unit_paid_price"] for part in parts} == {"0.00", "20000.00"}
-    assert {part["unit_list_price"] for part in parts} == {"0.00", "30000.00"}
+    assert {part["unit_paid_price"] for part in parts} == {None, "20000.00"}
+    assert {part["unit_list_price"] for part in parts} == {None, "30000.00"}
     assert sum(part["bottle_count"] for part in parts) == 2
 
 

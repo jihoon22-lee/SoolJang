@@ -10,7 +10,7 @@ def _seed_product(
     prefix: str,
     *,
     name: str,
-    rating: str | None = None,
+    rating: int | None = None,
     volume_ml: int = 700,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"name": name, "skus": [{"volume_ml": volume_ml}]}
@@ -53,6 +53,7 @@ def test_empty_collection_returns_empty_shapes(api_client: TestClient, prefix: s
         "by_total_spend": [],
         "by_price_per_100ml": [],
         "by_personal_rating": [],
+        "by_value_for_money": [],
     }
     assert api_client.get(f"{prefix}/stats/by-category").json() == []
 
@@ -62,7 +63,7 @@ def test_empty_collection_returns_empty_shapes(api_client: TestClient, prefix: s
 
 
 def test_rankings_and_summary_reflect_seeded_purchases(api_client: TestClient, prefix: str) -> None:
-    product = _seed_product(api_client, prefix, name="랭킹 테스트 술", rating="5.0")
+    product = _seed_product(api_client, prefix, name="랭킹 테스트 술", rating=8)
     sku_id = product["skus"][0]["id"]
     _add_purchase(
         api_client,
@@ -76,7 +77,7 @@ def test_rankings_and_summary_reflect_seeded_purchases(api_client: TestClient, p
     rankings = api_client.get(f"{prefix}/stats/rankings").json()
     assert rankings["by_bottle_price"][0]["product_name"] == "랭킹 테스트 술"
     assert rankings["by_bottle_price"][0]["value"] == "27000.00"
-    assert rankings["by_personal_rating"][0]["value"] == "5.0"
+    assert rankings["by_personal_rating"][0]["value"] == "8.0"
 
     summary = api_client.get(f"{prefix}/stats/summary").json()
     assert summary["purchased_count"] == 2
@@ -109,7 +110,7 @@ def test_zero_priced_products_stay_out_of_price_rankings(
 ) -> None:
     gift = api_client.post(
         f"{prefix}/products",
-        json={"name": "선물 받은 술", "personal_rating": "4.0", "skus": [{"volume_ml": 700}]},
+        json={"name": "선물 받은 술", "personal_rating": 7, "skus": [{"volume_ml": 700}]},
     ).json()
     api_client.post(f"{prefix}/purchases", json={"sku_id": gift["skus"][0]["id"], "quantity": 1})
 

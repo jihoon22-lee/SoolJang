@@ -7,7 +7,8 @@
 - 비보유 시음 지원(`tasting_session.product_id NOT NULL`, `sku_id NULLABLE`, 향미·감각·사진)
 - 보관 위치 단일화(`bottle_placement` + `bottle.storage_location` → `bottle.storage_location_id`)
 - 관심(`interest`) + 가격 감시 목표가 → `wishlist_item` 무손실 이관
-- 암호화 API 키(`llm_setting` + `provider_connection`/`provider_credential`) → `ai_provider_setting` 이관
+- 암호화 API 키(`llm_setting`·`provider_connection`/`provider_credential`)
+  → `ai_provider_setting` 이관
 - 첨부 이미지 썸네일/미디엄/ETag 컬럼 추가 + 대표 사진(`product.cover_attachment_id`) 자동 백필
 - v1 동기화·크롤러·가격감시·QR 실사 테이블 정리
 """
@@ -663,12 +664,8 @@ def downgrade() -> None:
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
     )
     op.create_index("ix_conflict_log_user_id", "conflict_log", ["user_id"])
-    op.create_index(
-        "ix_conflict_log_user_id_entity_id", "conflict_log", ["user_id", "entity_id"]
-    )
-    op.create_index(
-        "ix_conflict_log_user_id_updated_at", "conflict_log", ["user_id", "updated_at"]
-    )
+    op.create_index("ix_conflict_log_user_id_entity_id", "conflict_log", ["user_id", "entity_id"])
+    op.create_index("ix_conflict_log_user_id_updated_at", "conflict_log", ["user_id", "updated_at"])
 
     op.create_table(
         "provider_connection",
@@ -919,7 +916,9 @@ def downgrade() -> None:
         sa.Column("source_id", PgUUID(as_uuid=True), nullable=False),
         sa.Column("condition_key", sa.String(length=64), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
-        sa.Column("schedule_enabled", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+        sa.Column(
+            "schedule_enabled", sa.Boolean(), nullable=False, server_default=sa.text("false")
+        ),
         sa.Column("next_due_at", sa.DateTime(timezone=True), nullable=True),
     )
     op.create_index("ix_price_watch_user_id", "price_watch", ["user_id"])
@@ -1006,7 +1005,10 @@ def downgrade() -> None:
         "personal_rating",
         existing_type=sa.SmallInteger(),
         type_=sa.Numeric(3, 1),
-        postgresql_using="CASE WHEN personal_rating = 0 THEN 0.5 ELSE LEAST(6.0, ROUND((personal_rating * 6.0 / 10.0) * 2) / 2.0) END",
+        postgresql_using=(
+            "CASE WHEN personal_rating = 0 THEN 0.5 "
+            "ELSE LEAST(6.0, ROUND((personal_rating * 6.0 / 10.0) * 2) / 2.0) END"
+        ),
     )
     op.create_check_constraint(
         op.f("ck_product_personal_rating_range"),

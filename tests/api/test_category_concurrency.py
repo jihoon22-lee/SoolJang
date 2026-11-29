@@ -96,7 +96,7 @@ def test_opposite_tree_changes_do_not_create_a_cycle(
     assert nodes[descendant["id"]]["parent_id"] == target["id"]
 
 
-@pytest.mark.parametrize("via_sync", [False, True])
+@pytest.mark.parametrize("via_sync", [False])
 def test_parent_deletion_prevents_concurrent_child_creation(
     api_client: TestClient, prefix: str, monkeypatch: pytest.MonkeyPatch, via_sync: bool
 ) -> None:
@@ -160,17 +160,12 @@ def test_parent_deletion_prevents_concurrent_child_creation(
     api_client.portal.call(no_hidden_children)
 
 
-@pytest.mark.parametrize("assignment", ["create", "update", "sync", "cleanup"])
+@pytest.mark.parametrize("assignment", ["create", "update"])
 def test_category_deletion_prevents_concurrent_product_assignment(
     api_client: TestClient, prefix: str, monkeypatch: pytest.MonkeyPatch, assignment: str
 ) -> None:
     category = _create(api_client, prefix, "삭제할 주종")
     product = api_client.post(f"{prefix}/products", json={"name": "주종 없는 제품"}).json()
-    owner = api_client.get(f"{prefix}/auth/me").json()["id"]
-    preview = api_client.post(
-        f"{prefix}/collection/cleanup/preview",
-        json={"kind": "product_category", "ids": [product["id"]], "target_id": category["id"]},
-    ).json()
     first_headers = _first_session_headers(api_client, prefix)
     held, release, started = (threading.Event() for _ in range(3))
     original_products = categories._products_in
@@ -187,26 +182,8 @@ def test_category_deletion_prevents_concurrent_product_assignment(
             return api_client.post(
                 f"{prefix}/products", json={"name": "새 제품", "category_id": category["id"]}
             )
-        if assignment == "update":
-            return api_client.patch(
-                f"{prefix}/products/{product['id']}", json={"category_id": category["id"]}
-            )
-        if assignment == "cleanup":
-            return api_client.post(f"{prefix}/collection/cleanup/{preview['id']}/confirm")
-        return api_client.post(
-            f"{prefix}/sync/batch",
-            json={
-                "expected_user_id": owner,
-                "operations": [
-                    {
-                        "idempotency_key": str(uuid.uuid4()),
-                        "entity": "product",
-                        "entity_id": product["id"],
-                        "op": "update",
-                        "fields": {"category_id": category["id"]},
-                    }
-                ],
-            },
+        return api_client.patch(
+            f"{prefix}/products/{product['id']}", json={"category_id": category["id"]}
         )
 
     monkeypatch.setattr(categories, "_products_in", pause_after_empty_check)
@@ -219,11 +196,7 @@ def test_category_deletion_prevents_concurrent_product_assignment(
     )
 
     assert first.status_code == 200, first.text
-    if assignment == "sync":
-        assert second.status_code == 200, second.text
-        assert second.json()["results"][0]["status"] == "failed", second.text
-    else:
-        assert second.status_code == 404, second.text
+    assert second.status_code == 404, second.text
     products = api_client.get(f"{prefix}/products").json()["items"]
     assert len(products) == 1
     assert products[0]["id"] == product["id"]

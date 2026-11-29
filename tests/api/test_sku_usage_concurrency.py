@@ -63,7 +63,9 @@ def test_sku_delete_winning_lock_prevents_new_reference(
             release.set()
         assert deletion.result(timeout=5).status_code == 204
         assert creation.result(timeout=5).status_code == 404
-    assert api_client.get(f"{prefix}{path}").json() == []
+    listed = api_client.get(f"{prefix}{path}").json()
+    items = listed["items"] if isinstance(listed, dict) else listed
+    assert items == []
 
 
 @pytest.mark.parametrize("reference", ["purchase", "tasting"])
@@ -118,7 +120,9 @@ def test_new_reference_winning_lock_prevents_sku_reinterpretation(
     current = api_client.get(f"{prefix}/products/{product['id']}").json()
     assert current["skus"][0]["id"] == sku_id
     assert current["skus"][0]["volume_ml"] == 700
-    assert len(api_client.get(f"{prefix}{path}").json()) == 1
+    listed = api_client.get(f"{prefix}{path}").json()
+    items = listed["items"] if isinstance(listed, dict) else listed
+    assert len(items) == 1
 
 
 def test_concurrent_same_volume_creation_has_one_existing_sku_to_choose(

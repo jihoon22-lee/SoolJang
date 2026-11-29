@@ -1,12 +1,12 @@
-"""파생 지표의 SQL 구현.
+"""파생 지표의 SQL 구현 (v2.0).
 
-`domain/metrics.py` 와 **같은 공식**을 SQL 로 구현한다. 목록·통계 조회에서 제품 수백~수천
-건의 지표를 한 번에 계산해야 하므로, 행마다 파이썬으로 계산하면 왕복이 과도해진다.
-
-두 구현이 갈라지면 화면과 API 가 다른 값을 보여주게 된다.
-`tests/infrastructure/database/test_metrics_parity.py`가 같은 데이터의 결과를 비교한다.
-공식을 바꿀 때는 **반드시 양쪽을 함께** 고친다.
+`domain/metrics.py` 와 동일한 v2.0 공식:
+- `NULL` 가격은 미기록으로 평균·100ml당 가격 모수에서 제외, `0` 만 명시적 0원으로 포함
+- 기본 `price_per_100ml` = 실구매가 기준, 보조 `price_per_100ml_list` = 정가 기준
+- 제품 대표 평점(`effective_rating`) = `COALESCE(personal_rating, 시음 세션 평균)` (10점 만점)
 """
+
+from __future__ import annotations
 
 import uuid
 from decimal import Decimal
@@ -23,45 +23,74 @@ from sooljang.infrastructure.database.models import (
     Product,
     Purchase,
     Sku,
+    TastingSession,
 )
 
-#: 금액 계산에 쓰는 수치 타입. Decimal 정밀도를 유지한다.
 _MONEY = Numeric(20, 4)
 
 
-def _priced_amount(unit_price: InstrumentedAttribute[Decimal | None]) -> ColumnElement[Any]:
-    """구매 가격 공란은 0원이다. 무료 취득도 수량·용량 분모에 포함한다."""
-    return cast(func.coalesce(unit_price, literal(0)), _MONEY) * cast(Purchase.quantity, _MONEY)
+def _recorded_amount(unit_price: InstrumentedAttribute[Decimal | None]) -> ColumnElement[Any]:
+    return case(
+        (unit_price.is_not(None), cast(unit_price, _MONEY) * cast(Purchase.quantity, _MONEY)),
+        else_=None,
+    )
 
 
-def _purchased_volume() -> ColumnElement[Any]:
-    return cast(Sku.volume_ml, _MONEY) * cast(Purchase.quantity, _MONEY)
+def _recorded_qty(unit_price: InstrumentedAttribute[Decimal | None]) -> ColumnElement[Any]:
+    return case((unit_price.is_not(None), Purchase.quantity), else_=literal(0))
+
+
+def _recorded_volume(unit_price: InstrumentedAttribute[Decimal | None]) -> ColumnElement[Any]:
+    return case(
+        (
+            unit_price.is_not(None),
+            cast(Sku.volume_ml, _MONEY) * cast(Purchase.quantity, _MONEY),
+        ),
+        else_=literal(0),
+    )
+
+
+def product_tasting_rating_query(user_id: uuid.UUID) -> Select[Any]:
+    """제품별 시음 평점 평균·시음 건수 집계."""
+    return (
+        select(
+            TastingSession.product_id.label("product_id"),
+            func.count(TastingSession.id).label("tasting_count"),
+            func.round(func.avg(cast(TastingSession.rating, Numeric(6, 2))), 1).label(
+                "avg_tasting_rating"
+            ),
+        )
+        .where(
+            TastingSession.user_id == user_id,
+            TastingSession.deleted_at.is_(None),
+        )
+        .group_by(TastingSession.product_id)
+    )
 
 
 def product_price_metrics_query(user_id: uuid.UUID, *, by_sku: bool = False) -> Select[Any]:
-    """제품별 금액 파생 지표를 한 번에 계산한다.
+    """제품/SKU 별 금액 파생 지표 (v2.0: NULL 제외, 실구매가 100ml 기본)."""
+    list_amount = func.sum(_recorded_amount(Purchase.unit_list_price))
+    paid_amount = func.sum(_recorded_amount(Purchase.unit_paid_price))
+    list_quantity = func.sum(_recorded_qty(Purchase.unit_list_price))
+    paid_quantity = func.sum(_recorded_qty(Purchase.unit_paid_price))
+    list_volume = func.sum(_recorded_volume(Purchase.unit_list_price))
+    paid_volume = func.sum(_recorded_volume(Purchase.unit_paid_price))
 
-    `domain.metrics.compute_price_metrics` 와 같은 규칙을 따른다.
-
-    - 구매 가격 공란은 0원이다
-    - 평단가의 분모는 선물·포인트 구매를 포함한 전체 구매 병수다
-    - 100ml당 가격은 가중 평균이며 **정가 기준**이다
-    - 할인율은 정가가 기록된(0원 초과) 구매의 정가·실구매가 합계로 계산한다
-    """
-    list_amount = func.sum(_priced_amount(Purchase.unit_list_price))
-    paid_amount = func.sum(_priced_amount(Purchase.unit_paid_price))
-    list_quantity = func.sum(Purchase.quantity)
-    paid_quantity = func.sum(Purchase.quantity)
-    list_volume = func.sum(_purchased_volume())
-    paid_volume = func.sum(_purchased_volume())
-
-    list_recorded = func.coalesce(Purchase.unit_list_price, literal(0)) > 0
+    both_valid = and_(
+        Purchase.unit_list_price.is_not(None),
+        Purchase.unit_list_price > 0,
+        Purchase.unit_paid_price.is_not(None),
+    )
     discount_list = func.sum(
-        case((list_recorded, _priced_amount(Purchase.unit_list_price)), else_=literal(0))
+        case((both_valid, _recorded_amount(Purchase.unit_list_price)), else_=literal(0))
     )
     discount_paid = func.sum(
-        case((list_recorded, _priced_amount(Purchase.unit_paid_price)), else_=literal(0))
+        case((both_valid, _recorded_amount(Purchase.unit_paid_price)), else_=literal(0))
     )
+
+    per_100ml_paid = paid_amount * literal(ML_PER_UNIT) / func.nullif(paid_volume, 0)
+    per_100ml_list = list_amount * literal(ML_PER_UNIT) / func.nullif(list_volume, 0)
 
     return (
         select(
@@ -72,22 +101,17 @@ def product_price_metrics_query(user_id: uuid.UUID, *, by_sku: bool = False) -> 
             func.coalesce(paid_quantity, literal(0)).label("paid_quantity"),
             list_amount.label("list_total"),
             paid_amount.label("paid_total"),
-            # NULLIF 로 0 분모를 NULL 로 바꿔 나눗셈 오류 대신 NULL 을 만든다.
             (list_amount / func.nullif(list_quantity, 0)).label("avg_list_price"),
             (paid_amount / func.nullif(paid_quantity, 0)).label("avg_paid_price"),
-            (list_amount * literal(ML_PER_UNIT) / func.nullif(list_volume, 0)).label(
-                "price_per_100ml"
-            ),
-            (paid_amount * literal(ML_PER_UNIT) / func.nullif(paid_volume, 0)).label(
-                "price_per_100ml_paid"
-            ),
+            per_100ml_paid.label("price_per_100ml"),
+            per_100ml_paid.label("price_per_100ml_paid"),
+            per_100ml_list.label("price_per_100ml_list"),
             (literal(1) - discount_paid / func.nullif(discount_list, 0)).label("discount_rate"),
             func.coalesce(
                 func.sum(cast(Sku.volume_ml, _MONEY) * cast(Purchase.quantity, _MONEY)),
                 literal(0),
             ).label("total_volume_ml"),
-            # 통계 대시보드의 주종별 집계가 제품 단위 가중 평균을 그룹 단위로 다시 계산할 때
-            # 쓴다(`application/stats.py`). 개별 제품 지표 응답에는 노출하지 않는다.
+            func.coalesce(paid_volume, literal(0)).label("paid_volume"),
             func.coalesce(list_volume, literal(0)).label("list_volume"),
             discount_list.label("discount_list_total"),
             discount_paid.label("discount_paid_total"),
@@ -115,7 +139,6 @@ def _status_count(status: BottleStatus) -> ColumnElement[Any]:
 
 
 def product_bottle_tally_query(user_id: uuid.UUID, *, by_sku: bool = False) -> Select[Any]:
-    """제품별 상태 병수를 집계한다. `domain.metrics.tally_bottles` 와 같은 규칙이다."""
     unopened = _status_count(BottleStatus.UNOPENED)
     open_count = _status_count(BottleStatus.OPEN)
 
@@ -157,13 +180,11 @@ def product_bottle_tally_query(user_id: uuid.UUID, *, by_sku: bool = False) -> S
 
 
 def sku_metrics_query(user_id: uuid.UUID) -> Select[Any]:
-    """SKU의 모든 유효 구매·병을 집계한다. 구매 없는 규격도 가격 null로 남긴다."""
     prices = product_price_metrics_query(user_id, by_sku=True).subquery("sku_prices")
     tally = product_bottle_tally_query(user_id, by_sku=True).subquery("sku_bottles")
     in_stock = func.coalesce(tally.c.in_stock, literal(0))
-    # SKU별로 2자리를 확정한 뒤 상위 합계에 더한다. 표시용 평균은 재사용하지 않는다.
     inventory_value = func.round(
-        prices.c.paid_total * cast(in_stock, _MONEY) / func.nullif(prices.c.purchased_count, 0), 2
+        prices.c.paid_total * cast(in_stock, _MONEY) / func.nullif(prices.c.paid_quantity, 0), 2
     )
     return (
         select(
@@ -177,6 +198,7 @@ def sku_metrics_query(user_id: uuid.UUID) -> Select[Any]:
                     "priced_quantity",
                     "paid_quantity",
                     "total_volume_ml",
+                    "paid_volume",
                     "list_volume",
                 )
             ],
@@ -189,6 +211,7 @@ def sku_metrics_query(user_id: uuid.UUID) -> Select[Any]:
                     "avg_paid_price",
                     "price_per_100ml",
                     "price_per_100ml_paid",
+                    "price_per_100ml_list",
                     "discount_rate",
                     "discount_list_total",
                     "discount_paid_total",
@@ -216,14 +239,19 @@ def sku_metrics_query(user_id: uuid.UUID) -> Select[Any]:
 
 
 def product_metrics_query(user_id: uuid.UUID) -> Select[Any]:
-    """SKU별 확정 원가를 합산한다. 제품 평균은 원본 금액·수량으로 계산한다."""
     skus = sku_metrics_query(user_id).subquery("sku_metrics")
-    quantity = func.sum(skus.c.purchased_count)
-    volume = func.sum(skus.c.total_volume_ml)
+    list_qty = func.sum(skus.c.priced_quantity)
+    paid_qty = func.sum(skus.c.paid_quantity)
+    list_vol = func.sum(skus.c.list_volume)
+    paid_vol = func.sum(skus.c.paid_volume)
     list_amount = func.sum(skus.c.list_total)
     paid_amount = func.sum(skus.c.paid_total)
     discount_list = func.sum(skus.c.discount_list_total)
     discount_paid = func.sum(skus.c.discount_paid_total)
+
+    per_100ml_paid = paid_amount * literal(ML_PER_UNIT) / func.nullif(paid_vol, 0)
+    per_100ml_list = list_amount * literal(ML_PER_UNIT) / func.nullif(list_vol, 0)
+
     return select(
         skus.c.product_id,
         *[
@@ -235,6 +263,7 @@ def product_metrics_query(user_id: uuid.UUID) -> Select[Any]:
                 "list_total",
                 "paid_total",
                 "total_volume_ml",
+                "paid_volume",
                 "list_volume",
                 "discount_list_total",
                 "discount_paid_total",
@@ -247,31 +276,35 @@ def product_metrics_query(user_id: uuid.UUID) -> Select[Any]:
                 "inventory_value_at_cost",
             )
         ],
-        (list_amount / func.nullif(quantity, 0)).label("avg_list_price"),
-        (paid_amount / func.nullif(quantity, 0)).label("avg_paid_price"),
-        (list_amount * literal(ML_PER_UNIT) / func.nullif(volume, 0)).label("price_per_100ml"),
-        (paid_amount * literal(ML_PER_UNIT) / func.nullif(volume, 0)).label("price_per_100ml_paid"),
+        (list_amount / func.nullif(list_qty, 0)).label("avg_list_price"),
+        (paid_amount / func.nullif(paid_qty, 0)).label("avg_paid_price"),
+        per_100ml_paid.label("price_per_100ml"),
+        per_100ml_paid.label("price_per_100ml_paid"),
+        per_100ml_list.label("price_per_100ml_list"),
         (literal(1) - discount_paid / func.nullif(discount_list, 0)).label("discount_rate"),
     ).group_by(skus.c.product_id)
 
 
 def single_product_metrics_query(user_id: uuid.UUID, product_id: uuid.UUID) -> Select[Any]:
-    """제품 한 건의 지표. 상세 화면에서 쓴다."""
     metrics = product_metrics_query(user_id).subquery("all_metrics")
     return select(metrics).where(metrics.c.product_id == product_id)
 
 
 def purchase_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
-    """구매 건 단위 원자 행. 통계 v2(Task 20) 피벗·시계열이 파이썬에서 자유롭게 그룹핑할
-    재료다.
-
-    `product_stats_rows_query` 처럼 제품 단위로 미리 합산하지 않는다 — 피벗의 그룹 축
-    (구매처 등)이 제품이 아니라 구매 건에 붙어 있어서, 제품 단위로 먼저 합치면 그룹을
-    나눌 수 없다(한 제품을 서로 다른 구매처에서 샀을 수 있다).
-    """
-    list_amount = _priced_amount(Purchase.unit_list_price)
-    paid_amount = _priced_amount(Purchase.unit_paid_price)
-    list_volume = _purchased_volume()
+    list_amount = _recorded_amount(Purchase.unit_list_price)
+    paid_amount = _recorded_amount(Purchase.unit_paid_price)
+    paid_volume = _recorded_volume(Purchase.unit_paid_price)
+    list_volume = _recorded_volume(Purchase.unit_list_price)
+    tasting_ratings = product_tasting_rating_query(user_id).subquery("tasting_ratings")
+    effective_rating = func.coalesce(
+        cast(Product.personal_rating, Numeric(4, 1)),
+        tasting_ratings.c.avg_tasting_rating,
+    )
+    both_valid = and_(
+        Purchase.unit_list_price.is_not(None),
+        Purchase.unit_list_price > 0,
+        Purchase.unit_paid_price.is_not(None),
+    )
 
     return (
         select(
@@ -280,21 +313,15 @@ def purchase_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
             Purchase.vendor_id.label("vendor_id"),
             Product.country.label("country"),
             Product.vintage.label("vintage"),
-            Product.personal_rating.label("personal_rating"),
+            effective_rating.label("personal_rating"),
             Purchase.purchased_on.label("purchased_on"),
             Purchase.quantity.label("quantity"),
             list_amount.label("list_amount"),
             paid_amount.label("paid_amount"),
+            paid_volume.label("paid_volume"),
             list_volume.label("list_volume"),
-            # 할인율 재료 — 정가가 기록된 구매만(`domain.metrics._discount_rate`).
-            case(
-                (func.coalesce(Purchase.unit_list_price, literal(0)) > 0, list_amount),
-                else_=literal(0),
-            ).label("both_priced_list_amount"),
-            case(
-                (func.coalesce(Purchase.unit_list_price, literal(0)) > 0, paid_amount),
-                else_=literal(0),
-            ).label("both_priced_paid_amount"),
+            case((both_valid, list_amount), else_=literal(0)).label("both_priced_list_amount"),
+            case((both_valid, paid_amount), else_=literal(0)).label("both_priced_paid_amount"),
         )
         .select_from(Product)
         .join(
@@ -309,26 +336,27 @@ def purchase_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
                 Purchase.deleted_at.is_(None),
             ),
         )
+        .outerjoin(tasting_ratings, tasting_ratings.c.product_id == Product.id)
         .where(Product.user_id == user_id, Product.deleted_at.is_(None))
     )
 
 
 def product_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
-    """통계 대시보드(랭킹·주종별 집계·전체 합계)용 제품별 지표 + 분류 정보.
-
-    `application/stats.py` 가 이 한 쿼리의 결과를 랭킹 정렬과 주종별 그룹핑 양쪽에
-    재사용한다. 제품 규모가 수백 건이라 파이썬에서 집계해도 된다(§ Task 14 결정).
-    구매 건이 없는 제품도 남기려면 지표를 LEFT JOIN 해야 한다 — 등록만 하고 아직
-    구매 기록이 없는 제품이 사라지면 안 된다.
-    """
     metrics = product_metrics_query(user_id).subquery("stats_metrics")
+    tasting_ratings = product_tasting_rating_query(user_id).subquery("tasting_ratings")
+    effective_rating = func.coalesce(
+        cast(Product.personal_rating, Numeric(4, 1)),
+        tasting_ratings.c.avg_tasting_rating,
+    )
     return (
         select(
             Product.id.label("product_id"),
             Product.name.label("product_name"),
             Product.category_id.label("category_id"),
             Product.abv.label("abv"),
-            Product.personal_rating.label("personal_rating"),
+            effective_rating.label("personal_rating"),
+            tasting_ratings.c.avg_tasting_rating,
+            func.coalesce(tasting_ratings.c.tasting_count, literal(0)).label("tasting_count"),
             metrics.c.purchased_count,
             metrics.c.priced_quantity,
             metrics.c.paid_quantity,
@@ -338,8 +366,10 @@ def product_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
             metrics.c.avg_paid_price,
             metrics.c.price_per_100ml,
             metrics.c.price_per_100ml_paid,
+            metrics.c.price_per_100ml_list,
             metrics.c.discount_rate,
             metrics.c.total_volume_ml,
+            metrics.c.paid_volume,
             metrics.c.list_volume,
             metrics.c.discount_list_total,
             metrics.c.discount_paid_total,
@@ -353,5 +383,6 @@ def product_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
         )
         .select_from(Product)
         .outerjoin(metrics, metrics.c.product_id == Product.id)
+        .outerjoin(tasting_ratings, tasting_ratings.c.product_id == Product.id)
         .where(Product.user_id == user_id, Product.deleted_at.is_(None))
     )

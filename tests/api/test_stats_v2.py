@@ -25,7 +25,7 @@ def _seed_product(
     category_id: str | None = None,
     country: str | None = None,
     vintage: int | None = None,
-    rating: str | None = None,
+    rating: int | None = None,
     volume_ml: int = 700,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"name": name, "skus": [{"volume_ml": volume_ml}]}
@@ -189,12 +189,13 @@ def test_카테고리_필터는_하위_주종을_포함한다(api_client: TestCl
 
 
 def test_value_for_money_지표(api_client: TestClient, prefix: str) -> None:
-    product = _seed_product(api_client, prefix, name="가성비A", rating="6.0")
+    product = _seed_product(api_client, prefix, name="가성비A", rating=9)
     _add_purchase(
         api_client,
         prefix,
         sku_id=product["skus"][0]["id"],
-        unit_list_price="10000",
+        unit_list_price="12000",
+        unit_paid_price="10000",
     )
 
     response = api_client.post(
@@ -206,12 +207,13 @@ def test_value_for_money_지표(api_client: TestClient, prefix: str) -> None:
 
 
 def test_avg_price_per_100ml_과_avg_rating_지표(api_client: TestClient, prefix: str) -> None:
-    product = _seed_product(api_client, prefix, name="국가별A", country="스코틀랜드", rating="4.0")
+    product = _seed_product(api_client, prefix, name="국가별A", country="스코틀랜드", rating=8)
     _add_purchase(
         api_client,
         prefix,
         sku_id=product["skus"][0]["id"],
-        unit_list_price="70000",  # 700ml -> 10,000원/100ml
+        unit_list_price="80000",
+        unit_paid_price="70000",  # 700ml -> 10,000원/100ml (실구매가 기준)
     )
 
     price_response = api_client.post(
@@ -227,7 +229,7 @@ def test_avg_price_per_100ml_과_avg_rating_지표(api_client: TestClient, prefi
         json={"row_dimension": "country", "metric": "avg_rating"},
     )
     rating_cells = rating_response.json()
-    assert rating_cells[0]["value"] == "4.0000"
+    assert rating_cells[0]["value"] == "8.0"
 
 
 def test_구매처_필터와_기간_필터(api_client: TestClient, prefix: str) -> None:
@@ -327,8 +329,14 @@ def test_구매일이_없는_구매는_시계열에서_빠진다(api_client: Tes
 
 
 def test_제품_지표에_가성비가_노출된다(api_client: TestClient, prefix: str) -> None:
-    product = _seed_product(api_client, prefix, name="가성비제품", rating="6.0")
-    _add_purchase(api_client, prefix, sku_id=product["skus"][0]["id"], unit_list_price="10000")
+    product = _seed_product(api_client, prefix, name="가성비제품", rating=9)
+    _add_purchase(
+        api_client,
+        prefix,
+        sku_id=product["skus"][0]["id"],
+        unit_list_price="12000",
+        unit_paid_price="10000",
+    )
 
     response = api_client.get(f"{prefix}/products/{product['id']}")
     assert response.status_code == 200, response.text
@@ -338,7 +346,13 @@ def test_제품_지표에_가성비가_노출된다(api_client: TestClient, pref
 
 def test_평점이_없으면_가성비는_null(api_client: TestClient, prefix: str) -> None:
     product = _seed_product(api_client, prefix, name="평점없음")
-    _add_purchase(api_client, prefix, sku_id=product["skus"][0]["id"], unit_list_price="10000")
+    _add_purchase(
+        api_client,
+        prefix,
+        sku_id=product["skus"][0]["id"],
+        unit_list_price="12000",
+        unit_paid_price="10000",
+    )
 
-    response = api_client.get(f"{prefix}/products/{product['id']}/metrics")
-    assert response.json()["value_for_money"] is None
+    response = api_client.get(f"{prefix}/products/{product['id']}")
+    assert response.json()["metrics"]["value_for_money"] is None

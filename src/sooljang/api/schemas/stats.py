@@ -1,8 +1,6 @@
-"""통계 대시보드 API 스키마.
+"""통계·인사이트·향미 프로필 API 스키마 (v2.0)."""
 
-`api/schemas/product.py` 의 `ProductMetricsOut` 과 같은 규칙을 따른다: 금액이 `null` 인
-것은 0원이 아니라 가격 정보가 없다는 뜻이다.
-"""
+from __future__ import annotations
 
 import uuid
 from datetime import date
@@ -23,6 +21,7 @@ class RankingsOut(BaseModel):
     by_total_spend: list[RankingEntryOut]
     by_price_per_100ml: list[RankingEntryOut]
     by_personal_rating: list[RankingEntryOut]
+    by_value_for_money: list[RankingEntryOut] = Field(default_factory=list)
 
 
 class CategoryStatOut(BaseModel):
@@ -63,8 +62,6 @@ class StatsSummaryOut(BaseModel):
     inventory_value_at_cost: Decimal | None = None
 
 
-# --- 통계 v2: 피벗·시계열 (Task 20) -----------------------------------------
-
 GroupDimensionIn = Literal["category", "vendor", "country", "vintage_decade"]
 PivotMetricIn = Literal[
     "bottle_count",
@@ -78,8 +75,6 @@ PivotMetricIn = Literal[
 
 
 class PivotRequest(BaseModel):
-    """피벗 정의. 저장된 뷰(`SavedViewIn.definition`)에도 이 모양 그대로 넣는다."""
-
     row_dimension: GroupDimensionIn
     column_dimension: GroupDimensionIn | None = None
     metric: PivotMetricIn
@@ -102,3 +97,38 @@ class TimeSeriesPointOut(BaseModel):
     month: str = Field(description="YYYY-MM")
     bottle_count: int
     paid_total: Decimal | None
+    tasting_count: int = 0
+    poured_ml: int = 0
+
+
+class FlavorStatOut(BaseModel):
+    tag: str
+    count: int
+    avg_rating: Decimal | None = None
+
+
+class SensoryAverageOut(BaseModel):
+    axis: str
+    label: str
+    average: Decimal | None = None
+    sample_count: int = 0
+
+
+class FlavorProfileOut(BaseModel):
+    top_flavors: list[FlavorStatOut]
+    sensory_averages: list[SensoryAverageOut]
+    total_tastings: int
+
+
+class PeriodInsightsOut(BaseModel):
+    date_from: date | None
+    date_to: date | None
+    purchases_count: int
+    bottles_bought: int
+    spend_total: Decimal | None
+    tastings_count: int
+    poured_ml_total: int
+    avg_tasting_rating: Decimal | None
+    monthly_series: list[TimeSeriesPointOut]
+    unrated_in_stock_count: int
+    missing_price_purchases_count: int

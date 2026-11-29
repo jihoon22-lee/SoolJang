@@ -21,7 +21,12 @@ from sooljang.domain.metrics import (
 
 def test_null_price_is_excluded_from_average_while_zero_is_included() -> None:
     lots = [
-        PurchaseLot(quantity=1, volume_ml=700, unit_list_price=Decimal("100000"), unit_paid_price=Decimal("80000")),
+        PurchaseLot(
+            quantity=1,
+            volume_ml=700,
+            unit_list_price=Decimal("100000"),
+            unit_paid_price=Decimal("80000"),
+        ),
         PurchaseLot(quantity=1, volume_ml=700, unit_list_price=None, unit_paid_price=None),
     ]
     metrics = compute_price_metrics(lots)
@@ -57,8 +62,15 @@ def test_all_null_prices_return_none_metrics() -> None:
 
 def test_discount_rate_requires_both_positive_list_and_non_null_paid() -> None:
     lots = [
-        PurchaseLot(quantity=1, volume_ml=700, unit_list_price=Decimal("100000"), unit_paid_price=Decimal("75000")),
-        PurchaseLot(quantity=1, volume_ml=700, unit_list_price=Decimal("100000"), unit_paid_price=None),
+        PurchaseLot(
+            quantity=1,
+            volume_ml=700,
+            unit_list_price=Decimal("100000"),
+            unit_paid_price=Decimal("75000"),
+        ),
+        PurchaseLot(
+            quantity=1, volume_ml=700, unit_list_price=Decimal("100000"), unit_paid_price=None
+        ),
     ]
     metrics = compute_price_metrics(lots)
     assert metrics.discount_rate == Decimal("0.2500")
@@ -102,7 +114,9 @@ def test_product_metrics_inventory_value_and_finish_days() -> None:
             finished_on=datetime.date(2026, 1, 31),
             purchase_id="p1",
         ),
-        BottleRecord(status=BottleState.OPEN, opened_on=datetime.date(2026, 2, 1), purchase_id="p1"),
+        BottleRecord(
+            status=BottleState.OPEN, opened_on=datetime.date(2026, 2, 1), purchase_id="p1"
+        ),
         BottleRecord(status=BottleState.UNOPENED, purchase_id="p2"),
     ]
     pm = compute_product_metrics(lots, bottles)

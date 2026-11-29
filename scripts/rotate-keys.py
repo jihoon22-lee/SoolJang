@@ -13,7 +13,7 @@ import sys
 from sqlalchemy import text
 
 from sooljang.config import get_settings
-from sooljang.infrastructure.database.session import create_session_factory
+from sooljang.infrastructure.database.session import get_session_factory
 from sooljang.infrastructure.security.secrets import InvalidToken, rotate_secret
 
 
@@ -23,7 +23,7 @@ async def main() -> int:
         print("SOOLJANG_PREVIOUS_SECRET_KEYS 가 비어 있습니다.", file=sys.stderr)
         return 2
 
-    factory = create_session_factory(settings)
+    factory = get_session_factory()
     rotated = 0
     async with factory() as session:
         table_exists = (

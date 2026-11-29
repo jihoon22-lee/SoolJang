@@ -1,9 +1,10 @@
 """파생 지표 계산 (v2.0).
 
 v2.0 핵심 규칙:
-1. **NULL 은 가격 미기록**이다(평균·100ml당 가격 모수에서 제외). **0원**만 명시적 무료/선물로 합산한다.
-2. **기본 `price_per_100ml`·가성비는 실구매가 기준**이다. 정가 기준은 `price_per_100ml_list` 로 보조 제공한다.
-3. **대표 평점(`effective_rating`)**은 수동 총평(`personal_rating`)이 있으면 그 값을, 없으면 시음 세션 평균을 사용한다(10점 만점).
+1. NULL 은 가격 미기록이다(평균·100ml당 가격 모수에서 제외). 0원만 명시적 무료/선물로 합산.
+2. 기본 `price_per_100ml`·가성비는 실구매가 기준이다. 정가 기준은 `price_per_100ml_list` 로 제공.
+3. 대표 평점(`effective_rating`)은 수동 총평(`personal_rating`)이 있으면 그 값을,
+   없으면 시음 세션 평균을 사용한다(10점 만점).
 """
 
 from __future__ import annotations
@@ -21,6 +22,11 @@ ML_PER_UNIT = Decimal(100)
 
 def quantize_money(value: Decimal) -> Decimal:
     return value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+
+def krw_from_foreign(foreign_amount: Decimal, fx_rate: Decimal) -> Decimal:
+    """외화 단가와 환율로 원화 금액을 환산한다."""
+    return quantize_money(foreign_amount * fx_rate)
 
 
 def quantize_ratio(value: Decimal) -> Decimal:
@@ -296,14 +302,16 @@ def _inventory_value_at_cost(
     lots: Sequence[PurchaseLot], bottles: Sequence[BottleRecord]
 ) -> Decimal | None:
     """SKU별 실구매 원가(기록된 구매만)를 확정해 보유 병수에 곱한다."""
-    priced_lots = [lot for lot in lots if lot.paid_total is not None]
-    if not priced_lots:
+    if not lots:
         return None
     if all(lot.purchase_id is None and lot.sku_id is None for lot in lots) and all(
         bottle.purchase_id is None for bottle in bottles
     ):
-        if len({lot.volume_ml for lot in priced_lots}) != 1:
+        if len({lot.volume_ml for lot in lots}) != 1:
             raise ValueError("여러 규격의 원가를 계산하려면 구매·SKU 연결이 필요합니다")
+        priced_lots = [lot for lot in lots if lot.paid_total is not None]
+        if not priced_lots:
+            return None
         return quantize_money(
             sum((lot.paid_total or Decimal(0) for lot in priced_lots), Decimal(0))
             * Decimal(tally_bottles(bottles).in_stock)
@@ -316,6 +324,8 @@ def _inventory_value_at_cost(
     for lot in lots:
         if lot.purchase_id is None or lot.sku_id is None:
             raise ValueError("여러 규격의 원가를 계산하려면 구매·SKU 연결이 필요합니다")
+        if lot.purchase_id in purchases:
+            raise ValueError(f"중복된 구매 건 ID 입니다: {lot.purchase_id}")
         purchases[lot.purchase_id] = lot.sku_id
         if lot.paid_total is not None:
             amounts[lot.sku_id] = amounts.get(lot.sku_id, Decimal(0)) + lot.paid_total
@@ -323,19 +333,21 @@ def _inventory_value_at_cost(
 
     in_stock_by_sku: dict[str, int] = {}
     for bottle in bottles:
+        if bottle.purchase_id is None or bottle.purchase_id not in purchases:
+            raise ValueError("병이 어느 구매 건에 속하는지 확인할 수 없습니다")
         if not bottle.in_stock:
             continue
-        if bottle.purchase_id is None or bottle.purchase_id not in purchases:
-            raise ValueError("재고 병이 어느 구매 건에 속하는지 확인할 수 없습니다")
         sku_id = purchases[bottle.purchase_id]
         in_stock_by_sku[sku_id] = in_stock_by_sku.get(sku_id, 0) + 1
 
+    if not quantities:
+        return None
     total = Decimal(0)
     any_valued = False
     for sku_id, count in in_stock_by_sku.items():
         if sku_id in quantities and quantities[sku_id] > 0:
             any_valued = True
-            total += amounts[sku_id] * Decimal(count) / Decimal(quantities[sku_id])
+            total += quantize_money(amounts[sku_id] * Decimal(count) / Decimal(quantities[sku_id]))
     if not any_valued and in_stock_by_sku:
         return None
     return quantize_money(total)

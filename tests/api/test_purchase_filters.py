@@ -56,7 +56,7 @@ def test_purchase_filter_prices_and_cursor_match_shared_expectations(
     for row in rows:
         assert (row["filtered_prices"] is not None) is scoped
         if scoped:
-            assert len(row["filtered_prices"]) == 9
+            assert len(row["filtered_prices"]) == 10
         else:
             assert row["filtered_stock_count"] is None
         prices = row["filtered_prices"] if scoped else row["metrics"]

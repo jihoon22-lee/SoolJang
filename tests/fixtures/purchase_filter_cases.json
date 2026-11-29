@@ -431,8 +431,8 @@
               "vendor_id": null,
               "purchased_on": null,
               "quantity": 1,
-              "unit_list_price": null,
-              "unit_paid_price": null
+              "unit_list_price": "0",
+              "unit_paid_price": "0"
             }
           ],
           "bottles": [
@@ -591,18 +591,20 @@
           "expected_filtered_stock": {}
         },
         {
-          "name": "list_price_range_is_not_paid_price",
+          "name": "paid_price_range_is_not_list_price",
           "filters": {
             "volume_ml": 750,
-            "price_per_100ml_min": "2000"
+            "price_per_100ml_min": "1000",
+            "price_per_100ml_max": "2000"
           },
           "expected_ids": [
             "00000000-0000-0000-0000-000000000002"
           ],
           "expected_prices": {
             "00000000-0000-0000-0000-000000000002": {
-              "price_per_100ml": "2666.67",
-              "price_per_100ml_paid": "1333.33"
+              "price_per_100ml": "1333.33",
+              "price_per_100ml_paid": "1333.33",
+              "price_per_100ml_list": "2666.67"
             }
           },
           "expected_filtered_stock": {

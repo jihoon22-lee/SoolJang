@@ -8,9 +8,6 @@
 잡히지 않는다.
 """
 
-import uuid
-from typing import Any
-
 from fastapi.testclient import TestClient
 
 
@@ -34,7 +31,7 @@ def test_등록부터_동기화까지_한_여정(api_client: TestClient, prefix:
             "name": "여정 위스키 12년",
             "category_id": category_id,
             "abv": "43.0",
-            "personal_rating": "4.5",
+            "personal_rating": 8,
             "skus": [{"volume_ml": 700, "barcode": barcode}],
         },
     )
@@ -95,7 +92,8 @@ def test_등록부터_동기화까지_한_여정(api_client: TestClient, prefix:
         json={
             "bottle_id": bottle_id,
             "tasted_on": "2026-03-05",
-            "rating": "5.0",
+            "rating": 9,
+            "flavor_tags": ["바닐라", "스모키"],
             "note": "여정 테스트",
         },
     )
@@ -139,54 +137,21 @@ def test_등록부터_동기화까지_한_여정(api_client: TestClient, prefix:
     listed = client.get(f"{prefix}/saved-views").json()
     assert any(v["name"] == "여정 뷰" for v in listed)
 
-    # 10) 오프라인에서 같은 제품을 하나 더 산 것처럼 outbox 배치를 보내고, 델타 풀로
-    #     확인한다 — 온라인 REST 로 만든 데이터와 오프라인 배치로 만든 데이터가
-    #     같은 통계·피벗 파이프라인에 함께 잡혀야 한다.
-    offline_purchase_id = uuid.uuid4()
-    offline_bottle_id = uuid.uuid4()
-    batch = client.post(
-        f"{prefix}/sync/batch",
-        json={
-            "expected_user_id": client.get(f"{prefix}/auth/me").json()["id"],
-            "operations": [
-                _sync_op(
-                    entity="purchase",
-                    op="create",
-                    entity_id=offline_purchase_id,
-                    fields={
-                        "sku_id": sku_id,
-                        "quantity": 1,
-                        "vendor_id": vendor_a_id,
-                        "purchased_on": "2026-03-10",
-                        "unit_list_price": "100000",
-                        "unit_paid_price": "80000",
-                        "bottle_ids": [str(offline_bottle_id)],
-                    },
-                ),
-            ],
-        },
+    # 10) 위시리스트 추가 → 구매 전환 + 향미 프로필·캘린더 확인 (v2.0)
+    wish = client.post(
+        f"{prefix}/wishlist",
+        json={"name": "위시 버번", "target_price": "90000", "priority": 2},
     )
-    assert batch.status_code == 200, batch.text
-    assert batch.json()["results"][0]["status"] == "applied"
+    assert wish.status_code == 201, wish.text
+    converted = client.post(
+        f"{prefix}/wishlist/{wish.json()['id']}/convert",
+        json={"volume_ml": 750, "quantity": 1, "unit_paid_price": "80000"},
+    )
+    assert converted.status_code == 200, converted.text
 
-    pulled = client.get(
-        f"{prefix}/sync", params={"expected_user_id": client.get(f"{prefix}/auth/me").json()["id"]}
-    ).json()
-    assert any(p["id"] == str(offline_purchase_id) for p in pulled["changes"]["purchase"])
-
-    summary_after_offline = client.get(f"{prefix}/stats/summary").json()
-    assert summary_after_offline["purchased_count"] >= 4
-
-
-def _sync_op(
-    *, entity: str, op: str, entity_id: uuid.UUID, fields: dict[str, Any]
-) -> dict[str, Any]:
-    return {
-        "idempotency_key": str(entity_id),
-        "entity": entity,
-        "op": op,
-        "entity_id": str(entity_id),
-        "action": None,
-        "base_updated_at": None,
-        "fields": fields,
-    }
+    summary_after = client.get(f"{prefix}/stats/summary").json()
+    assert summary_after["purchased_count"] >= 4
+    flavors = client.get(f"{prefix}/stats/flavors").json()
+    assert any(item["tag"] == "바닐라" for item in flavors["top_flavors"])
+    cal = client.get(f"{prefix}/tastings/calendar", params={"month": "2026-03"}).json()
+    assert any(day["date"] == "2026-03-05" and day["count"] >= 1 for day in cal)

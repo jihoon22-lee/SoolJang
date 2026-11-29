@@ -21,8 +21,14 @@ def test_resolve_flavor_group_maps_major_categories() -> None:
 
 
 def test_opened_shelf_life_advice_varies_by_category() -> None:
-    assert opened_shelf_life_advice(category_path=["와인", "레드와인"], days_open=8).level == "drink_soon"  # type: ignore[union-attr]
-    assert opened_shelf_life_advice(category_path=["와인", "주정강화와인", "포트와인"], days_open=10).level == "fresh"  # type: ignore[union-attr]
-    assert opened_shelf_life_advice(category_path=["사케"], days_open=20).level == "watch"  # type: ignore[union-attr]
-    assert opened_shelf_life_advice(category_path=["위스키"], days_open=200, remaining_ratio=0.2).level == "watch"  # type: ignore[union-attr]
+    wine = opened_shelf_life_advice(category_path=["와인", "레드와인"], days_open=8)
+    assert wine is not None and wine.level == "drink_soon"
+    port = opened_shelf_life_advice(
+        category_path=["와인", "주정강화와인", "포트와인"], days_open=10
+    )
+    assert port is not None and port.level == "fresh"
+    sake = opened_shelf_life_advice(category_path=["사케"], days_open=20)
+    assert sake is not None and sake.level == "watch"
+    whisky = opened_shelf_life_advice(category_path=["위스키"], days_open=200, remaining_ratio=0.2)
+    assert whisky is not None and whisky.level == "watch"
     assert opened_shelf_life_advice(category_path=["위스키"], days_open=None) is None

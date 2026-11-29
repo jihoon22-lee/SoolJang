@@ -18,7 +18,10 @@ from sooljang.logging_config import (
 
 
 def test_scrub_text_redacts_api_keys_and_session_cookies() -> None:
-    sample = "err sk-1234567890abcdef123456 sooljang_session=secretval Bearer abcdef1234567890"
+    sample = (
+        "err sk-1234567890abcdef123456 sooljang_session=secretval "  # scan-secrets-allow
+        "Bearer abcdef1234567890"
+    )
     cleaned = scrub_text(sample)
     assert "sk-1234567890" not in cleaned
     assert "secretval" not in cleaned

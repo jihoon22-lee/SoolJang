@@ -191,9 +191,9 @@ async def test_abv_outside_range_is_rejected(
         await session.flush()
 
 
-@pytest.mark.parametrize("rating", [Decimal("0"), Decimal("6.5")])
-async def test_personal_rating_outside_six_point_scale_is_rejected(
-    session: AsyncSession, user_id: uuid.UUID, rating: Decimal
+@pytest.mark.parametrize("rating", [-1, 11])
+async def test_personal_rating_outside_ten_point_scale_is_rejected(
+    session: AsyncSession, user_id: uuid.UUID, rating: int
 ) -> None:
     session.add(
         Product(user_id=user_id, name="평점 밖", normalized_name="평점 밖", personal_rating=rating)

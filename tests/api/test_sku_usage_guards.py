@@ -11,7 +11,6 @@ from sooljang.infrastructure.database.models import Product, Purchase, Sku, Tast
 from sooljang.infrastructure.database.session import get_session_factory
 from tests.api.tasting_helpers import remove_tasting_record
 from tests.api.test_purchases import _post, _product_with_sku
-from tests.api.test_sync import _batch, _op, _pull
 
 
 def _attach_reference(client: TestClient, prefix: str, sku_id: str, reference: str) -> str:
@@ -23,17 +22,17 @@ def _attach_reference(client: TestClient, prefix: str, sku_id: str, reference: s
         row = _post(
             client,
             f"{prefix}/tastings",
-            {"sku_id": sku_id, "tasted_on": "2026-10-01", "rating": "4"},
+            {"sku_id": sku_id, "tasted_on": "2026-10-01", "rating": 7},
         )
         if reference == "deleted_tasting":
-            assert remove_tasting_record(client, prefix, row["id"]).status_code == 200
+            assert remove_tasting_record(client, prefix, row["id"]).status_code == 204
     return row["id"]
 
 
 @pytest.mark.parametrize(
     "reference", ["purchase", "deleted_purchase", "tasting", "deleted_tasting"]
 )
-def test_used_sku_volume_and_delete_are_rejected_online_and_in_sync(
+def test_used_sku_volume_and_delete_are_rejected(
     api_client: TestClient, prefix: str, reference: str
 ) -> None:
     product, sku_id = _product_with_sku(api_client, prefix)
@@ -42,23 +41,6 @@ def test_used_sku_volume_and_delete_are_rejected_online_and_in_sync(
     changed = api_client.patch(f"{prefix}/skus/{sku_id}", json={"volume_ml": 1000})
     assert changed.status_code == 409, changed.text
     assert api_client.delete(f"{prefix}/skus/{sku_id}").status_code == 409
-    for operation, fields in [("update", {"volume_ml": 1000}), ("delete", {})]:
-        result = _batch(
-            api_client,
-            prefix,
-            [
-                _op(
-                    entity="sku",
-                    op=operation,
-                    entity_id=uuid.UUID(sku_id),
-                    idempotency_key=uuid.uuid4(),
-                    fields=fields,
-                )
-            ],
-        )
-        assert result["stopped"] is True
-        assert result["results"][0]["status"] == "failed"
-        assert "구매·시음" in result["results"][0]["detail"]
     assert api_client.get(f"{prefix}/products/{product['id']}").json() == before
 
     async def preserved() -> None:
@@ -82,20 +64,6 @@ def test_used_sku_accepts_metadata_and_unchanged_volume(
         json={"volume_ml": 700, "barcode": "2001234567890", "package_note": "상자"},
     )
     assert response.status_code == 200, response.text
-    result = _batch(
-        api_client,
-        prefix,
-        [
-            _op(
-                entity="sku",
-                op="update",
-                entity_id=uuid.UUID(sku_id),
-                fields={"volume_ml": 700, "package_note": "수정 상자"},
-            )
-        ],
-    )
-    assert result["results"][0]["status"] == "applied"
-    assert result["results"][0]["snapshot"]["package_note"] == "수정 상자"
 
 
 def test_unused_sku_can_change_volume_and_be_deleted_idempotently(
@@ -108,28 +76,11 @@ def test_unused_sku_can_change_volume_and_be_deleted_idempotently(
     assert api_client.get(f"{prefix}/products/{product['id']}").json()["skus"] == []
 
 
-def test_clean_tombstone_is_reused_only_by_explicit_online_create(
-    api_client: TestClient, prefix: str
-) -> None:
+def test_clean_tombstone_is_reused_by_explicit_create(api_client: TestClient, prefix: str) -> None:
     product, sku_id = _product_with_sku(api_client, prefix)
     assert api_client.delete(f"{prefix}/skus/{sku_id}").status_code == 204
-    rejected_id = uuid.uuid4()
-    synced = _batch(
-        api_client,
-        prefix,
-        [
-            _op(
-                entity="sku",
-                op="create",
-                entity_id=rejected_id,
-                fields={"product_id": product["id"], "volume_ml": 700},
-            )
-        ],
-    )
-    assert synced["results"][0]["status"] == "failed"
     restored = _post(api_client, f"{prefix}/products/{product['id']}/skus", {"volume_ml": 700})
     assert restored["id"] == sku_id
-    assert all(row["id"] != str(rejected_id) for row in _pull(api_client, prefix)["changes"]["sku"])
     assert (
         api_client.post(
             f"{prefix}/products/{product['id']}/skus", json={"volume_ml": 700}
@@ -197,7 +148,7 @@ def test_deleted_parent_blocks_reuse_and_hides_orphans_without_changing_original
     assert api_client.get(f"{prefix}/bottles/{bottle_id}").status_code == 404
     assert api_client.get(f"{prefix}/bottles").json() == []
     assert api_client.get(f"{prefix}/purchases").json() == []
-    assert api_client.get(f"{prefix}/tastings").json() == []
+    assert api_client.get(f"{prefix}/tastings").json()["items"] == []
     assert api_client.get(f"{prefix}/tastings/summary").json()["session_count"] == 0
 
     async def originals_remain() -> None:

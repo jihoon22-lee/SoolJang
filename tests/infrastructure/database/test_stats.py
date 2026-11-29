@@ -39,7 +39,7 @@ async def _add_product(
     name: str,
     category_id: uuid.UUID | None = None,
     abv: str | None = None,
-    personal_rating: str | None = None,
+    personal_rating: int | str | None = None,
     volume_ml: int = 700,
     quantity: int = 1,
     unit_list_price: str | None = None,
@@ -114,29 +114,27 @@ async def test_rankings_order_by_expected_basis(session: AsyncSession, user_id: 
 
     rankings = await get_rankings(session, user_id=user_id, limit=10)
 
-    # 실구매 기준: "쌈"(95000)이 "비쌈"(90000)보다 위에 온다.
+    # v2.0 실구매가 기준: "쌈"(95000)이 "비쌈"(90000)보다 위에 온다.
     assert [e.product_name for e in rankings.by_bottle_price] == ["쌈", "비쌈"]
     assert [e.product_name for e in rankings.by_total_spend] == ["쌈", "비쌈"]
-    # 정가 기준: "비쌈"(100000)이 "쌈"(50000)보다 위에 온다.
-    assert [e.product_name for e in rankings.by_price_per_100ml] == ["비쌈", "쌈"]
+    assert [e.product_name for e in rankings.by_price_per_100ml] == ["쌈", "비쌈"]
 
 
 async def test_rankings_leave_zero_priced_products_out_of_price_rankings(
     session: AsyncSession, user_id: uuid.UUID
 ) -> None:
-    """가격 공란(0원) 제품은 가격 순위에서 빠지고, 없는 평점은 평점 순위에서 빠진다.
-
-    합계·평단가에는 여전히 0원으로 포함한다(v1.7.1 정책). 순위만 비교 기준이 없는 값을 뺀다.
-    """
+    """가격 미기록·0원 제품은 가격 순위에서 빠지고, 없는 평점은 평점 순위에서 빠진다."""
     await _add_product(session, user_id, name="선물", quantity=1)
-    await _add_product(session, user_id, name="평점만", personal_rating="5.0", quantity=1)
-    await _add_product(session, user_id, name="산 술", quantity=1, unit_list_price="10000")
+    await _add_product(session, user_id, name="평점만", personal_rating=8, quantity=1)
+    await _add_product(
+        session, user_id, name="산 술", quantity=1, unit_list_price="10000", unit_paid_price="10000"
+    )
 
     rankings = await get_rankings(session, user_id=user_id, limit=10)
 
     assert [e.product_name for e in rankings.by_price_per_100ml] == ["산 술"]
-    assert rankings.by_bottle_price == []
-    assert rankings.by_total_spend == []
+    assert [e.product_name for e in rankings.by_bottle_price] == ["산 술"]
+    assert [e.product_name for e in rankings.by_total_spend] == ["산 술"]
     assert [e.product_name for e in rankings.by_personal_rating] == ["평점만"]
 
 
@@ -145,7 +143,14 @@ async def test_rankings_tie_break_by_id_is_stable(
 ) -> None:
     """같은 값이면 새로고침마다 순서가 바뀌지 않도록 id 로 순서를 고정한다."""
     ids = [
-        await _add_product(session, user_id, name=f"동점{i}", quantity=1, unit_list_price="10000")
+        await _add_product(
+            session,
+            user_id,
+            name=f"동점{i}",
+            quantity=1,
+            unit_list_price="10000",
+            unit_paid_price="10000",
+        )
         for i in range(3)
     ]
 
@@ -249,7 +254,7 @@ async def test_category_rollup_totals_and_averages(
     [beer_stat] = await get_category_rollup(session, user_id=user_id)
 
     assert beer_stat.bottle_count == 3
-    assert beer_stat.total_spend == Decimal("10000.00")  # 정가 총액: 3000*2 + 4000
+    assert beer_stat.total_spend == Decimal("9400.00")  # 실구매 총액: 2700*2 + 4000
     assert beer_stat.avg_abv == Decimal("6.0000")  # (5.0 + 7.0) / 2, 제품 단위 단순 평균
     assert beer_stat.avg_rating == Decimal("4.5000")
 
@@ -297,12 +302,10 @@ async def test_summary_matches_manual_totals(session: AsyncSession, user_id: uui
     assert summary.unopened_count == 1
     assert summary.opened_count == 1
     assert summary.total_volume_ml == 2 * 750 + 500
-    assert summary.list_total == Decimal("40000.00")  # 가격 없는 구매 건은 금액 집계에서 제외
+    assert summary.list_total == Decimal("40000.00")  # 가격 미기록(NULL)은 모수에서 제외(v2.0)
     assert summary.paid_total == Decimal("36000.00")
-    # 평균의 분모는 전체 병수(3)다 — 가격이 없는 선물 병도 "컬렉션 전체 평균"에는 들어간다.
-    # 제품별 지표(`ProductMetricsOut.avg_list_price`)의 분모(가격 있는 병수)와는 다른 기준이다.
-    assert summary.avg_list_price == Decimal("13333.33")
-    assert summary.avg_paid_price == Decimal("12000.00")
+    assert summary.avg_list_price == Decimal("20000.00")
+    assert summary.avg_paid_price == Decimal("18000.00")
     assert summary.vendor_count == 2
 
 

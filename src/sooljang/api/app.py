@@ -1,12 +1,16 @@
-"""FastAPI 애플리케이션 팩토리."""
+"""FastAPI 애플리케이션 팩토리 (v2.0)."""
+
+from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import SQLAlchemyError
 
 from sooljang import __version__
 from sooljang.api.deps import active_session
@@ -17,28 +21,28 @@ from sooljang.api.routes import (
     auth,
     barcodes,
     categories,
-    collection_management,
-    discovery,
-    external_sources,
     health,
-    interest_purchase,
-    interests,
     legacy_import,
-    llm_settings,
-    ocr,
-    price_watch,
+    producers,
     products,
-    provider_connections,
     purchases,
+    quality,
     saved_views,
     stats,
-    sync,
+    storage_locations,
+    tags,
     tastings,
+    wishlist,
 )
+from sooljang.application.auth import purge_expired_sessions
 from sooljang.config import Settings, get_settings
+from sooljang.infrastructure.database.session import get_session_factory
 from sooljang.logging_config import configure_logging, request_logging_middleware
 
 API_PREFIX = "/api/v1"
+SESSION_PURGE_INTERVAL_SECONDS = 6 * 3600
+
+logger = logging.getLogger(__name__)
 
 #: 모든 엔드포인트 공통 에러 응답. OpenAPI 에 한 번만 기술한다.
 _COMMON_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -52,35 +56,46 @@ _COMMON_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
+async def _session_purge_loop() -> None:
+    """만료된 세션을 주기적으로 정리한다."""
+    while True:
+        try:
+            await asyncio.sleep(SESSION_PURGE_INTERVAL_SECONDS)
+            async with get_session_factory().begin() as session:
+                purged = await purge_expired_sessions(session)
+                if purged:
+                    logger.info("만료 세션 정리 완료: %d건", purged)
+        except asyncio.CancelledError:
+            raise
+        except (SQLAlchemyError, OSError) as error:
+            logger.warning("만료 세션 정리 생략: %s", type(error).__name__)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """애플리케이션을 조립한다. 테스트가 설정을 주입할 수 있도록 인자를 받는다."""
     settings = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        from sooljang.application.price_watch_worker import worker_loop
-
-        worker_status: dict[str, Any] = {"state": "disabled", "last_tick_at": None}
-        application.state.price_watch_worker = worker_status
-        task: asyncio.Task[None] | None = None
-        if settings.price_watch_worker_enabled and settings.environment != "test":
-            worker_status["state"] = "starting"
-            task = asyncio.create_task(worker_loop(settings, worker_status))
-        application.state.price_watch_task = task
+        purge_task: asyncio.Task[None] | None = None
+        if settings.environment != "test":
+            purge_task = asyncio.create_task(_session_purge_loop())
+        application.state.session_purge_task = purge_task
         try:
             yield
         finally:
-            if task is not None:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+            if purge_task is not None:
+                purge_task.cancel()
+                await asyncio.gather(purge_task, return_exceptions=True)
 
     app = FastAPI(
         lifespan=lifespan,
         title="술장 (SoolJang) API",
         description=(
-            "개인 주류 컬렉션 기록·관리·분석 API.\n\n"
-            "에러는 RFC 9457 Problem Details 형식이다. 파생 지표는 저장하지 않고 매번 "
-            "계산하며, 금액이 `null` 인 것은 0원이 아니라 가격 정보가 없다는 뜻이다."
+            "개인 주류 컬렉션 기록·관리·분석 API (v2.0).\n\n"
+            "에러는 RFC 9457 Problem Details 형식이다. 파생 지표는 저장하지 않고 매번 계산하며, "
+            "금액이 `null` 인 것은 가격 미기록(모수 제외), `0` 은 무료/선물(모수 포함)이다. "
+            "평점은 10점 정수 체계이며, 기본 100ml당 가격·가성비는 실구매가 기준이다."
         ),
         version=__version__,
         openapi_url=f"{API_PREFIX}/openapi.json",
@@ -90,7 +105,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     if settings.cors_origins:
-        # 운영에서는 단일 리버스 프록시로 같은 origin 을 쓰므로 비어 있다.
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(settings.cors_origins),
@@ -105,36 +119,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.environment != "test":
         configure_logging(json_logs=settings.use_json_logs, debug=settings.debug)
 
-    # `/health` 와 `/auth` 만 인증 없이 접근한다. 나머지는 **라우터 단위로** 인증을 걸어,
-    # 새 라우터를 추가할 때 인증을 빠뜨려 조용히 공개 엔드포인트가 되는 일을 막는다.
+    # `/health` 와 `/auth` 만 인증 없이 접근한다.
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(auth.router, prefix=API_PREFIX)
 
     protected = Depends(active_session)
     for router in (
-        discovery.router,
-        interests.router,
-        price_watch.router,
-        provider_connections.router,
-        interest_purchase.router,
         categories.router,
-        collection_management.router,
         products.router,
         products.skus_router,
         purchases.vendors_router,
         purchases.purchases_router,
-        legacy_import.router,
         tastings.bottles_router,
         tastings.tastings_router,
         stats.router,
-        sync.router,
         barcodes.router,
         attachments.router,
-        llm_settings.router,
-        ocr.router,
+        legacy_import.router,
         saved_views.router,
-        external_sources.router,
-        external_sources.lookup_router,
+        tags.router,
+        storage_locations.router,
+        producers.router,
+        wishlist.router,
+        quality.router,
     ):
         app.include_router(router, prefix=API_PREFIX, dependencies=[protected])
     return app

@@ -211,26 +211,26 @@ async def test_mixed_volume_parity(session: AsyncSession, user_id: uuid.UUID) ->
 
 
 async def test_gift_purchase_parity(session: AsyncSession, user_id: uuid.UUID) -> None:
-    """가격 공란은 0원으로 포함하고 평균 분모에도 병수를 포함한다."""
+    """v2.0: 가격 NULL 은 미기록으로 모수에서 제외한다(0원만 무료/선물로 포함)."""
     row = await _compare(
         session,
         user_id,
-        name="선물 포함",
+        name="미기록 포함",
         lots=[(2, 900, None, None), (1, 900, "30000", "30000")],
         bottle_statuses=[BottleStatus.FINISHED, BottleStatus.FINISHED, BottleStatus.UNOPENED],
     )
 
     assert row.purchased_count == 3
-    assert row.priced_quantity == 3
+    assert row.priced_quantity == 1
 
 
 async def test_all_gift_parity_returns_zero(session: AsyncSession, user_id: uuid.UUID) -> None:
-    """선물만 있는 제품은 가격과 원가가 0원이다."""
+    """v2.0: 모든 구매가 명시적 0원(선물)일 때만 평균·100ml당 가격이 0원이다."""
     row = await _compare(
         session,
         user_id,
         name="전부 선물",
-        lots=[(2, 900, None, None)],
+        lots=[(2, 900, "0", "0")],
         bottle_statuses=[BottleStatus.UNOPENED, BottleStatus.UNOPENED],
     )
 
@@ -240,6 +240,7 @@ async def test_all_gift_parity_returns_zero(session: AsyncSession, user_id: uuid
 
 
 async def test_list_price_only_parity(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """v2.0: 실구매가가 NULL 이면 평균 실구매가와 할인율은 None(미기록)이다."""
     row = await _compare(
         session,
         user_id,
@@ -248,12 +249,12 @@ async def test_list_price_only_parity(session: AsyncSession, user_id: uuid.UUID)
         bottle_statuses=[BottleStatus.UNOPENED],
     )
 
-    assert row.avg_paid_price == Decimal(0)
-    assert row.discount_rate == Decimal(1)
+    assert row.avg_paid_price is None
+    assert row.discount_rate is None
 
 
 async def test_partial_price_discount_parity(session: AsyncSession, user_id: uuid.UUID) -> None:
-    """포인트 구매의 실구매가 공란도 0원으로 할인율에 포함한다."""
+    """v2.0: 실구매가 NULL 인 구매는 할인율 모수에서 제외한다(0원만 무료로 포함)."""
     row = await _compare(
         session,
         user_id,
@@ -262,7 +263,7 @@ async def test_partial_price_discount_parity(session: AsyncSession, user_id: uui
         bottle_statuses=[BottleStatus.UNOPENED, BottleStatus.UNOPENED],
     )
 
-    assert Decimal(str(row.discount_rate)).quantize(Decimal("0.0001")) == Decimal("0.6000")
+    assert Decimal(str(row.discount_rate)).quantize(Decimal("0.0001")) == Decimal("0.2000")
 
 
 async def test_disposed_bottles_are_not_stock_parity(

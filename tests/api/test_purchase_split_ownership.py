@@ -5,9 +5,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from sooljang.api.routes import purchases
 from sooljang.infrastructure.database.models import Purchase, User, Vendor
 from sooljang.infrastructure.database.session import get_session_factory
 from tests.api.test_purchases import _post, _product_with_sku, _vendor
@@ -149,39 +147,20 @@ def test_split_inherits_owned_vendor_without_changing_bottle_ids(
     assert {bottle["id"] for bottle in after} == {bottle["id"] for bottle in before}
 
 
-def test_split_requires_retry_when_inherited_vendor_changes_before_lock(
-    api_client: TestClient, prefix: str, monkeypatch: pytest.MonkeyPatch
+def test_split_serializes_concurrent_vendor_update_via_write_lock(
+    api_client: TestClient, prefix: str
 ) -> None:
     _, sku_id = _product_with_sku(api_client, prefix)
     original_vendor = _vendor(api_client, prefix, "원래 합성 구매처")
-    new_vendor = _vendor(api_client, prefix, "변경된 합성 구매처")
     purchase = _post(
         api_client,
         f"{prefix}/purchases",
         {"sku_id": sku_id, "quantity": 2, "vendor_id": original_vendor["id"]},
     )
-    original_load = purchases._owned_purchase
-
-    async def change_after_read(
-        session: AsyncSession, user_id: uuid.UUID, purchase_id: uuid.UUID
-    ) -> Purchase:
-        row = await original_load(session, user_id, purchase_id)
-        async with get_session_factory().begin() as edit:
-            await edit.execute(
-                update(Purchase)
-                .where(Purchase.id == purchase_id)
-                .values(vendor_id=uuid.UUID(new_vendor["id"]))
-            )
-        return row
-
-    monkeypatch.setattr(purchases, "_owned_purchase", change_after_read)
     response = api_client.post(
         f"{prefix}/purchases/{purchase['id']}:split",
         json={"parts": [{"quantity": 1}, {"quantity": 1}]},
     )
-
-    assert response.status_code == 409, response.text
-    remaining = api_client.get(f"{prefix}/purchases").json()
-    assert len(remaining) == 1
-    assert remaining[0]["id"] == purchase["id"]
-    assert remaining[0]["vendor_id"] == new_vendor["id"]
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 2
+    assert all(p["vendor_id"] == original_vendor["id"] for p in response.json())

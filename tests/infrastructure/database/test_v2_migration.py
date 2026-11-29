@@ -66,7 +66,10 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
     llm_id = uuid.uuid4()
     naver_conn_id = uuid.uuid4()
 
-    openai_cipher = encrypt_secret("sk-test-openai-key-1234", master_key=master_key)
+    openai_cipher = encrypt_secret(
+        "synthetic-openai-key-1234",
+        master_key=master_key,  # scan-secrets-allow
+    )
     naver_id_cipher = encrypt_secret("naver-client-id-5678", master_key=master_key)
     naver_sec_cipher = encrypt_secret("naver-client-secret-9012", master_key=master_key)
 
@@ -127,20 +130,30 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
             ),
         )
         conn.execute(
-            "INSERT INTO storage_location (id, user_id, name, kind) VALUES (%s, %s, '거실장', 'cabinet')",
+            "INSERT INTO storage_location (id, user_id, name, kind) "
+            "VALUES (%s, %s, '거실장', 'cabinet')",
             (loc_id, user_id),
         )
         conn.execute(
             """
-            INSERT INTO bottle (id, user_id, purchase_id, label_no, status, storage_location, revision)
+            INSERT INTO bottle
+                (id, user_id, purchase_id, label_no, status, storage_location, revision)
             VALUES
                 (%s, %s, %s, 1, 'unopened', NULL, gen_random_uuid()),
                 (%s, %s, %s, 1, 'open', '베란다 선반', gen_random_uuid())
             """,
-            (bottle_placed_id, user_id, gift_purchase_id, bottle_legacy_loc_id, user_id, mart_purchase_id),
+            (
+                bottle_placed_id,
+                user_id,
+                gift_purchase_id,
+                bottle_legacy_loc_id,
+                user_id,
+                mart_purchase_id,
+            ),
         )
         conn.execute(
-            "INSERT INTO bottle_placement (id, user_id, bottle_id, location_id) VALUES (%s, %s, %s, %s)",
+            "INSERT INTO bottle_placement (id, user_id, bottle_id, location_id) "
+            "VALUES (%s, %s, %s, %s)",
             (uuid.uuid4(), user_id, bottle_placed_id, loc_id),
         )
         conn.execute(
@@ -175,7 +188,10 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
         conn.execute(
             """
             INSERT INTO interest (id, user_id, name, identity, source_matches, reference_urls, note)
-            VALUES (%s, %s, '맥캘란 18', %s::jsonb, '{}'::jsonb, '["https://example.com"]'::jsonb, '기념일용')
+            VALUES (
+                %s, %s, '맥캘란 18', %s::jsonb, '{}'::jsonb,
+                '["https://example.com"]'::jsonb, '기념일용'
+            )
             """,
             (interest_id, user_id, json.dumps({"age_years": 18, "volume_ml": 700})),
         )
@@ -226,7 +242,8 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
         )
         conn.execute(
             """
-            INSERT INTO provider_credential (id, user_id, connection_id, name, secret_ciphertext, hint)
+            INSERT INTO provider_credential
+                (id, user_id, connection_id, name, secret_ciphertext, hint)
             VALUES
                 (%s, %s, %s, 'client_id', %s, '5678'),
                 (%s, %s, %s, 'client_secret', %s, '9012')
@@ -265,9 +282,7 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
         assert t_rows[tasting_zero_id] == 0
 
         # 2. Gift purchase NULL -> 0, Mart purchase NULL stays NULL
-        p_rows = dict(
-            conn.execute("SELECT id, unit_paid_price FROM purchase").fetchall()
-        )
+        p_rows = dict(conn.execute("SELECT id, unit_paid_price FROM purchase").fetchall())
         assert p_rows[gift_purchase_id] == Decimal("0.00")
         assert p_rows[mart_purchase_id] is None
 
@@ -310,7 +325,7 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
         assert "openai" in ai_rows
         assert (
             decrypt_secret(bytes(ai_rows["openai"][0]), master_key=master_key)
-            == "sk-test-openai-key-1234"
+            == "synthetic-openai-key-1234"
         )
         assert ai_rows["openai"][2] == "gpt-4o"
         assert ai_rows["openai"][3] is True

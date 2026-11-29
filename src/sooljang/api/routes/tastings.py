@@ -1,51 +1,38 @@
-"""병 상태 전이와 시음 세션 라우터.
+"""병 상태 전이·보관 위치·시음 노트 라우터 (v2.0)."""
 
-상태 전이를 `PATCH /bottles/{id}` 로 필드 갱신하게 두지 않고 `:open` 같은 동작
-엔드포인트로 노출한다. 상태·잔량·날짜가 서로 얽혀 있어 필드를 개별로 쓰게 하면 어긋난 조합이
-저장된다.
-"""
+from __future__ import annotations
 
 import datetime
 import uuid
+from decimal import Decimal
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, Query, status
+from sqlalchemy import func, select
 
 from sooljang.api.deps import SessionDep, UserDep
 from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
-from sooljang.api.pagination import Cursor, build_page
-from sooljang.api.schemas.attachments import AttachmentOut
-from sooljang.api.schemas.corrections import (
-    BottleCorrectionContext,
-    ContextualTasting,
-    ContextualTastingPage,
-    DeletedTasting,
-    DeletedTastingPage,
-    TastingCorrection,
-)
+from sooljang.api.pagination import Cursor
 from sooljang.api.schemas.tasting import (
+    BottleLocationUpdate,
     BottleOut,
-    BottleRevisionRequest,
+    DrinkableBottleOut,
     FinishBottleRequest,
     HandOverRequest,
     OpenBottleRequest,
     SetRemainingRequest,
+    ShelfLifeAdviceOut,
+    TastingCalendarDay,
     TastingCreate,
+    TastingOut,
+    TastingPageOut,
     TastingSummaryOut,
+    TastingUpdate,
+    TaxonomyOut,
 )
-from sooljang.api.schemas.tasting_lifecycle import TastingLifecycleRequest, TastingLifecycleResult
-from sooljang.application.bottle_commands import require_no_tasting, require_revision
-from sooljang.application.corrections import correct_tasting
-from sooljang.application.history import bottle_history
+from sooljang.application.history import bottle_history, log_event
+from sooljang.application.products import category_path_map, load_product
 from sooljang.application.skus import load_live_sku_for_write
-from sooljang.application.tasting_context import (
-    bottle_context,
-    contextual_tastings,
-    owned_tasting,
-    recently_deleted_tastings,
-)
-from sooljang.application.tasting_lifecycle import change_tasting_visibility
 from sooljang.application.tastings import (
     BottleTransitionError,
     InsufficientRemainingError,
@@ -64,10 +51,41 @@ from sooljang.application.tastings import (
     unopen_bottle,
 )
 from sooljang.application.write_locks import lock_user_writes
-from sooljang.infrastructure.database.models import Bottle, BottleStatus, Purchase
+from sooljang.clock import local_today, utc_now
+from sooljang.domain.flavor_taxonomy import (
+    FLAVOR_TAXONOMY,
+    SENSORY_AXES,
+    opened_shelf_life_advice,
+)
+from sooljang.infrastructure.database.models import (
+    Bottle,
+    BottleStatus,
+    Product,
+    Purchase,
+    Sku,
+    StorageLocation,
+    TastingSession,
+    Vendor,
+)
 
 bottles_router = APIRouter(prefix="/bottles", tags=["bottles"])
 tastings_router = APIRouter(prefix="/tastings", tags=["tastings"])
+
+
+def _bottle_out(record: Bottle) -> BottleOut:
+    loc = record.storage_location
+    return BottleOut(
+        id=record.id,
+        purchase_id=record.purchase_id,
+        label_no=record.label_no,
+        status=record.status,
+        opened_on=record.opened_on,
+        finished_on=record.finished_on,
+        remaining_ml=record.remaining_ml,
+        storage_location_id=record.storage_location_id,
+        storage_location_name=loc.name if loc and loc.deleted_at is None else None,
+        note=record.note,
+    )
 
 
 async def _get_bottle(
@@ -82,37 +100,141 @@ async def _get_bottle(
     return record
 
 
+@bottles_router.get(
+    "/drinkable", response_model=list[DrinkableBottleOut], summary="마실 수 있는 병 목록"
+)
+async def list_drinkable_bottles(
+    session: SessionDep,
+    user_id: UserDep,
+    status_filter: Annotated[BottleStatus | None, Query(alias="status")] = None,
+) -> list[DrinkableBottleOut]:
+    """홈 열린 병 · 빠른 시음 · AI 소믈리에용 보유 병 목록(사진·잔량·음용 참고 배지 포함)."""
+    stmt = (
+        select(Bottle, Purchase, Sku, Product, Vendor, StorageLocation)
+        .join(Purchase, Purchase.id == Bottle.purchase_id)
+        .join(Sku, Sku.id == Purchase.sku_id)
+        .join(Product, Product.id == Sku.product_id)
+        .outerjoin(
+            Vendor,
+            (Vendor.id == Purchase.vendor_id) & (Vendor.deleted_at.is_(None)),
+        )
+        .outerjoin(
+            StorageLocation,
+            (StorageLocation.id == Bottle.storage_location_id)
+            & (StorageLocation.deleted_at.is_(None)),
+        )
+        .where(
+            Bottle.user_id == user_id,
+            Bottle.deleted_at.is_(None),
+            Purchase.deleted_at.is_(None),
+            Sku.deleted_at.is_(None),
+            Product.deleted_at.is_(None),
+            Bottle.status.in_(
+                [status_filter] if status_filter else [BottleStatus.OPEN, BottleStatus.UNOPENED]
+            ),
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    cat_paths = await category_path_map(session, user_id)
+    today = local_today()
+    items: list[DrinkableBottleOut] = []
+    for bottle, purchase, sku, product, vendor, loc in rows:
+        path = cat_paths.get(product.category_id, []) if product.category_id else []
+        days_open = (
+            (today - bottle.opened_on).days
+            if bottle.status == BottleStatus.OPEN and bottle.opened_on is not None
+            else None
+        )
+        ratio = (
+            bottle.remaining_ml / sku.volume_ml
+            if bottle.remaining_ml is not None and sku.volume_ml > 0
+            else None
+        )
+        advice = (
+            opened_shelf_life_advice(category_path=path, days_open=days_open, remaining_ratio=ratio)
+            if bottle.status == BottleStatus.OPEN
+            else None
+        )
+        items.append(
+            DrinkableBottleOut(
+                id=bottle.id,
+                purchase_id=bottle.purchase_id,
+                label_no=bottle.label_no,
+                status=bottle.status,
+                opened_on=bottle.opened_on,
+                finished_on=bottle.finished_on,
+                remaining_ml=bottle.remaining_ml,
+                storage_location_id=bottle.storage_location_id,
+                storage_location_name=loc.name if loc else None,
+                note=bottle.note,
+                product_id=product.id,
+                product_name=product.name,
+                sku_id=sku.id,
+                volume_ml=sku.volume_ml,
+                category_path=path,
+                cover_attachment_id=product.cover_attachment_id,
+                vintage=product.vintage,
+                age_years=product.age_years,
+                abv=product.abv,
+                purchased_on=purchase.purchased_on,
+                vendor_name=vendor.name if vendor else None,
+                days_open=days_open,
+                shelf_life_advice=(
+                    ShelfLifeAdviceOut(
+                        level=advice.level,
+                        label=advice.label,
+                        reference_days=advice.reference_days,
+                    )
+                    if advice
+                    else None
+                ),
+            )
+        )
+    # 열린 병(최근 개봉순) → 미개봉(오래된 구매순)
+    items.sort(
+        key=lambda item: (
+            0 if item.status == BottleStatus.OPEN else 1,
+            -(item.opened_on.toordinal() if item.opened_on else 0)
+            if item.status == BottleStatus.OPEN
+            else (item.purchased_on.toordinal() if item.purchased_on else 9_999_999),
+            item.product_name,
+            item.label_no,
+        )
+    )
+    return items
+
+
 @bottles_router.get("", response_model=list[BottleOut], summary="병 목록")
 async def list_bottles(
     session: SessionDep,
     user_id: UserDep,
     bottle_status: Annotated[BottleStatus | None, Query(alias="status")] = None,
-    in_stock: Annotated[bool | None, Query(description="true 면 미개봉·개봉만")] = None,
+    in_stock: Annotated[bool | None, Query()] = None,
+    product_id: Annotated[uuid.UUID | None, Query()] = None,
+    storage_location_id: Annotated[uuid.UUID | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    offset: Annotated[int, Query(ge=0, description="이전 페이지까지 받은 개수")] = 0,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[BottleOut]:
-    """병 목록. 상태로 필터할 수 있다. 500병을 넘으면 offset 으로 이어 받는다."""
-    filters = [Bottle.user_id == user_id, Bottle.deleted_at.is_(None)]
+    stmt = live_bottles_query(user_id)
     if bottle_status is not None:
-        filters.append(Bottle.status == bottle_status)
+        stmt = stmt.where(Bottle.status == bottle_status)
     if in_stock is True:
-        filters.append(Bottle.status.in_([BottleStatus.UNOPENED, BottleStatus.OPEN]))
+        stmt = stmt.where(Bottle.status.in_([BottleStatus.UNOPENED, BottleStatus.OPEN]))
     elif in_stock is False:
-        filters.append(Bottle.status.not_in([BottleStatus.UNOPENED, BottleStatus.OPEN]))
-
+        stmt = stmt.where(Bottle.status.not_in([BottleStatus.UNOPENED, BottleStatus.OPEN]))
+    if product_id is not None:
+        stmt = stmt.where(Product.id == product_id)
+    if storage_location_id is not None:
+        stmt = stmt.where(Bottle.storage_location_id == storage_location_id)
     records = await session.scalars(
-        live_bottles_query(user_id)
-        .where(*filters)
-        .order_by(Bottle.created_at.desc(), Bottle.id.desc())
-        .offset(offset)
-        .limit(limit)
+        stmt.order_by(Bottle.created_at.desc(), Bottle.id.desc()).offset(offset).limit(limit)
     )
-    return [BottleOut.model_validate(record) for record in records]
+    return [_bottle_out(record) for record in records]
 
 
 @bottles_router.get("/{bottle_id}", response_model=BottleOut, summary="병 조회")
 async def get_bottle(session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID) -> BottleOut:
-    return BottleOut.model_validate(await _get_bottle(session, user_id, bottle_id))
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
 
 
 @bottles_router.post("/{bottle_id}:open", response_model=BottleOut, summary="개봉")
@@ -122,15 +244,13 @@ async def open_bottle_endpoint(
     record = await _get_bottle(session, user_id, bottle_id, for_update=True)
     try:
         await open_bottle(
-            session,
-            record,
-            opened_on=payload.opened_on,
-            remaining_ml=payload.remaining_ml,
+            session, record, opened_on=payload.opened_on, remaining_ml=payload.remaining_ml
         )
     except BottleTransitionError as error:
         raise ConflictError(str(error)) from error
-    await session.refresh(record)
-    return BottleOut.model_validate(record)
+    await session.commit()
+    session.expire(record)
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
 
 
 @bottles_router.post("/{bottle_id}:finish", response_model=BottleOut, summary="소진")
@@ -142,8 +262,9 @@ async def finish_bottle_endpoint(
         await finish_bottle(session, record, finished_on=payload.finished_on)
     except BottleTransitionError as error:
         raise ConflictError(str(error)) from error
-    await session.refresh(record)
-    return BottleOut.model_validate(record)
+    await session.commit()
+    session.expire(record)
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
 
 
 @bottles_router.post("/{bottle_id}:gift", response_model=BottleOut, summary="증여")
@@ -172,265 +293,232 @@ async def _hand_over(
         await hand_over_bottle(session, record, status=new_status, note=payload.note, on=payload.on)
     except BottleTransitionError as error:
         raise ConflictError(str(error)) from error
-    await session.refresh(record)
-    return BottleOut.model_validate(record)
+    await session.commit()
+    session.expire(record)
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
 
 
 @bottles_router.post("/{bottle_id}:reopen", response_model=BottleOut, summary="상태 되돌리기")
 async def reopen_bottle_endpoint(
-    session: SessionDep,
-    user_id: UserDep,
-    bottle_id: uuid.UUID,
-    payload: BottleRevisionRequest | None = None,
+    session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID
 ) -> BottleOut:
-    """잘못 누른 경우를 위한 되돌리기. 기록을 지우지 않고 상태만 개봉으로 바꾼다."""
     record = await _get_bottle(session, user_id, bottle_id, for_update=True)
-    guard = payload or BottleRevisionRequest()
-    await require_revision(session, record, **guard.model_dump())
     try:
         await reopen_bottle(session, record)
     except BottleTransitionError as error:
         raise ConflictError(str(error)) from error
-    await session.refresh(record)
-    return BottleOut.model_validate(record)
+    await session.commit()
+    session.expire(record)
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
 
 
 @bottles_router.post("/{bottle_id}:remaining", response_model=BottleOut, summary="잔량 조정")
 async def set_remaining_endpoint(
     session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID, payload: SetRemainingRequest
 ) -> BottleOut:
-    """개봉 병의 잔량을 직접 맞춘다. 0 이면 소진 처리한다."""
     record = await _get_bottle(session, user_id, bottle_id, for_update=True)
-    await require_revision(
-        session,
-        record,
-        expected_revision=payload.expected_revision,
-        expected_operation_id=payload.expected_operation_id,
-    )
     try:
         await set_remaining(session, record, remaining_ml=payload.remaining_ml, on=payload.on)
     except BottleTransitionError as error:
         raise ConflictError(str(error)) from error
-    await session.refresh(record)
-    return BottleOut.model_validate(record)
+    await session.commit()
+    session.expire(record)
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
 
 
 @bottles_router.post("/{bottle_id}:unopen", response_model=BottleOut, summary="개봉 취소")
 async def unopen_bottle_endpoint(
-    session: SessionDep,
-    user_id: UserDep,
-    bottle_id: uuid.UUID,
-    payload: BottleRevisionRequest | None = None,
+    session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID
 ) -> BottleOut:
-    """실수로 개봉을 누른 경우를 위한 되돌리기. 개봉 상태만 미개봉으로 되돌릴 수 있다."""
     record = await _get_bottle(session, user_id, bottle_id, for_update=True)
-    guard = payload or BottleRevisionRequest()
-    await require_revision(session, record, **guard.model_dump())
-    await require_no_tasting(session, record)
+    has_tasting = await session.scalar(
+        select(TastingSession.id)
+        .where(TastingSession.bottle_id == bottle_id, TastingSession.deleted_at.is_(None))
+        .limit(1)
+    )
+    if has_tasting is not None:
+        raise ConflictError("시음 기록이 있는 병은 미개봉으로 되돌릴 수 없습니다")
     try:
         await unopen_bottle(session, record)
     except BottleTransitionError as error:
         raise ConflictError(str(error)) from error
-    await session.refresh(record)
-    return BottleOut.model_validate(record)
+    await session.commit()
+    session.expire(record)
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
+
+
+@bottles_router.patch(
+    "/{bottle_id}/location", response_model=BottleOut, summary="병 보관 위치 이동"
+)
+async def move_bottle_location(
+    session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID, payload: BottleLocationUpdate
+) -> BottleOut:
+    record = await _get_bottle(session, user_id, bottle_id, for_update=True)
+    if payload.storage_location_id is not None:
+        loc = await session.scalar(
+            select(StorageLocation).where(
+                StorageLocation.id == payload.storage_location_id,
+                StorageLocation.user_id == user_id,
+                StorageLocation.deleted_at.is_(None),
+            )
+        )
+        if loc is None:
+            raise NotFoundError("보관 위치를 찾을 수 없습니다")
+    old_loc = record.storage_location_id
+    record.storage_location_id = payload.storage_location_id
+    if old_loc != payload.storage_location_id:
+        log_event(
+            session,
+            user_id=user_id,
+            entity="bottle",
+            entity_id=record.id,
+            action="move",
+            detail={
+                "from_location_id": old_loc,
+                "to_location_id": payload.storage_location_id,
+            },
+        )
+    await session.commit()
+    session.expire(record)
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
+
+
+@bottles_router.get(
+    "/{bottle_id}/tastings", response_model=list[TastingOut], summary="병별 시음 타임라인"
+)
+async def list_bottle_tastings(
+    session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID
+) -> list[TastingOut]:
+    await _get_bottle(session, user_id, bottle_id)
+    rows = await list_tastings(session, user_id=user_id, bottle_id=bottle_id, limit=200)
+    return await _enrich_tastings(session, user_id, rows)
 
 
 @bottles_router.get("/{bottle_id}/history", summary="병 변경 이력")
-async def bottle_history_endpoint(
+async def get_bottle_history(
     session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID
 ) -> list[dict[str, Any]]:
-    """상태 전이·잔량 조정·시음으로 인한 변화와 위치 이동을 최신순으로 합쳐 돌려준다."""
     await _get_bottle(session, user_id, bottle_id)
     return await bottle_history(session, user_id=user_id, bottle_id=bottle_id)
 
 
-@bottles_router.get(
-    "/{bottle_id}/tastings", response_model=list[ContextualTasting], summary="병의 시음 타임라인"
-)
-async def bottle_tastings(
-    session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID
-) -> list[ContextualTasting]:
-    await _get_bottle(session, user_id, bottle_id)
-    records = await list_tastings(session, user_id=user_id, bottle_id=bottle_id)
-    return [
-        ContextualTasting.model_validate(row)
-        for row in await contextual_tastings(session, user_id, records, bottle_id=bottle_id)
-    ]
+# --- 시음 세션 ---------------------------------------------------------------
 
 
-@bottles_router.get(
-    "/{bottle_id}/tastings/page",
-    response_model=ContextualTastingPage,
-    summary="병의 시음 내역 이어 보기",
+async def _enrich_tastings(
+    session: SessionDep, user_id: uuid.UUID, rows: list[TastingSession]
+) -> list[TastingOut]:
+    if not rows:
+        return []
+    product_ids = {r.product_id for r in rows}
+    sku_ids = {r.sku_id for r in rows if r.sku_id is not None}
+    bottle_ids = {r.bottle_id for r in rows if r.bottle_id is not None}
+
+    products = {
+        p.id: p for p in await session.scalars(select(Product).where(Product.id.in_(product_ids)))
+    }
+    skus = (
+        {s.id: s for s in await session.scalars(select(Sku).where(Sku.id.in_(sku_ids)))}
+        if sku_ids
+        else {}
+    )
+    bottles = (
+        {b.id: b for b in await session.scalars(select(Bottle).where(Bottle.id.in_(bottle_ids)))}
+        if bottle_ids
+        else {}
+    )
+    cat_paths = await category_path_map(session, user_id)
+
+    result: list[TastingOut] = []
+    for r in rows:
+        prod = products.get(r.product_id)
+        sku = skus.get(r.sku_id) if r.sku_id else None
+        bottle = bottles.get(r.bottle_id) if r.bottle_id else None
+        result.append(
+            TastingOut(
+                id=r.id,
+                product_id=r.product_id,
+                product_name=prod.name if prod else "",
+                category_path=(
+                    cat_paths.get(prod.category_id, []) if prod and prod.category_id else []
+                ),
+                cover_attachment_id=prod.cover_attachment_id if prod else None,
+                bottle_id=r.bottle_id,
+                bottle_label_no=bottle.label_no if bottle else None,
+                sku_id=r.sku_id,
+                volume_ml=sku.volume_ml if sku else None,
+                tasted_on=r.tasted_on,
+                poured_ml=r.poured_ml,
+                rating=r.rating,
+                nose=r.nose,
+                palate=r.palate,
+                finish=r.finish,
+                note=r.note,
+                flavor_tags=list(r.flavor_tags or []),
+                sensory_profile=r.sensory_profile,
+                photo_attachment_id=r.photo_attachment_id,
+                place=r.place,
+                companions=r.companions,
+                deleted_at=r.deleted_at,
+                created_at=r.created_at,
+                updated_at=r.updated_at,
+            )
+        )
+    return result
+
+
+@tastings_router.get("/taxonomy", response_model=TaxonomyOut, summary="주종별 향미·감각 기준")
+async def get_tasting_taxonomy() -> TaxonomyOut:
+    return TaxonomyOut(
+        flavors={k: list(v) for k, v in FLAVOR_TAXONOMY.items()},
+        sensory_axes=[{"key": k, "label": label} for k, label in SENSORY_AXES],
+    )
+
+
+@tastings_router.get(
+    "/calendar", response_model=list[TastingCalendarDay], summary="월별 음주 캘린더"
 )
-async def bottle_tastings_page(
+async def get_tasting_calendar(
     session: SessionDep,
     user_id: UserDep,
-    bottle_id: uuid.UUID,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    cursor: Annotated[str | None, Query(max_length=2048)] = None,
-) -> ContextualTastingPage:
-    await _get_bottle(session, user_id, bottle_id)
-    before = None
-    if cursor is not None:
-        decoded = Cursor.decode(cursor)
-        try:
-            if not isinstance(decoded.sort_value, str):
-                raise ValueError("날짜가 아닙니다")
-            before = (datetime.date.fromisoformat(decoded.sort_value), decoded.id)
-        except ValueError as error:
-            raise ValidationFailedError("시음 내역 cursor의 날짜를 해석할 수 없습니다") from error
-    records = await list_tastings(
-        session, user_id=user_id, bottle_id=bottle_id, limit=limit + 1, before=before
-    )
-    page = build_page(
-        records, limit=limit, sort_value_of=lambda row: row.tasted_on, id_of=lambda row: row.id
-    )
-    return ContextualTastingPage(
-        items=[
-            ContextualTasting.model_validate(row)
-            for row in await contextual_tastings(session, user_id, page.items, bottle_id=bottle_id)
-        ],
-        next_cursor=page.next_cursor,
-    )
-
-
-@tastings_router.post(
-    "", response_model=ContextualTasting, status_code=status.HTTP_201_CREATED, summary="시음 기록"
-)
-async def create_tasting(
-    session: SessionDep, user_id: UserDep, payload: TastingCreate
-) -> ContextualTasting:
-    """시음을 기록한다.
-
-    병을 지정하면 잔량을 차감하고, 미개봉 병이면 자동으로 개봉 처리한다. 마시기 시작한 것
-    자체가 개봉이므로 따로 버튼을 누르게 하면 잊어버린다.
-    """
-    await lock_user_writes(session, user_id)
-    bottle = None
-    sku_id = payload.sku_id
-
-    if payload.bottle_id is not None:
-        bottle = await _get_bottle(session, user_id, payload.bottle_id, for_update=True)
-        purchase = await session.get(Purchase, bottle.purchase_id)
-        if purchase is None:
-            raise NotFoundError("병에 연결된 구매 건을 찾을 수 없습니다")
-        sku_id = purchase.sku_id
-
-    if sku_id is None:
-        raise ValidationFailedError("bottle_id 또는 sku_id 중 하나는 있어야 합니다")
-    if bottle is None:
-        await load_live_sku_for_write(session, user_id=user_id, sku_id=sku_id)
-
-    try:
-        record = await record_tasting(
-            session,
-            user_id=user_id,
-            sku_id=sku_id,
-            bottle=bottle,
-            data=TastingInput(
-                tasted_on=payload.tasted_on,
-                poured_ml=payload.poured_ml,
-                rating=payload.rating,
-                nose=payload.nose,
-                palate=payload.palate,
-                finish=payload.finish,
-                note=payload.note,
-                place=payload.place,
-                companions=payload.companions,
-            ),
+    month: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$", description="YYYY-MM")],
+) -> list[TastingCalendarDay]:
+    year, mon = int(month[:4]), int(month[5:7])
+    start = datetime.date(year, mon, 1)
+    end = (
+        datetime.date(year + 1, 1, 1) if mon == 12 else datetime.date(year, mon + 1, 1)
+    ) - datetime.timedelta(days=1)
+    rows = (
+        await session.execute(
+            select(
+                TastingSession.tasted_on,
+                func.count(TastingSession.id),
+                func.coalesce(func.sum(TastingSession.poured_ml), 0),
+                func.avg(TastingSession.rating),
+            )
+            .where(
+                TastingSession.user_id == user_id,
+                TastingSession.deleted_at.is_(None),
+                TastingSession.tasted_on >= start,
+                TastingSession.tasted_on <= end,
+            )
+            .group_by(TastingSession.tasted_on)
+            .order_by(TastingSession.tasted_on.asc())
         )
-    except InsufficientRemainingError as error:
-        raise ConflictError(str(error)) from error
-    except InvalidRatingError as error:
-        raise ValidationFailedError(str(error)) from error
-    except BottleTransitionError as error:
-        raise ConflictError(str(error)) from error
-
-    await session.refresh(record)
-    return ContextualTasting.model_validate(
-        (await contextual_tastings(session, user_id, [record]))[0]
-    )
-
-
-@tastings_router.get("", response_model=list[ContextualTasting], summary="시음 타임라인")
-async def timeline(
-    session: SessionDep,
-    user_id: UserDep,
-    sku_id: Annotated[uuid.UUID | None, Query()] = None,
-    bottle_id: Annotated[uuid.UUID | None, Query()] = None,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-) -> list[ContextualTasting]:
-    records = await list_tastings(
-        session, user_id=user_id, sku_id=sku_id, bottle_id=bottle_id, limit=limit
-    )
+    ).all()
     return [
-        ContextualTasting.model_validate(row)
-        for row in await contextual_tastings(
-            session, user_id, records, sku_id=sku_id, bottle_id=bottle_id
+        TastingCalendarDay(
+            date=d,
+            count=int(cnt),
+            total_poured_ml=int(poured),
+            avg_rating=Decimal(str(avg)).quantize(Decimal("0.1")) if avg is not None else None,
         )
+        for d, cnt, poured, avg in rows
     ]
 
 
 @tastings_router.get("/summary", response_model=TastingSummaryOut, summary="시음 요약")
-async def summary(
-    session: SessionDep,
-    user_id: UserDep,
-    sku_id: Annotated[uuid.UUID | None, Query()] = None,
-    bottle_id: Annotated[uuid.UUID | None, Query()] = None,
-    product_id: Annotated[uuid.UUID | None, Query()] = None,
-    tasted_on_min: datetime.date | None = None,
-    tasted_on_max: datetime.date | None = None,
-) -> TastingSummaryOut:
-    """시음 요약. 기록이 없어도 404 가 아니라 0 과 null 을 반환한다(정상 상태)."""
-    result = await summarize_tastings(
-        session,
-        user_id=user_id,
-        sku_id=sku_id,
-        bottle_id=bottle_id,
-        product_id=product_id,
-        tasted_on_min=tasted_on_min,
-        tasted_on_max=tasted_on_max,
-    )
-    return TastingSummaryOut(
-        session_count=result.session_count,
-        rated_count=result.rated_count,
-        average_rating=result.average_rating,
-        first_rating=result.first_rating,
-        latest_rating=result.latest_rating,
-        rating_change=result.rating_change,
-        total_poured_ml=result.total_poured_ml,
-        first_tasted_on=result.first_tasted_on,
-        latest_tasted_on=result.latest_tasted_on,
-    )
-
-
-@tastings_router.delete(
-    "/{tasting_id}", response_model=TastingLifecycleResult, summary="시음 기록 삭제"
-)
-async def delete_tasting(
-    session: SessionDep,
-    user_id: UserDep,
-    tasting_id: uuid.UUID,
-    payload: TastingLifecycleRequest | None = None,
-) -> TastingLifecycleResult:
-    if payload is None:
-        raise ConflictError("앱을 업데이트하고 최신 기록을 확인한 뒤 삭제하세요")
-    return await change_tasting_visibility(session, user_id, tasting_id, payload)
-
-
-@tastings_router.post("/{tasting_id}:restore", response_model=TastingLifecycleResult)
-async def restore_tasting(
-    session: SessionDep,
-    user_id: UserDep,
-    tasting_id: uuid.UUID,
-    payload: TastingLifecycleRequest,
-) -> TastingLifecycleResult:
-    return await change_tasting_visibility(session, user_id, tasting_id, payload, restore=True)
-
-
-@tastings_router.get("/page", response_model=ContextualTastingPage)
-async def timeline_page(
+async def tasting_summary(
     session: SessionDep,
     user_id: UserDep,
     product_id: uuid.UUID | None = None,
@@ -438,19 +526,69 @@ async def timeline_page(
     bottle_id: uuid.UUID | None = None,
     tasted_on_min: datetime.date | None = None,
     tasted_on_max: datetime.date | None = None,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    cursor: Annotated[str | None, Query(max_length=2048)] = None,
-) -> ContextualTastingPage:
-    before = None
+) -> TastingSummaryOut:
+    summary = await summarize_tastings(
+        session,
+        user_id=user_id,
+        product_id=product_id,
+        sku_id=sku_id,
+        bottle_id=bottle_id,
+        tasted_on_min=tasted_on_min,
+        tasted_on_max=tasted_on_max,
+    )
+    return TastingSummaryOut(
+        session_count=summary.session_count,
+        rated_count=summary.rated_count,
+        average_rating=summary.average_rating,
+        first_rating=summary.first_rating,
+        latest_rating=summary.latest_rating,
+        rating_change=summary.rating_change,
+        total_poured_ml=summary.total_poured_ml,
+        first_tasted_on=summary.first_tasted_on,
+        latest_tasted_on=summary.latest_tasted_on,
+    )
+
+
+@tastings_router.get(
+    "/deleted", response_model=list[TastingOut], summary="최근 30일 삭제 시음 휴지통"
+)
+async def list_deleted_tastings(session: SessionDep, user_id: UserDep) -> list[TastingOut]:
+    cutoff = utc_now() - datetime.timedelta(days=30)
+    rows = list(
+        await session.scalars(
+            select(TastingSession)
+            .join(Product, Product.id == TastingSession.product_id)
+            .where(
+                TastingSession.user_id == user_id,
+                TastingSession.deleted_at.is_not(None),
+                TastingSession.deleted_at >= cutoff,
+                Product.deleted_at.is_(None),
+            )
+            .order_by(TastingSession.deleted_at.desc())
+            .limit(100)
+        )
+    )
+    return await _enrich_tastings(session, user_id, rows)
+
+
+@tastings_router.get("", response_model=TastingPageOut, summary="시음 타임라인 목록")
+async def get_tastings(
+    session: SessionDep,
+    user_id: UserDep,
+    product_id: uuid.UUID | None = None,
+    sku_id: uuid.UUID | None = None,
+    bottle_id: uuid.UUID | None = None,
+    tasted_on_min: datetime.date | None = None,
+    tasted_on_max: datetime.date | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    cursor: str | None = None,
+) -> TastingPageOut:
+    before: tuple[datetime.date, uuid.UUID] | None = None
     if cursor:
         decoded = Cursor.decode(cursor)
-        try:
-            if not isinstance(decoded.sort_value, str):
-                raise ValueError("날짜가 아닙니다")
+        if decoded is not None and isinstance(decoded.sort_value, str):
             before = (datetime.date.fromisoformat(decoded.sort_value), decoded.id)
-        except ValueError as error:
-            raise ValidationFailedError("시음 cursor의 날짜를 해석할 수 없습니다") from error
-    records = await list_tastings(
+    rows = await list_tastings(
         session,
         user_id=user_id,
         product_id=product_id,
@@ -461,112 +599,138 @@ async def timeline_page(
         limit=limit + 1,
         before=before,
     )
-    page = build_page(
-        records, limit=limit, sort_value_of=lambda row: row.tasted_on, id_of=lambda row: row.id
+    has_more = len(rows) > limit
+    visible = rows[:limit]
+    items = await _enrich_tastings(session, user_id, visible)
+    next_cursor = (
+        Cursor(sort_value=visible[-1].tasted_on.isoformat(), id=visible[-1].id).encode()
+        if has_more
+        else None
     )
-    return ContextualTastingPage(
-        items=[
-            ContextualTasting.model_validate(row)
-            for row in await contextual_tastings(
-                session,
-                user_id,
-                page.items,
-                product_id=product_id,
-                sku_id=sku_id,
-                bottle_id=bottle_id,
-                tasted_on_min=tasted_on_min,
-                tasted_on_max=tasted_on_max,
-            )
-        ],
-        next_cursor=page.next_cursor,
-    )
+    return TastingPageOut(items=items, next_cursor=next_cursor)
 
 
-@tastings_router.get(
-    "/deleted", response_model=DeletedTastingPage, summary="최근 삭제한 시음(복구 가능)"
+@tastings_router.post(
+    "", response_model=TastingOut, status_code=status.HTTP_201_CREATED, summary="시음 기록"
 )
-async def deleted_tastings(
-    session: SessionDep,
-    user_id: UserDep,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    cursor: Annotated[str | None, Query(max_length=2048)] = None,
-) -> DeletedTastingPage:
-    """30일 안에 지운 시음 중 복구할 수 있는 것. 복구는 `POST /tastings/{id}:restore`.
+async def create_tasting(
+    payload: TastingCreate, session: SessionDep, user_id: UserDep
+) -> TastingOut:
+    await lock_user_writes(session, user_id)
+    bottle: Bottle | None = None
+    sku_id = payload.sku_id
+    product_id = payload.product_id
 
-    한 쪽에 다 담지 못하면 `next_cursor` 로 이어 읽는다. 오래된 기록도 복구할 수 있어야 한다.
-    """
-    before = None
-    if cursor:
-        decoded = Cursor.decode(cursor)
-        try:
-            if not isinstance(decoded.sort_value, str):
-                raise ValueError("시각이 아닙니다")
-            before = (datetime.datetime.fromisoformat(decoded.sort_value), decoded.id)
-        except ValueError as error:
-            raise ValidationFailedError("삭제 기록 cursor의 시각을 해석할 수 없습니다") from error
-    rows = await recently_deleted_tastings(session, user_id, limit=limit + 1, before=before)
-    page = build_page(
-        rows, limit=limit, sort_value_of=lambda row: row["deleted_at"], id_of=lambda row: row["id"]
-    )
-    return DeletedTastingPage(
-        items=[DeletedTasting.model_validate(row) for row in page.items],
-        next_cursor=page.next_cursor,
-    )
+    if payload.bottle_id is not None:
+        bottle = await _get_bottle(session, user_id, payload.bottle_id, for_update=True)
+        purchase = await session.get(Purchase, bottle.purchase_id)
+        if purchase is None:
+            raise NotFoundError("병의 구매 정보를 찾을 수 없습니다")
+        sku_id = purchase.sku_id
+        sku = await session.get(Sku, sku_id)
+        if sku is None:
+            raise NotFoundError("병의 규격 정보를 찾을 수 없습니다")
+        product_id = sku.product_id
+    elif sku_id is not None:
+        sku = await load_live_sku_for_write(session, user_id=user_id, sku_id=sku_id)
+        product_id = sku.product_id
+    elif product_id is not None:
+        await load_product(session, user_id=user_id, product_id=product_id)
+    else:
+        raise ValidationFailedError("product_id, sku_id 또는 bottle_id 중 하나가 필요합니다")
 
-
-@tastings_router.get("/{tasting_id}", response_model=ContextualTasting)
-async def get_tasting(
-    session: SessionDep, user_id: UserDep, tasting_id: uuid.UUID
-) -> ContextualTasting:
-    record = await owned_tasting(session, user_id, tasting_id)
-    rows = await contextual_tastings(session, user_id, [record])
-    if not rows:
-        raise NotFoundError("시음 기록을 찾을 수 없습니다")
-    return ContextualTasting.model_validate(rows[0])
-
-
-@tastings_router.post("/{tasting_id}:correct", response_model=ContextualTasting)
-async def correct_tasting_endpoint(
-    session: SessionDep, user_id: UserDep, tasting_id: uuid.UUID, payload: TastingCorrection
-) -> ContextualTasting:
-    return await correct_tasting(session, user_id, tasting_id, payload)
-
-
-@tastings_router.get("/{tasting_id}/attachments", response_model=list[AttachmentOut])
-async def tasting_attachments(
-    session: SessionDep, user_id: UserDep, tasting_id: uuid.UUID, response: Response
-) -> list[AttachmentOut]:
-    from sooljang.infrastructure.database.models import Attachment
-
-    await owned_tasting(session, user_id, tasting_id)
-    response.headers["Cache-Control"] = "private, no-store"
-    response.headers["Vary"] = "Cookie"
-    rows = await session.scalars(
-        select(Attachment)
-        .where(
-            Attachment.user_id == user_id,
-            Attachment.tasting_session_id == tasting_id,
-            Attachment.deleted_at.is_(None),
+    assert product_id is not None
+    try:
+        record = await record_tasting(
+            session,
+            user_id=user_id,
+            product_id=product_id,
+            sku_id=sku_id,
+            bottle=bottle,
+            data=TastingInput(
+                tasted_on=payload.tasted_on,
+                poured_ml=payload.poured_ml,
+                rating=payload.rating,
+                nose=payload.nose,
+                palate=payload.palate,
+                finish=payload.finish,
+                note=payload.note,
+                flavor_tags=payload.flavor_tags,
+                sensory_profile=payload.sensory_profile,
+                place=payload.place,
+                companions=payload.companions,
+            ),
         )
-        .order_by(Attachment.created_at.desc(), Attachment.id)
+    except (BottleTransitionError, InsufficientRemainingError, InvalidRatingError) as error:
+        raise ConflictError(str(error)) from error
+    await session.commit()
+    enriched = await _enrich_tastings(session, user_id, [record])
+    return enriched[0]
+
+
+@tastings_router.patch("/{tasting_id}", response_model=TastingOut, summary="시음 수정")
+async def update_tasting(
+    tasting_id: uuid.UUID, payload: TastingUpdate, session: SessionDep, user_id: UserDep
+) -> TastingOut:
+    await lock_user_writes(session, user_id)
+    record = await session.scalar(
+        select(TastingSession).where(
+            TastingSession.id == tasting_id,
+            TastingSession.user_id == user_id,
+            TastingSession.deleted_at.is_(None),
+        )
     )
-    return [AttachmentOut.model_validate(row) for row in rows]
+    if record is None:
+        raise NotFoundError("시음 기록을 찾을 수 없습니다")
+    data = payload.model_dump(exclude_unset=True)
+    if "flavor_tags" in data and data["flavor_tags"] is not None:
+        data["flavor_tags"] = list(
+            dict.fromkeys(t.strip() for t in data["flavor_tags"] if t.strip())
+        )[:20]
+    for key, value in data.items():
+        setattr(record, key, value)
+    await session.commit()
+    await session.refresh(record)
+    enriched = await _enrich_tastings(session, user_id, [record])
+    return enriched[0]
 
 
-@tastings_router.get("/{tasting_id}/history")
-async def tasting_history_endpoint(
-    session: SessionDep, user_id: UserDep, tasting_id: uuid.UUID
-) -> list[dict[str, Any]]:
-    from sooljang.application.history import entity_history
-
-    await owned_tasting(session, user_id, tasting_id)
-    return await entity_history(
-        session, user_id=user_id, entity="tasting_session", entity_id=tasting_id
+@tastings_router.delete(
+    "/{tasting_id}", status_code=status.HTTP_204_NO_CONTENT, summary="시음 삭제"
+)
+async def delete_tasting(tasting_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+    await lock_user_writes(session, user_id)
+    record = await session.scalar(
+        select(TastingSession).where(
+            TastingSession.id == tasting_id,
+            TastingSession.user_id == user_id,
+            TastingSession.deleted_at.is_(None),
+        )
     )
+    if record is None:
+        raise NotFoundError("시음 기록을 찾을 수 없습니다")
+    record.deleted_at = utc_now()
+    await session.commit()
 
 
-@bottles_router.get("/{bottle_id}/correction-context", response_model=BottleCorrectionContext)
-async def bottle_correction_context(
-    session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID
-) -> BottleCorrectionContext:
-    return BottleCorrectionContext.model_validate(await bottle_context(session, user_id, bottle_id))
+@tastings_router.post("/{tasting_id}/restore", response_model=TastingOut, summary="삭제 시음 복구")
+async def restore_tasting(
+    tasting_id: uuid.UUID, session: SessionDep, user_id: UserDep
+) -> TastingOut:
+    await lock_user_writes(session, user_id)
+    cutoff = utc_now() - datetime.timedelta(days=30)
+    record = await session.scalar(
+        select(TastingSession).where(
+            TastingSession.id == tasting_id,
+            TastingSession.user_id == user_id,
+            TastingSession.deleted_at.is_not(None),
+            TastingSession.deleted_at >= cutoff,
+        )
+    )
+    if record is None:
+        raise NotFoundError("복구할 수 있는 시음 기록을 찾을 수 없습니다")
+    record.deleted_at = None
+    await session.commit()
+    await session.refresh(record)
+    enriched = await _enrich_tastings(session, user_id, [record])
+    return enriched[0]
