@@ -192,6 +192,15 @@ class ProductPage(BaseModel):
     next_cursor: str | None = None
 
 
+class SimilarProductOut(BaseModel):
+    product_id: uuid.UUID
+    product_name: str
+    score: float
+    shared_flavors: list[str] = Field(default_factory=list)
+    in_stock_count: int = 0
+    effective_rating: Decimal | None = None
+
+
 def _validate_optional_http_url(value: str | None) -> str | None:
     if value is None:
         return None

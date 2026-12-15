@@ -132,3 +132,13 @@ class PeriodInsightsOut(BaseModel):
     monthly_series: list[TimeSeriesPointOut]
     unrated_in_stock_count: int
     missing_price_purchases_count: int
+
+
+class RebuyCandidateOut(BaseModel):
+    product_id: uuid.UUID
+    product_name: str
+    effective_rating: Decimal
+    avg_paid_price: Decimal | None = None
+    price_per_100ml: Decimal | None = None
+    value_for_money: Decimal | None = None
+    consumed_count: int = 0

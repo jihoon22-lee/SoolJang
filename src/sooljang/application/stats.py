@@ -725,3 +725,41 @@ async def get_period_insights(
         "unrated_in_stock_count": unrated_in_stock,
         "missing_price_purchases_count": int(missing_price or 0),
     }
+
+
+async def get_rebuy_candidates(
+    session: AsyncSession, *, user_id: uuid.UUID, limit: int = 10
+) -> list[dict[str, Any]]:
+    """재고가 0병이고 평점이 높은(>=7) 재구매 추천 후보를 평점·가성비 순으로 반환한다."""
+    rows = await _rows(session, user_id)
+    candidates: list[dict[str, Any]] = []
+    for row in rows:
+        in_stock = int(row.in_stock or 0)
+        consumed = int(row.finished or 0)
+        if in_stock > 0 or row.personal_rating is None:
+            continue
+        rating = quantize_rating(Decimal(str(row.personal_rating)))
+        if rating < Decimal("7.0"):
+            continue
+        p100 = _money(row.price_per_100ml)
+        vfm = compute_value_for_money(rating, p100) if p100 is not None else None
+        candidates.append(
+            {
+                "product_id": row.product_id,
+                "product_name": row.product_name,
+                "effective_rating": rating,
+                "avg_paid_price": _money(row.avg_paid_price),
+                "price_per_100ml": p100,
+                "value_for_money": vfm,
+                "consumed_count": consumed,
+            }
+        )
+    candidates.sort(
+        key=lambda c: (
+            -c["effective_rating"],
+            -(c["value_for_money"] or Decimal(0)),
+            -c["consumed_count"],
+            str(c["product_id"]),
+        )
+    )
+    return candidates[:limit]

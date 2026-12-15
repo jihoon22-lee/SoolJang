@@ -22,6 +22,7 @@ from sooljang.api.routes import (
     auth,
     barcodes,
     categories,
+    exports,
     health,
     legacy_import,
     producers,
@@ -144,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         wishlist.router,
         quality.router,
         ai.router,
+        exports.router,
     ):
         app.include_router(router, prefix=API_PREFIX, dependencies=[protected])
     return app

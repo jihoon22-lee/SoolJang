@@ -23,6 +23,7 @@ from sooljang.api.schemas.product import (
     ProductOut,
     ProductPage,
     ProductUpdate,
+    SimilarProductOut,
     SkuCreate,
     SkuOut,
     SkuUpdate,
@@ -474,6 +475,89 @@ async def bulk_update_products(
                 session.add(ProductTag(user_id=user_id, product_id=product.id, tag_id=tid))
     await session.commit()
     return {"updated": len(products)}
+
+
+@router.get(
+    "/{product_id}/similar",
+    response_model=list[SimilarProductOut],
+    summary="유사한 취향의 술 추천 (향미·5축 감각 기반)",
+)
+async def get_similar_products(
+    product_id: uuid.UUID,
+    session: SessionDep,
+    user_id: UserDep,
+    limit: Annotated[int, Query(ge=1, le=12)] = 5,
+) -> list[SimilarProductOut]:
+    from collections import defaultdict
+
+    from sooljang.domain.similarity import ProductTasteVector, rank_similar_products
+    from sooljang.infrastructure.database.metrics_sql import product_stats_rows_query
+    from sooljang.infrastructure.database.models import TastingSession
+
+    await load_product(session, user_id=user_id, product_id=product_id)
+    stat_rows = (await session.execute(product_stats_rows_query(user_id))).all()
+    t_rows = (
+        await session.execute(
+            select(
+                TastingSession.product_id,
+                TastingSession.flavor_tags,
+                TastingSession.sensory_profile,
+            ).where(
+                TastingSession.user_id == user_id,
+                TastingSession.deleted_at.is_(None),
+            )
+        )
+    ).all()
+
+    tags_by_prod: dict[uuid.UUID, set[str]] = defaultdict(set)
+    sensory_sums: dict[uuid.UUID, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for pid, tags, sensory in t_rows:
+        for t in tags or []:
+            if isinstance(t, str) and t.strip():
+                tags_by_prod[pid].add(t.strip())
+        if isinstance(sensory, dict):
+            for axis, val in sensory.items():
+                if isinstance(val, int | float) and 1 <= val <= 5:
+                    sensory_sums[pid][axis].append(float(val))
+
+    vectors: list[ProductTasteVector] = []
+    target_vec: ProductTasteVector | None = None
+    for row in stat_rows:
+        pid = row.product_id
+        avg_sensory = {
+            axis: sum(vals) / len(vals) for axis, vals in sensory_sums.get(pid, {}).items() if vals
+        }
+        vec = ProductTasteVector(
+            product_id=pid,
+            product_name=row.product_name,
+            category_id=row.category_id,
+            sensory=avg_sensory,
+            flavor_tags=frozenset(tags_by_prod.get(pid, set())),
+            in_stock_count=int(row.in_stock or 0),
+            effective_rating=(
+                float(row.personal_rating) if row.personal_rating is not None else None
+            ),
+        )
+        if pid == product_id:
+            target_vec = vec
+        vectors.append(vec)
+
+    if target_vec is None:
+        return []
+    matches = rank_similar_products(target_vec, vectors, limit=limit)
+    return [
+        SimilarProductOut(
+            product_id=m.product_id,
+            product_name=m.product_name,
+            score=m.score,
+            shared_flavors=list(m.shared_flavors),
+            in_stock_count=m.in_stock_count,
+            effective_rating=(
+                Decimal(str(m.effective_rating)) if m.effective_rating is not None else None
+            ),
+        )
+        for m in matches
+    ]
 
 
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT, summary="제품 삭제")

@@ -422,6 +422,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/{product_id}/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 유사한 취향의 술 추천 (향미·5축 감각 기반) */
+        get: operations["get_similar_products_api_v1_products__product_id__similar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/products/{product_id}/skus": {
         parameters: {
             query?: never;
@@ -592,6 +609,26 @@ export interface paths {
         };
         /** 구매 변경 이력 */
         get: operations["purchase_history_api_v1_purchases__purchase_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bottles/drink-soon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 먼저 마시면 좋은 개봉 병 우선 추천
+         * @description 개봉 경과일·주종별 음용 참고 배지·잔량 비율을 합산해 우선 음용 병을 정렬한다.
+         */
+        get: operations["list_drink_soon_bottles_api_v1_bottles_drink_soon_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1056,6 +1093,23 @@ export interface paths {
         };
         /** 기간별 인사이트 대시보드 */
         get: operations["period_insights_api_v1_stats_insights_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stats/rebuy-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 재구매 추천 후보 (재고 0 · 고평점) */
+        get: operations["rebuy_candidates_api_v1_stats_rebuy_candidates_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1563,6 +1617,26 @@ export interface paths {
         put?: never;
         /** 시음 노트 향미 태그 추천 */
         post: operations["ai_suggest_flavors_api_v1_ai_suggest_flavors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exports/collection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 전체 컬렉션 내보내기 (JSON/CSV)
+         * @description 인증된 사용자의 전체 주류 컬렉션(제품·구매·병·시음·위시리스트)을 내보낸다.
+         */
+        get: operations["export_collection_api_v1_exports_collection_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2367,7 +2441,7 @@ export interface components {
             status: "ok";
             /**
              * Version
-             * @default 2.0.0
+             * @default 2.0.1
              */
             version: string;
         };
@@ -3150,6 +3224,29 @@ export interface components {
             /** By Value For Money */
             by_value_for_money?: components["schemas"]["RankingEntryOut"][];
         };
+        /** RebuyCandidateOut */
+        RebuyCandidateOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Product Name */
+            product_name: string;
+            /** Effective Rating */
+            effective_rating: string;
+            /** Avg Paid Price */
+            avg_paid_price?: string | null;
+            /** Price Per 100Ml */
+            price_per_100ml?: string | null;
+            /** Value For Money */
+            value_for_money?: string | null;
+            /**
+             * Consumed Count
+             * @default 0
+             */
+            consumed_count: number;
+        };
         /** SavedViewIn */
         SavedViewIn: {
             /** Name */
@@ -3252,6 +3349,27 @@ export interface components {
             label: string;
             /** Reference Days */
             reference_days?: number | null;
+        };
+        /** SimilarProductOut */
+        SimilarProductOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Product Name */
+            product_name: string;
+            /** Score */
+            score: number;
+            /** Shared Flavors */
+            shared_flavors?: string[];
+            /**
+             * In Stock Count
+             * @default 0
+             */
+            in_stock_count: number;
+            /** Effective Rating */
+            effective_rating?: string | null;
         };
         /** SkuCreate */
         SkuCreate: {
@@ -3769,11 +3887,8 @@ export interface components {
         WishlistConvertRequest: {
             /** Category Id */
             category_id?: string | null;
-            /**
-             * Volume Ml
-             * @default 700
-             */
-            volume_ml: number;
+            /** Volume Ml */
+            volume_ml?: number | null;
             /**
              * Quantity
              * @default 1
@@ -3787,6 +3902,12 @@ export interface components {
             unit_list_price?: number | string | null;
             /** Unit Paid Price */
             unit_paid_price?: number | string | null;
+            /** Currency */
+            currency?: string | null;
+            /** Fx Rate */
+            fx_rate?: number | string | null;
+            /** Foreign Unit Price */
+            foreign_unit_price?: number | string | null;
         };
         /** WishlistConvertResult */
         WishlistConvertResult: {
@@ -6325,6 +6446,93 @@ export interface operations {
             };
         };
     };
+    get_similar_products_api_v1_products__product_id__similar_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimilarProductOut"][];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     add_sku_api_v1_products__product_id__skus_post: {
         parameters: {
             query?: never;
@@ -7561,6 +7769,91 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    list_drink_soon_bottles_api_v1_bottles_drink_soon_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrinkableBottleOut"][];
                 };
             };
             /** @description 잘못된 요청 */
@@ -10068,6 +10361,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PeriodInsightsOut"];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    rebuy_candidates_api_v1_stats_rebuy_candidates_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuyCandidateOut"][];
                 };
             };
             /** @description 잘못된 요청 */
@@ -13422,6 +13800,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FlavorSuggestOut"];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    export_collection_api_v1_exports_collection_get: {
+        parameters: {
+            query?: {
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description 잘못된 요청 */

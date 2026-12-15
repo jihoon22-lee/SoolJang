@@ -102,6 +102,36 @@ async def _get_bottle(
 
 
 @bottles_router.get(
+    "/drink-soon",
+    response_model=list[DrinkableBottleOut],
+    summary="먼저 마시면 좋은 개봉 병 우선 추천",
+)
+async def list_drink_soon_bottles(
+    session: SessionDep,
+    user_id: UserDep,
+    limit: Annotated[int, Query(ge=1, le=50)] = 10,
+) -> list[DrinkableBottleOut]:
+    """개봉 경과일·주종별 음용 참고 배지·잔량 비율을 합산해 우선 음용 병을 정렬한다."""
+    open_bottles = await list_drinkable_bottles(
+        session=session, user_id=user_id, status_filter=BottleStatus.OPEN
+    )
+    level_weight = {"drink_soon": 3, "watch": 2, "fresh": 1}
+
+    def _priority(item: DrinkableBottleOut) -> tuple[int, float, int]:
+        lvl = level_weight.get(item.shelf_life_advice.level, 0) if item.shelf_life_advice else 0
+        ratio = (
+            item.remaining_ml / item.volume_ml
+            if item.remaining_ml is not None and item.volume_ml > 0
+            else 1.0
+        )
+        days = item.days_open or 0
+        return (-lvl, ratio, -days)
+
+    open_bottles.sort(key=_priority)
+    return open_bottles[:limit]
+
+
+@bottles_router.get(
     "/drinkable", response_model=list[DrinkableBottleOut], summary="마실 수 있는 병 목록"
 )
 async def list_drinkable_bottles(
