@@ -87,7 +87,8 @@ def canonical_document_url(value: Any) -> str | None:
             or any(_SECRET_QUERY.search(key) for key, _ in parse_qsl(parts.query))
         ):
             return None
-        validate_url(value, allowed_hosts=frozenset({host}))
+        ascii_host = host.encode("idna").decode("ascii").lower()
+        validate_url(value, allowed_hosts=frozenset({ascii_host}))
         query = urlencode(
             [
                 (k, v)

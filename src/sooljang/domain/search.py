@@ -64,6 +64,7 @@ _ALIAS_RULES = tuple(
 )
 
 
+@lru_cache(maxsize=4096)
 def _canonical(value: str) -> str:
     value = normalize_search_text(value)
     for pattern, canonical in _ALIAS_RULES:
@@ -75,6 +76,21 @@ def _chosung(value: str) -> str:
     return "".join(
         _CHOSUNG[(ord(c) - 0xAC00) // 588] if 0xAC00 <= ord(c) <= 0xD7A3 else c for c in value
     )
+
+
+def _is_chosung_token(token: str) -> bool:
+    return bool(token) and all(c in _CHOSUNG for c in token)
+
+
+@lru_cache(maxsize=4096)
+def _chosung_candidates(name: str) -> tuple[str, ...]:
+    values = [name]
+    canonical = _canonical(name)
+    for entry in ALIASES:
+        key = normalize_search_text(str(entry["canonical"]))
+        if key in canonical:
+            values.extend(canonical.replace(key, str(alias)) for alias in entry["aliases"])
+    return tuple(_chosung(v).replace(" ", "") for v in values)
 
 
 # 한글 별칭(공백 제거). 입력 중인 앞부분("발렌", "글렌리")을 별칭 전체로 채워 볼 때 쓴다.
@@ -110,7 +126,7 @@ def _alias_prefix_completions(query: str) -> tuple[str, ...]:
 
 
 def matches_query(name: str, query: str) -> bool:
-    """별칭·초성을 지원하되 질의의 숫자와 판본 토큰을 버리지 않는다."""
+    """별칭·초성·토큰 순서 무관 검색을 지원하되 숫자와 판본 토큰을 버리지 않는다."""
     if not query.strip():
         return True
     if _matches_exactly(name, query):
@@ -119,14 +135,19 @@ def matches_query(name: str, query: str) -> bool:
 
 
 def _matches_exactly(name: str, query: str) -> bool:
-    if all(c in _CHOSUNG for c in query.strip()):
-        values = [name]
-        canonical = _canonical(name)
-        for entry in ALIASES:
-            key = normalize_search_text(str(entry["canonical"]))
-            if key in canonical:
-                values.extend(canonical.replace(key, str(alias)) for alias in entry["aliases"])
-        return any(query.strip() in _chosung(value) for value in values)
+    stripped = query.strip()
+    if _is_chosung_token(stripped):
+        return any(stripped in cand for cand in _chosung_candidates(name))
+
+    raw_tokens = stripped.split()
+    chosung_tokens = [tok for tok in raw_tokens if _is_chosung_token(tok)]
+    if chosung_tokens:
+        cands = _chosung_candidates(name)
+        if not all(any(tok in cand for cand in cands) for tok in chosung_tokens):
+            return False
+        rest = " ".join(tok for tok in raw_tokens if not _is_chosung_token(tok))
+        return not rest or _matches_exactly(name, rest)
+
     haystack, needle = _canonical(name), _canonical(query)
     # 질의의 숫자는 정규화한 이름의 숫자와 통째로 맞아야 한다. 이름 원문의 소수("… 0.7L"의 "0.7")도
     # 인정하되 소수 전체로만 본다 — "0"·"7" 조각으로 나누면 "7"이 700ml에 걸린다.
@@ -138,9 +159,15 @@ def _matches_exactly(name: str, query: str) -> bool:
         or set(re.findall(r"\d+(?:\.\d+)?", query.lower())) <= raw_numbers
     ):
         return False
-    return query.strip().lower() in name.lower() or needle.replace(" ", "") in haystack.replace(
-        " ", ""
-    )
+    if stripped.lower() in name.lower():
+        return True
+    compact_haystack = haystack.replace(" ", "")
+    if needle.replace(" ", "") in compact_haystack:
+        return True
+    needle_tokens = needle.split()
+    if len(needle_tokens) > 1:
+        return all(tok in compact_haystack for tok in needle_tokens)
+    return False
 
 
 def expand_search_queries(query: str) -> list[str]:

@@ -123,9 +123,14 @@ const ALIAS_RULES = aliasDictionary.flatMap((entry) =>
       canonical: normalizeSearchText(entry.canonical),
     })),
 );
+const canonicalCache = new Map<string, string>();
 function canonicalSearch(value: string): string {
+  const cached = canonicalCache.get(value);
+  if (cached !== undefined) return cached;
   let result = normalizeSearchText(value);
   for (const rule of ALIAS_RULES) result = result.replace(rule.pattern, rule.canonical);
+  if (canonicalCache.size >= 4096) canonicalCache.clear();
+  canonicalCache.set(value, result);
   return result;
 }
 export function expandSearchQueries(query: string): string[] {
@@ -201,22 +206,43 @@ function rankOf(name: string, query: string): number | null {
   return completed.length ? Math.min(...completed) + 3 : null;
 }
 
+function chosungRank(name: string, chosungNeedle: string): number | null {
+  const direct = matchRank(extractChosung(name).replaceAll(" ", ""), chosungNeedle);
+  if (direct !== null) return direct;
+  const canonical = canonicalSearch(name);
+  for (const entry of aliasDictionary) {
+    const key = normalizeSearchText(entry.canonical);
+    if (!canonical.includes(key)) continue;
+    for (const alias of entry.aliases) {
+      const rank = matchRank(
+        extractChosung(canonical.replace(key, alias)).replaceAll(" ", ""),
+        chosungNeedle,
+      );
+      if (rank !== null) return rank + 3;
+    }
+  }
+  return null;
+}
+
 function exactRankOf(name: string, query: string): number | null {
   const needle = query.trim().toLowerCase();
   if (!needle) return 0;
   if (isChosungOnly(needle)) {
-    const direct = matchRank(extractChosung(name), needle);
-    if (direct !== null) return direct;
-    const canonical = canonicalSearch(name);
-    for (const entry of aliasDictionary) {
-      const key = normalizeSearchText(entry.canonical);
-      if (!canonical.includes(key)) continue;
-      for (const alias of entry.aliases) {
-        const rank = matchRank(extractChosung(canonical.replace(key, alias)), needle);
-        if (rank !== null) return rank + 3;
-      }
+    return chosungRank(name, needle);
+  }
+  const rawTokens = needle.split(/\s+/).filter(Boolean);
+  const chosungTokens = rawTokens.filter(isChosungOnly);
+  if (chosungTokens.length > 0) {
+    let best = 0;
+    for (const tok of chosungTokens) {
+      const r = chosungRank(name, tok);
+      if (r === null) return null;
+      best = Math.max(best, r);
     }
-    return null;
+    const rest = rawTokens.filter((tok) => !isChosungOnly(tok)).join(" ");
+    if (!rest) return best;
+    const restRank = exactRankOf(name, rest);
+    return restRank === null ? null : Math.max(best, restRank);
   }
   const haystack = canonicalSearch(name);
   const canonicalNeedle = canonicalSearch(needle);
@@ -235,11 +261,14 @@ function exactRankOf(name: string, query: string): number | null {
   if (!wholeNumbers && !rawDecimals) return null;
   const direct = matchRank(name.toLowerCase(), needle);
   if (direct !== null) return direct;
-  const canonicalRank = matchRank(
-    haystack.replaceAll(" ", ""),
-    canonicalNeedle.replaceAll(" ", ""),
-  );
-  return canonicalRank === null ? null : canonicalRank + 3;
+  const compactHaystack = haystack.replaceAll(" ", "");
+  const canonicalRank = matchRank(compactHaystack, canonicalNeedle.replaceAll(" ", ""));
+  if (canonicalRank !== null) return canonicalRank + 3;
+  const tokens = canonicalNeedle.split(" ").filter(Boolean);
+  if (tokens.length > 1 && tokens.every((tok) => compactHaystack.includes(tok))) {
+    return 5;
+  }
+  return null;
 }
 
 /**

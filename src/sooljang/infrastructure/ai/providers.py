@@ -15,10 +15,12 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from anthropic import APIError as AnthropicAPIError
+from anthropic import APITimeoutError as AnthropicTimeoutError
 from anthropic import AsyncAnthropic
 from google import genai
 from google.genai import errors as genai_errors
 from openai import APIError as OpenAIAPIError
+from openai import APITimeoutError as OpenAITimeoutError
 from openai import AsyncOpenAI
 
 from sooljang.infrastructure.database.models.ai_settings import DEFAULT_MODELS, ProviderKind
@@ -216,6 +218,8 @@ async def _call_openai(
             max_output_tokens=max(max_tokens, 1024),
             store=False,
         )
+    except OpenAITimeoutError, TimeoutError:
+        raise AiProviderError("OpenAI 응답 시간이 초과되었습니다", status_code=504) from None
     except OpenAIAPIError as error:
         code = getattr(error, "status_code", 502) or 502
         if code in {401, 403}:
@@ -225,8 +229,6 @@ async def _call_openai(
         detail = _safe_error_detail(error)
         suffix = f": {detail}" if detail else ""
         raise AiProviderError(f"OpenAI 호출 오류 (HTTP {code}){suffix}", status_code=502) from None
-    except TimeoutError:
-        raise AiProviderError("OpenAI 응답 시간이 초과되었습니다", status_code=504) from None
     finally:
         await client.close()
 
@@ -316,6 +318,10 @@ async def _call_gemini(
         raise AiProviderError(
             f"Gemini 호출 오류 (HTTP {status}){suffix}", status_code=502
         ) from None
+    finally:
+        aclose = getattr(getattr(client, "aio", None), "aclose", None)
+        if callable(aclose):
+            await aclose()
     return _extract_gemini_interaction_text(interaction)
 
 
@@ -352,6 +358,10 @@ async def _call_claude(
             max_tokens=max(max_tokens, 1024),
             messages=cast(Any, [{"role": "user", "content": blocks}]),
         )
+    except AnthropicTimeoutError, TimeoutError:
+        raise AiProviderError(
+            f"{provider_label} 응답 시간이 초과되었습니다", status_code=504
+        ) from None
     except AnthropicAPIError as error:
         code = getattr(error, "status_code", 502) or 502
         if code in {401, 403}:
@@ -366,10 +376,6 @@ async def _call_claude(
         suffix = f": {detail}" if detail else ""
         raise AiProviderError(
             f"{provider_label} 호출 오류 (HTTP {code}){suffix}", status_code=502
-        ) from None
-    except TimeoutError:
-        raise AiProviderError(
-            f"{provider_label} 응답 시간이 초과되었습니다", status_code=504
         ) from None
     finally:
         await client.close()
@@ -417,6 +423,10 @@ async def list_provider_models(
                     continue
                 raw_ids.append(mid)
             return _merge_ordered_models(provider, raw_ids)
+        except OpenAITimeoutError, TimeoutError:
+            raise AiProviderError(
+                "OpenAI 모델 목록 조회 시간이 초과되었습니다", status_code=504
+            ) from None
         except OpenAIAPIError as error:
             code = getattr(error, "status_code", 502) or 502
             if code in {401, 403}:
@@ -427,10 +437,6 @@ async def list_provider_models(
             suffix = f": {detail}" if detail else ""
             raise AiProviderError(
                 f"OpenAI 모델 목록 조회 실패 (HTTP {code}){suffix}", status_code=502
-            ) from None
-        except TimeoutError:
-            raise AiProviderError(
-                "OpenAI 모델 목록 조회 시간이 초과되었습니다", status_code=504
             ) from None
         finally:
             await client.close()
@@ -466,6 +472,10 @@ async def list_provider_models(
             raise AiProviderError(
                 "Gemini 모델 목록 조회 시간이 초과되었습니다", status_code=504
             ) from None
+        finally:
+            aclose = getattr(getattr(client, "aio", None), "aclose", None)
+            if callable(aclose):
+                await aclose()
 
     if provider in {ProviderKind.CLAUDE, ProviderKind.CLAUDE_EXTRA}:
         label = "Claude Extra" if provider is ProviderKind.CLAUDE_EXTRA else "Claude"
@@ -478,6 +488,10 @@ async def list_provider_models(
                 if str(getattr(item, "id", "") or "").strip()
             ]
             return _merge_ordered_models(provider, raw_ids)
+        except AnthropicTimeoutError, TimeoutError:
+            raise AiProviderError(
+                f"{label} 모델 목록 조회 시간이 초과되었습니다", status_code=504
+            ) from None
         except AnthropicAPIError as error:
             code = getattr(error, "status_code", 502) or 502
             if code in {401, 403}:
@@ -488,10 +502,6 @@ async def list_provider_models(
             suffix = f": {detail}" if detail else ""
             raise AiProviderError(
                 f"{label} 모델 목록 조회 실패 (HTTP {code}){suffix}", status_code=502
-            ) from None
-        except TimeoutError:
-            raise AiProviderError(
-                f"{label} 모델 목록 조회 시간이 초과되었습니다", status_code=504
             ) from None
         finally:
             await client.close()
