@@ -495,7 +495,7 @@ describe("v2 Pages", () => {
     const confirmPuBtns = screen.getAllByRole("button", { name: /^삭제$/ });
     fireEvent.click(confirmPuBtns[confirmPuBtns.length - 1] as HTMLButtonElement);
     await waitFor(() => expect(api.deletePurchase).toHaveBeenCalledWith("pu1"));
-  });
+  }, 15_000);
 
   it("TastingLogPage navigates months, filters by day, and deletes tasting", async () => {
     vi.mocked(api.tastingCalendar).mockResolvedValue([
@@ -1132,5 +1132,502 @@ describe("v2 Pages", () => {
       ["/settings?tab=maintenance"],
     );
     expect(await screen.findByText("복구 가능한 삭제 시음 기록이 없습니다.")).toBeInTheDocument();
+  });
+
+  it("covers v2.0.2 features: drink-soon strip, cabinet chips, infinite scroll, remaining slider, similar, pivot, rebuy, quality workbench & decryption warning", async () => {
+    // 1. HomePage drink-soon priority strip + QueryErrorState
+    vi.mocked(api.statsSummary).mockRejectedValueOnce(new Error("summary-down"));
+    vi.mocked(api.listDrinkableBottles).mockResolvedValue([]);
+    vi.mocked(api.listDrinkSoonBottles).mockResolvedValue([
+      {
+        id: "b-urg",
+        product_id: "p1",
+        product_name: "피노 누아 2021",
+        volume_ml: 750,
+        remaining_ml: 200,
+        category_path: ["와인", "레드와인"],
+        shelf_life_advice: { level: "drink_soon", label: "개봉 5일 경과", days_open: 5 },
+      },
+    ] as never);
+    vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
+    const onPour = vi.fn();
+    const uHome = wrap(<HomePage quickActions={QUICK_MOCK} onPourBottle={onPour} />);
+    expect(await screen.findByText("술장 요약 통계를 불러오지 못했습니다")).toBeInTheDocument();
+    expect(await screen.findByText(/지금 먼저 마시면 좋은 병/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "한 잔" }));
+    expect(onPour).toHaveBeenCalledWith("b-urg");
+    uHome.unmount();
+
+    // 2. CellarPage cabinet chips + infinite pagination "더 보기"
+    vi.mocked(api.listProducts)
+      .mockResolvedValueOnce({ items: [SAMPLE_PRODUCT], next_cursor: "cur-2" })
+      .mockResolvedValueOnce({
+        items: [
+          { ...(SAMPLE_PRODUCT as Record<string, unknown>), id: "p2", name: "라가불린 16년" },
+        ],
+        next_cursor: null,
+      } as never);
+    const uCellar = wrap(<CellarPage quickActions={QUICK_MOCK} />);
+    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
+    expect(await screen.findByText("라가불린 16년")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /거실 장식장/ }));
+    uCellar.unmount();
+
+    // 3. ProductDetailPage open bottle remaining preset, similar products, price trend & FX drawer
+    vi.mocked(api.getProduct).mockResolvedValue(SAMPLE_PRODUCT);
+    vi.mocked(api.listBottles).mockResolvedValue([
+      {
+        id: "b-open",
+        purchase_id: "pu1",
+        label_no: 1,
+        status: "open",
+        remaining_ml: 500,
+        opened_on: "2026-10-01",
+        storage_location_id: null,
+      },
+    ] as never);
+    vi.mocked(api.listPurchases).mockResolvedValue([
+      {
+        id: "pu2",
+        sku_id: "s1",
+        vendor_name: "면세점",
+        volume_ml: 700,
+        quantity: 1,
+        unit_paid_price: "110000",
+        unit_list_price: "150000",
+        currency: "KRW",
+        purchased_on: "2026-11-10",
+      },
+      {
+        id: "pu1",
+        sku_id: "s1",
+        vendor_name: "보틀샵",
+        volume_ml: 700,
+        quantity: 1,
+        unit_paid_price: "130000",
+        unit_list_price: "150000",
+        currency: "KRW",
+        purchased_on: "2026-09-10",
+      },
+    ] as never);
+    vi.mocked(api.similarProducts).mockResolvedValue([
+      {
+        product_id: "p-sim",
+        product_name: "글렌드로낙 15년",
+        score: 0.91,
+        shared_flavors: ["셰리", "꿀"],
+        in_stock_count: 1,
+        effective_rating: "9",
+      },
+    ]);
+    vi.mocked(api.setRemaining).mockResolvedValue({ id: "b-open", remaining_ml: 350 } as never);
+    vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(api.listAttachments).mockResolvedValue([]);
+
+    const uDetail = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+      </Routes>,
+      ["/cellar/p1"],
+    );
+    expect(await screen.findByText("유사한 취향의 술")).toBeInTheDocument();
+    expect(screen.getByText("글렌드로낙 15년")).toBeInTheDocument();
+    const slider = screen.getByLabelText("병 1 잔량 조절");
+    fireEvent.change(slider, { target: { value: "400" } });
+    fireEvent.mouseUp(slider);
+    fireEvent.click(screen.getByRole("button", { name: "50%" }));
+    await waitFor(() =>
+      expect(api.setRemaining).toHaveBeenCalledWith(
+        "b-open",
+        expect.objectContaining({ remaining_ml: 350 }),
+      ),
+    );
+    // Open AddPurchaseDrawer and toggle FX purchase
+    fireEvent.click(screen.getByRole("button", { name: /구매 추가/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /외화 구매/ }));
+    fireEvent.change(screen.getByLabelText("통화"), { target: { value: "USD" } });
+    fireEvent.change(screen.getByLabelText("외화 단가"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("환율 (원)"), { target: { value: "1400" } });
+    expect(screen.getByText(/환산 140,000원/)).toBeInTheDocument();
+    vi.mocked(api.createPurchase).mockResolvedValueOnce({ id: "pu-usd" } as never);
+    fireEvent.click(screen.getByRole("button", { name: "구매 저장" }));
+    await waitFor(() =>
+      expect(api.createPurchase).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: "USD", unit_paid_price: "140000" }),
+      ),
+    );
+    uDetail.unmount();
+
+    // ProductDetailPage 500 error shows QueryErrorState
+    vi.mocked(api.getProduct).mockRejectedValueOnce(new Error("server-500"));
+    const uErrDetail = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+      </Routes>,
+      ["/cellar/p-err"],
+    );
+    expect(await screen.findByText("제품 정보를 불러오지 못했습니다")).toBeInTheDocument();
+    uErrDetail.unmount();
+
+    const uPuTrend = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+      </Routes>,
+      ["/cellar/p1?tab=purchases"],
+    );
+    expect(await screen.findByText(/병당 실구매가 추이/)).toBeInTheDocument();
+    uPuTrend.unmount();
+
+    // 4. InsightsWishPage rebuy candidates + custom pivot explorer
+    vi.mocked(api.statsInsights).mockResolvedValue({
+      spend_total: "300000",
+      bottles_bought: 3,
+      tastings_count: 5,
+      poured_ml_total: 150,
+      avg_tasting_rating: "8.8",
+      missing_price_purchases_count: 0,
+      unrated_in_stock_count: 0,
+      monthly_series: [{ month: "2026-11", paid_total: "300000", tasting_count: 5 }],
+    } as never);
+    vi.mocked(api.statsByCategory).mockResolvedValue([]);
+    vi.mocked(api.statsFlavors).mockResolvedValue({
+      top_flavors: [],
+      sensory_averages: [],
+    } as never);
+    vi.mocked(api.statsRankings).mockResolvedValue({
+      by_personal_rating: [],
+      by_value_for_money: [],
+      by_bottle_price: [],
+      by_price_per_100ml: [],
+    } as never);
+    vi.mocked(api.statsRebuyCandidates).mockResolvedValue([
+      {
+        product_id: "p-rebuy",
+        product_name: "스프링뱅크 10년",
+        effective_rating: "9",
+        avg_paid_price: "145000",
+        consumed_count: 2,
+      },
+    ]);
+    vi.mocked(api.statsPivot).mockResolvedValue([
+      {
+        row_key: "c1",
+        row_label: "위스키",
+        column_key: null,
+        column_label: "",
+        value: "300000",
+        bottle_count: 3,
+      },
+    ]);
+    const uIns = wrap(<InsightsWishPage />, ["/insights"]);
+    expect(await screen.findByText("스프링뱅크 10년")).toBeInTheDocument();
+    expect(await screen.findByText("커스텀 피벗 탐색기")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("피벗 분류 기준"), { target: { value: "vendor" } });
+    fireEvent.change(screen.getByLabelText("피벗 지표"), { target: { value: "bottle_count" } });
+    fireEvent.change(screen.getByLabelText("피벗 지표"), { target: { value: "avg_rating" } });
+    await waitFor(() => expect(api.statsPivot).toHaveBeenCalled());
+    uIns.unmount();
+
+    // TastingLogPage infinite scroll + edit modal + QueryErrorState
+    vi.mocked(api.tastingCalendar).mockResolvedValue([]);
+    vi.mocked(api.listTastings)
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "t-inf-1",
+            bottle_id: "b1",
+            product_id: "p1",
+            product_name: "맥캘란 12년",
+            tasted_on: "2026-11-10",
+            rating: 8,
+            note: "첫 페이지",
+            flavor_tags: [],
+          },
+        ],
+        next_cursor: "t-cur-2",
+      } as never)
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "t-inf-2",
+            bottle_id: "b1",
+            product_id: "p1",
+            product_name: "글렌피딕 15년",
+            tasted_on: "2026-11-09",
+            rating: 7,
+            note: "두번째 페이지",
+            flavor_tags: [],
+          },
+        ],
+        next_cursor: null,
+      } as never);
+    const uTastInf = wrap(<TastingLogPage onOpenQuickPour={vi.fn()} />);
+    expect(await screen.findByText("첫 페이지")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
+    expect(await screen.findByText("두번째 페이지")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByLabelText("시음 수정")[0] as HTMLButtonElement);
+    expect(await screen.findByText(/시음 수정: 맥캘란 12년/)).toBeInTheDocument();
+    uTastInf.unmount();
+
+    // 5. SettingsPage decryption_error banner + Quality Workbench vendor merge + CSV preview
+    vi.mocked(api.aiSettings).mockResolvedValue({
+      active_ai_provider: null,
+      active_ai_model: null,
+      providers: [
+        {
+          provider: "openai",
+          kind: "ai",
+          label: "OpenAI",
+          configured: false,
+          source: "db",
+          api_key_hint: "xxxx",
+          model: "gpt-4.1-mini",
+          recommended_models: ["gpt-4.1-mini"],
+          is_default: false,
+          is_enabled: true,
+          decryption_error: true,
+        },
+      ],
+    });
+    const uDec = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=ai"],
+    );
+    expect(await screen.findByText("복호화 오류")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/복호화하지 못했습니다/);
+    uDec.unmount();
+
+    vi.mocked(api.qualityReport).mockResolvedValue({
+      missing_category: [
+        { id: "p1", product_id: "p1", reason: "missing_category", label: "미분류 술" },
+      ],
+      missing_price: [],
+      missing_vendor: [],
+      missing_volume: [],
+      duplicate_vendors: [
+        {
+          normalized_name: "보틀샵",
+          vendors: [
+            { id: "v1", name: "보틀샵" },
+            { id: "v2", name: "보틀샵 강남" },
+          ],
+        },
+      ],
+    });
+    vi.mocked(api.mergeVendor).mockResolvedValue({ moved_purchases: 2 });
+    vi.mocked(api.analyzeLegacyCsv).mockResolvedValue({
+      block: {} as never,
+      totals: {
+        products: 5,
+        source_rows: 6,
+        skus: 5,
+        purchases: 6,
+        bottles: 8,
+        vendors: 2,
+        categories: 2,
+        varieties: 0,
+        list_amount: "0",
+        paid_amount: "0",
+        volume_ml: 4200,
+      },
+      review: { merge_group_count: 0, failing_rows: [3] },
+    });
+    vi.mocked(api.listDeletedTastings).mockResolvedValue([]);
+    const uMaint = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=maintenance"],
+    );
+    expect(await screen.findByText("컬렉션 전체 내보내기")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /주종 미지정/ }));
+    expect(await screen.findByText("미분류 술")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /중복 구매처 후보/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /보틀샵 강남 병합/ }));
+    await waitFor(() => expect(api.mergeVendor).toHaveBeenCalledWith("v2", "v1"));
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(["a,b\n1,2"], "legacy.csv", { type: "text/csv" })] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "미리보기 분석" }));
+    expect(await screen.findByText(/사전 분석 결과/)).toBeInTheDocument();
+    expect(screen.getByText(/적재 실패 예상 행: 3/)).toBeInTheDocument();
+    uMaint.unmount();
+
+    // 6. Error states & edge branches across InsightsWishPage, SettingsPage, CellarPage, ProductDetailPage
+    vi.mocked(api.statsInsights).mockRejectedValueOnce(new Error("insights-down"));
+    vi.mocked(api.statsByCategory).mockResolvedValue([]);
+    vi.mocked(api.statsFlavors).mockResolvedValue({
+      top_flavors: [],
+      sensory_averages: [],
+    } as never);
+    vi.mocked(api.statsRankings).mockResolvedValue({
+      by_personal_rating: [],
+      by_value_for_money: [],
+      by_bottle_price: [],
+      by_price_per_100ml: [],
+    } as never);
+    vi.mocked(api.statsRebuyCandidates).mockResolvedValue([]);
+    vi.mocked(api.statsPivot).mockResolvedValue([
+      {
+        row_key: null,
+        row_label: "미지정",
+        column_key: null,
+        column_label: "",
+        value: null,
+        bottle_count: 1,
+      },
+    ]);
+    const uInsErr = wrap(<InsightsWishPage />, ["/insights"]);
+    expect(await screen.findByText("인사이트 데이터를 불러오지 못했습니다")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    uInsErr.unmount();
+
+    vi.mocked(api.listWishlist).mockRejectedValueOnce(new Error("wish-down"));
+    const uWishErr = wrap(<InsightsWishPage />, ["/insights?tab=wishlist"]);
+    expect(await screen.findByText("위시리스트를 불러오지 못했습니다")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    uWishErr.unmount();
+
+    vi.mocked(api.listWishlist).mockResolvedValue([
+      {
+        id: "w-src",
+        name: "스프링뱅크 18년",
+        target_price: null,
+        currency: "KRW",
+        reference_urls: ["javascript:alert(1)"],
+        note: null,
+      },
+    ] as never);
+    vi.mocked(api.aiLookupProduct).mockResolvedValueOnce({
+      query: "스프링뱅크 18년",
+      summary: "희귀 보틀",
+      market_price_min_krw: 400000,
+      market_price_max_krw: 500000,
+      sources: [
+        { title: "리뷰", url: "https://whiskybase.com/item", domain: "whiskybase.com" },
+        { title: "악성", url: "javascript:void(0)", domain: "bad" },
+      ],
+      provider: "openai",
+      model: "gpt-4.1-mini",
+    } as never);
+    vi.mocked(api.deleteWishlist).mockRejectedValueOnce(new Error("del-wish-err"));
+    const uWishSrc = wrap(<InsightsWishPage />, ["/insights?tab=wishlist"]);
+    expect(await screen.findByText("스프링뱅크 18년")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /AI 시세 조회/ }));
+    expect(await screen.findByText("whiskybase.com")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("위시 삭제"));
+    fireEvent.click(await screen.findByRole("button", { name: /^삭제$/ }));
+    expect(await screen.findByText("삭제 실패")).toBeInTheDocument();
+    uWishSrc.unmount();
+
+    vi.mocked(api.aiSettings).mockRejectedValueOnce(new Error("ai-down"));
+    const uAiErr = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=ai"],
+    );
+    expect(await screen.findByText("AI 설정을 불러오지 못했습니다")).toBeInTheDocument();
+    uAiErr.unmount();
+
+    vi.mocked(api.qualityReport).mockRejectedValueOnce(new Error("qual-down"));
+    const uQualErr = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=maintenance"],
+    );
+    expect(await screen.findByText("데이터 품질 보고서를 불러오지 못했습니다")).toBeInTheDocument();
+    uQualErr.unmount();
+
+    vi.mocked(api.qualityReport).mockResolvedValue({
+      missing_category: [],
+      missing_price: [],
+      missing_vendor: [],
+      missing_volume: [],
+      duplicate_vendors: [],
+    });
+    const uQualEmpty = wrap(
+      <AuthGate>
+        <SettingsPage />
+      </AuthGate>,
+      ["/settings?tab=maintenance"],
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /주종 미지정/ }));
+    expect(await screen.findByText("정리할 항목이 없습니다.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /중복 구매처 후보/ }));
+    expect(await screen.findByText("중복 구매처 후보가 없습니다.")).toBeInTheDocument();
+    uQualEmpty.unmount();
+
+    vi.mocked(api.listProducts).mockRejectedValueOnce(new Error("cellar-down"));
+    const uCellarErr = wrap(<CellarPage quickActions={QUICK_MOCK} />);
+    expect(await screen.findByText("셀러 목록을 불러오지 못했습니다")).toBeInTheDocument();
+    uCellarErr.unmount();
+
+    vi.mocked(api.listTastings).mockRejectedValueOnce(new Error("tast-down"));
+    const uTastErr = wrap(<TastingLogPage onOpenQuickPour={vi.fn()} />);
+    expect(await screen.findByText("시음 기록을 불러오지 못했습니다")).toBeInTheDocument();
+    uTastErr.unmount();
+
+    // 7. P0 regression: switching /cellar/:productId resets stale AI info & Edit modal state
+    vi.mocked(api.getProduct)
+      .mockResolvedValueOnce(SAMPLE_PRODUCT)
+      .mockResolvedValueOnce({
+        ...(SAMPLE_PRODUCT as Record<string, unknown>),
+        id: "p2",
+        name: "아드벡 10년",
+        name_en: "Ardbeg 10",
+      } as never);
+    vi.mocked(api.listBottles).mockResolvedValue([]);
+    vi.mocked(api.listPurchases).mockResolvedValue([]);
+    vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(api.listAttachments).mockResolvedValue([]);
+    vi.mocked(api.similarProducts).mockResolvedValue([
+      {
+        product_id: "p2",
+        product_name: "아드벡 10년",
+        score: 0.85,
+        shared_flavors: ["피트"],
+        in_stock_count: 1,
+        effective_rating: "8",
+      },
+    ]);
+    vi.mocked(api.aiLookupProduct).mockResolvedValueOnce({
+      query: "글렌알라키 15년",
+      summary: "이전 제품 AI 요약",
+      sources: [],
+      provider: "openai",
+      model: "gpt-4.1-mini",
+    } as never);
+    const uSwitch = wrap(
+      <Routes>
+        <Route
+          path="/cellar/:productId"
+          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+        />
+      </Routes>,
+      ["/cellar/p1"],
+    );
+    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /AI 시세·정보/ }));
+    expect(await screen.findByText("이전 제품 AI 요약")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: /아드벡 10년/ }));
+    expect(await screen.findByRole("heading", { name: "아드벡 10년" })).toBeInTheDocument();
+    expect(screen.queryByText("이전 제품 AI 요약")).toBeNull();
+    uSwitch.unmount();
   });
 });

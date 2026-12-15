@@ -143,6 +143,13 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
     fireEvent(window, new Event("online"));
     await waitFor(() => expect(screen.queryByText(/오프라인 읽기 모드입니다/)).toBeNull());
 
+    // PWA update available banner
+    const applyUpdate = vi.fn().mockResolvedValue(undefined);
+    fireEvent(window, new CustomEvent("sooljang:sw-update", { detail: applyUpdate }));
+    expect(await screen.findByText(/새 버전이 준비되었습니다/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "지금 새로고침" }));
+    expect(applyUpdate).toHaveBeenCalledWith(true);
+
     // Keyboard shortcut Cmd+K + theme cycle + logout
     vi.mocked(api.listProducts).mockResolvedValue({ items: [], next_cursor: null });
     fireEvent.keyDown(window, { key: "k", metaKey: true });
@@ -176,10 +183,16 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
 
     expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText(/초성/), { target: { value: "글렌" } });
+    fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "ArrowUp" });
+    fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "Enter" });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
     fireEvent.click(screen.getByText("한 잔 시음 기록"));
     expect(onQuickAction).toHaveBeenCalledWith("pour");
     fireEvent.click(screen.getByText("산 술 등록 / AI OCR"));
     expect(onQuickAction).toHaveBeenCalledWith("intake");
+    fireEvent.click(screen.getByText("오늘 뭐 마실까? (AI)"));
+    expect(onQuickAction).toHaveBeenCalledWith("sommelier");
     fireEvent.click(screen.getByText("매장 바코드 스캔"));
     expect(onQuickAction).toHaveBeenCalledWith("scan");
     fireEvent.click(screen.getByText("글렌알라키 15년"));

@@ -495,13 +495,28 @@ async def get_similar_products(
     from sooljang.infrastructure.database.models import TastingSession
 
     await load_product(session, user_id=user_id, product_id=product_id)
+    live_products = (
+        await session.execute(
+            select(
+                Product.id,
+                Product.name,
+                Product.category_id,
+                Product.personal_rating,
+            ).where(
+                Product.user_id == user_id,
+                Product.deleted_at.is_(None),
+            )
+        )
+    ).all()
     stat_rows = (await session.execute(product_stats_rows_query(user_id))).all()
+    in_stock_map = {row.product_id: int(row.in_stock or 0) for row in stat_rows}
     t_rows = (
         await session.execute(
             select(
                 TastingSession.product_id,
                 TastingSession.flavor_tags,
                 TastingSession.sensory_profile,
+                TastingSession.rating,
             ).where(
                 TastingSession.user_id == user_id,
                 TastingSession.deleted_at.is_(None),
@@ -511,7 +526,8 @@ async def get_similar_products(
 
     tags_by_prod: dict[uuid.UUID, set[str]] = defaultdict(set)
     sensory_sums: dict[uuid.UUID, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for pid, tags, sensory in t_rows:
+    rating_sums: dict[uuid.UUID, list[float]] = defaultdict(list)
+    for pid, tags, sensory, t_rating in t_rows:
         for t in tags or []:
             if isinstance(t, str) and t.strip():
                 tags_by_prod[pid].add(t.strip())
@@ -519,24 +535,29 @@ async def get_similar_products(
             for axis, val in sensory.items():
                 if isinstance(val, int | float) and 1 <= val <= 5:
                     sensory_sums[pid][axis].append(float(val))
+        if t_rating is not None:
+            rating_sums[pid].append(float(t_rating))
 
     vectors: list[ProductTasteVector] = []
     target_vec: ProductTasteVector | None = None
-    for row in stat_rows:
-        pid = row.product_id
+    for pid, pname, cat_id, p_rating in live_products:
         avg_sensory = {
             axis: sum(vals) / len(vals) for axis, vals in sensory_sums.get(pid, {}).items() if vals
         }
+        t_ratings = rating_sums.get(pid, [])
+        eff_rating = (
+            float(p_rating)
+            if p_rating is not None
+            else (round(sum(t_ratings) / len(t_ratings), 1) if t_ratings else None)
+        )
         vec = ProductTasteVector(
             product_id=pid,
-            product_name=row.product_name,
-            category_id=row.category_id,
+            product_name=pname,
+            category_id=cat_id,
             sensory=avg_sensory,
             flavor_tags=frozenset(tags_by_prod.get(pid, set())),
-            in_stock_count=int(row.in_stock or 0),
-            effective_rating=(
-                float(row.personal_rating) if row.personal_rating is not None else None
-            ),
+            in_stock_count=in_stock_map.get(pid, 0),
+            effective_rating=eff_rating,
         )
         if pid == product_id:
             target_vec = vec

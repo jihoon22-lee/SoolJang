@@ -1,1418 +1,958 @@
 [
-  {
-    "canonical": "Ballantines",
-    "aliases": [
-      "발렌타인",
-      "Ballantine’s",
-      "Ballantines"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Royal Salute",
-    "aliases": [
-      "로얄살루트",
-      "Royal Salute"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Chivas Regal",
-    "aliases": [
-      "시바스 리갈",
-      "Chivas Regal"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Glenlivet",
-    "aliases": [
-      "글렌리벳",
-      "The Glenlivet",
-      "Glenlivet",
-      "더 글렌리벳"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Aberlour",
-    "aliases": [
-      "아벨라워",
-      "Aberlour"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Jameson",
-    "aliases": [
-      "제임슨",
-      "Jameson"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Redbreast",
-    "aliases": [
-      "레드브레스트",
-      "Redbreast"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Beefeater",
-    "aliases": [
-      "비피터",
-      "Beefeater"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Monkey 47",
-    "aliases": [
-      "몽키47",
-      "Monkey 47"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Malibu",
-    "aliases": [
-      "말리부",
-      "Malibu"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Havana Club",
-    "aliases": [
-      "하바나 클럽",
-      "Havana Club"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Kahlua",
-    "aliases": [
-      "깔루아",
-      "Kahlúa",
-      "Kahlua"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Martell",
-    "aliases": [
-      "마르텔",
-      "Martell"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Perrier Jouet",
-    "aliases": [
-      "페리에 주에",
-      "Perrier-Jouët",
-      "Perrier Jouet"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "GlenAllachie",
-    "aliases": [
-      "글렌알라키",
-      "GlenAllachie"
-    ],
-    "scope": "brand",
-    "source_url": "https://www.lottehotel.com/cms/asset/2026/04/27/39519/BAR%2081%20MENU%20260426.pdf",
-    "checked_on": "2026-10-11"
-  },
-  {
-    "canonical": "Macallan",
-    "aliases": [
-      "맥캘란",
-      "더 맥캘란",
-      "The Macallan",
-      "Macallan"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Glenfiddich",
-    "aliases": [
-      "글렌피딕",
-      "Glenfiddich"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Glenmorangie",
-    "aliases": [
-      "글렌모렌지",
-      "Glenmorangie"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "GlenDronach",
-    "aliases": [
-      "글렌드로낙",
-      "더 글렌드로낙",
-      "The GlenDronach",
-      "GlenDronach"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Glenfarclas",
-    "aliases": [
-      "글렌파클라스",
-      "Glenfarclas"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Balvenie",
-    "aliases": [
-      "발베니",
-      "더 발베니",
-      "The Balvenie",
-      "Balvenie"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Springbank",
-    "aliases": [
-      "스프링뱅크",
-      "Springbank"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Ardbeg",
-    "aliases": [
-      "아드벡",
-      "아드백",
-      "Ardbeg"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Laphroaig",
-    "aliases": [
-      "라프로익",
-      "Laphroaig"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Lagavulin",
-    "aliases": [
-      "라가불린",
-      "Lagavulin"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bowmore",
-    "aliases": [
-      "보모어",
-      "Bowmore"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bruichladdich",
-    "aliases": [
-      "브룩라디",
-      "Bruichladdich"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bunnahabhain",
-    "aliases": [
-      "부나하벤",
-      "Bunnahabhain"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Caol Ila",
-    "aliases": [
-      "쿨일라",
-      "카올일라",
-      "Caol Ila"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Kilchoman",
-    "aliases": [
-      "킬호만",
-      "Kilchoman"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Talisker",
-    "aliases": [
-      "탈리스커",
-      "Talisker"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Highland Park",
-    "aliases": [
-      "하이랜드 파크",
-      "하이랜드파크",
-      "Highland Park"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Oban",
-    "aliases": [
-      "오반",
-      "Oban"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Dalmore",
-    "aliases": [
-      "달모어",
-      "더 달모어",
-      "The Dalmore",
-      "Dalmore"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Dalwhinnie",
-    "aliases": [
-      "달위니",
-      "Dalwhinnie"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Cragganmore",
-    "aliases": [
-      "크래간모어",
-      "Cragganmore"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Singleton",
-    "aliases": [
-      "싱글톤",
-      "더 싱글톤",
-      "The Singleton",
-      "Singleton"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Glengoyne",
-    "aliases": [
-      "글렌고인",
-      "Glengoyne"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Glen Scotia",
-    "aliases": [
-      "글렌스코시아",
-      "글렌 스코시아",
-      "Glen Scotia"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Arran",
-    "aliases": [
-      "아란",
-      "Arran"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "BenRiach",
-    "aliases": [
-      "벤리악",
-      "BenRiach"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Benromach",
-    "aliases": [
-      "벤로막",
-      "Benromach"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Clynelish",
-    "aliases": [
-      "클라이넬리쉬",
-      "클라이넬리시",
-      "Clynelish"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Deanston",
-    "aliases": [
-      "딘스톤",
-      "Deanston"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Edradour",
-    "aliases": [
-      "에드라두어",
-      "Edradour"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Glencadam",
-    "aliases": [
-      "글렌카담",
-      "Glencadam"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Mortlach",
-    "aliases": [
-      "모틀락",
-      "Mortlach"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Old Pulteney",
-    "aliases": [
-      "올드 풀트니",
-      "올드풀트니",
-      "Old Pulteney"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Tobermory",
-    "aliases": [
-      "토버모리",
-      "Tobermory"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Johnnie Walker",
-    "aliases": [
-      "조니워커",
-      "조니 워커",
-      "Johnnie Walker"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Dewars",
-    "aliases": [
-      "듀어스",
-      "Dewar’s",
-      "Dewars"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Famous Grouse",
-    "aliases": [
-      "페이머스 그라우스",
-      "페이머스그라우스",
-      "The Famous Grouse",
-      "Famous Grouse"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Monkey Shoulder",
-    "aliases": [
-      "몽키숄더",
-      "몽키 숄더",
-      "Monkey Shoulder"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Wild Turkey",
-    "aliases": [
-      "와일드터키",
-      "와일드 터키",
-      "Wild Turkey"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Makers Mark",
-    "aliases": [
-      "메이커스 마크",
-      "메이커스마크",
-      "Maker’s Mark",
-      "Makers Mark"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Buffalo Trace",
-    "aliases": [
-      "버팔로 트레이스",
-      "버팔로트레이스",
-      "Buffalo Trace"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Woodford Reserve",
-    "aliases": [
-      "우드포드 리저브",
-      "우드포드리저브",
-      "Woodford Reserve"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Knob Creek",
-    "aliases": [
-      "놉크릭",
-      "놉 크릭",
-      "Knob Creek"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Blantons",
-    "aliases": [
-      "블랑톤",
-      "블랜톤",
-      "Blanton’s",
-      "Blantons"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Eagle Rare",
-    "aliases": [
-      "이글레어",
-      "이글 레어",
-      "Eagle Rare"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Elijah Craig",
-    "aliases": [
-      "일라이저 크레이그",
-      "일라이자 크레이그",
-      "Elijah Craig"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Four Roses",
-    "aliases": [
-      "포로지스",
-      "포 로지스",
-      "Four Roses"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Jack Daniels",
-    "aliases": [
-      "잭다니엘",
-      "잭 다니엘",
-      "Jack Daniel’s",
-      "Jack Daniels"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Jim Beam",
-    "aliases": [
-      "짐빔",
-      "짐 빔",
-      "Jim Beam"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bulleit",
-    "aliases": [
-      "불렛",
-      "Bulleit"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Michters",
-    "aliases": [
-      "믹터스",
-      "Michter’s",
-      "Michters"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bookers",
-    "aliases": [
-      "부커스",
-      "Booker’s",
-      "Bookers"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Old Forester",
-    "aliases": [
-      "올드 포레스터",
-      "올드포레스터",
-      "Old Forester"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bushmills",
-    "aliases": [
-      "부쉬밀",
-      "부시밀",
-      "Bushmills"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Kavalan",
-    "aliases": [
-      "카발란",
-      "Kavalan"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Yamazaki",
-    "aliases": [
-      "야마자키",
-      "Yamazaki"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Hakushu",
-    "aliases": [
-      "하쿠슈",
-      "Hakushu"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Hibiki",
-    "aliases": [
-      "히비키",
-      "Hibiki"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Nikka",
-    "aliases": [
-      "니카",
-      "닛카",
-      "Nikka"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Yoichi",
-    "aliases": [
-      "요이치",
-      "Yoichi"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Miyagikyo",
-    "aliases": [
-      "미야기쿄",
-      "Miyagikyo"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Chita",
-    "aliases": [
-      "치타",
-      "The Chita",
-      "Chita"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Suntory",
-    "aliases": [
-      "산토리",
-      "Suntory"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Dom Perignon",
-    "aliases": [
-      "돔페리뇽",
-      "돔 페리뇽",
-      "Dom Pérignon",
-      "Dom Perignon"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Krug",
-    "aliases": [
-      "크룩",
-      "크루그",
-      "Krug"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Moet Chandon",
-    "aliases": [
-      "모엣샹동",
-      "모엣 샹동",
-      "Moët & Chandon",
-      "Moet Chandon"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Veuve Clicquot",
-    "aliases": [
-      "뵈브클리코",
-      "뵈브 클리코",
-      "Veuve Clicquot"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bollinger",
-    "aliases": [
-      "볼랭저",
-      "볼랑저",
-      "Bollinger"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Louis Roederer",
-    "aliases": [
-      "루이 로드레",
-      "루이로드레",
-      "Louis Roederer"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Opus One",
-    "aliases": [
-      "오퍼스원",
-      "오퍼스 원",
-      "Opus One"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Chateau Margaux",
-    "aliases": [
-      "샤또 마고",
-      "샤토 마고",
-      "Château Margaux",
-      "Chateau Margaux"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Chateau Lafite",
-    "aliases": [
-      "샤또 라피트",
-      "샤토 라피트",
-      "Château Lafite",
-      "Chateau Lafite"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Chateau Latour",
-    "aliases": [
-      "샤또 라투르",
-      "샤토 라투르",
-      "Château Latour",
-      "Chateau Latour"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Chateau Mouton",
-    "aliases": [
-      "샤또 무통",
-      "샤토 무통",
-      "Château Mouton",
-      "Chateau Mouton"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Chateau Haut Brion",
-    "aliases": [
-      "샤또 오브리옹",
-      "샤토 오브리옹",
-      "Château Haut-Brion",
-      "Chateau Haut Brion"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Sassicaia",
-    "aliases": [
-      "사시카이아",
-      "Sassicaia"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Tignanello",
-    "aliases": [
-      "티냐넬로",
-      "Tignanello"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Cloudy Bay",
-    "aliases": [
-      "클라우디 베이",
-      "클라우디베이",
-      "Cloudy Bay"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Penfolds",
-    "aliases": [
-      "펜폴즈",
-      "Penfolds"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Caymus",
-    "aliases": [
-      "케이머스",
-      "Caymus"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Montes Alpha",
-    "aliases": [
-      "몬테스 알파",
-      "몬테스알파",
-      "Montes Alpha"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Hendricks",
-    "aliases": [
-      "헨드릭스",
-      "Hendrick’s",
-      "Hendricks"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Tanqueray",
-    "aliases": [
-      "탱커레이",
-      "Tanqueray"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bombay Sapphire",
-    "aliases": [
-      "봄베이 사파이어",
-      "봄베이사파이어",
-      "Bombay Sapphire"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Roku",
-    "aliases": [
-      "로쿠",
-      "Roku"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Ki No Bi",
-    "aliases": [
-      "키노비",
-      "기노비",
-      "Ki No Bi"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Don Julio",
-    "aliases": [
-      "돈훌리오",
-      "돈 훌리오",
-      "Don Julio"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Patron",
-    "aliases": [
-      "패트론",
-      "페트론",
-      "Patrón",
-      "Patron"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Clase Azul",
-    "aliases": [
-      "클라세 아줄",
-      "클라세아줄",
-      "Clase Azul"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Jose Cuervo",
-    "aliases": [
-      "호세쿠엘보",
-      "호세 쿠엘보",
-      "Jose Cuervo"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bacardi",
-    "aliases": [
-      "바카디",
-      "Bacardi"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Diplomatico",
-    "aliases": [
-      "디플로마티코",
-      "Diplomático",
-      "Diplomatico"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Zacapa",
-    "aliases": [
-      "자카파",
-      "Zacapa"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Hennessy",
-    "aliases": [
-      "헤네시",
-      "Hennessy"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Remy Martin",
-    "aliases": [
-      "레미마틴",
-      "레미 마틴",
-      "Rémy Martin",
-      "Remy Martin"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Camus",
-    "aliases": [
-      "까뮤",
-      "카뮈",
-      "Camus"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Courvoisier",
-    "aliases": [
-      "쿠르부아지에",
-      "꾸르부아지에",
-      "Courvoisier"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Cointreau",
-    "aliases": [
-      "코인트로",
-      "쿠앵트로",
-      "Cointreau"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Chartreuse",
-    "aliases": [
-      "샤르트뢰즈",
-      "Chartreuse"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Campari",
-    "aliases": [
-      "캄파리",
-      "Campari"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Aperol",
-    "aliases": [
-      "아페롤",
-      "Aperol"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Dassai",
-    "aliases": [
-      "닷사이",
-      "Dassai"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Kubota",
-    "aliases": [
-      "쿠보타",
-      "구보타",
-      "Kubota"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Juyondai",
-    "aliases": [
-      "쥬욘다이",
-      "주욘다이",
-      "Juyondai"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Hakkaisan",
-    "aliases": [
-      "핫카이산",
-      "Hakkaisan"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Hwayo",
-    "aliases": [
-      "화요",
-      "Hwayo"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Ilpoom Jinro",
-    "aliases": [
-      "일품진로",
-      "일품 진로",
-      "Ilpoom Jinro"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Boksoondoga",
-    "aliases": [
-      "복순도가",
-      "Boksoondoga"
-    ],
-    "scope": "brand",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Gin",
-    "aliases": [
-      "진",
-      "Gin"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Rum",
-    "aliases": [
-      "럼",
-      "Rum"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Sherry",
-    "aliases": [
-      "셰리",
-      "쉐리",
-      "Sherry"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Bourbon",
-    "aliases": [
-      "버번",
-      "Bourbon"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Solera",
-    "aliases": [
-      "솔레라",
-      "Solera"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Original",
-    "aliases": [
-      "오리지널",
-      "Original"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Harmony",
-    "aliases": [
-      "하모니",
-      "Harmony"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Uigeadail",
-    "aliases": [
-      "우거달",
-      "Uigeadail"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Reserve",
-    "aliases": [
-      "리저브",
-      "Reserve"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  },
-  {
-    "canonical": "Single Malt",
-    "aliases": [
-      "싱글몰트",
-      "싱글 몰트",
-      "Single Malt"
-    ],
-    "scope": "expression",
-    "source_url": "https://sooljang.local/curated-brand-aliases-v2",
-    "checked_on": "2026-12-15"
-  }
+	{
+		"canonical": "Ballantines",
+		"aliases": ["발렌타인", "Ballantine’s", "Ballantines"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Royal Salute",
+		"aliases": ["로얄살루트", "Royal Salute"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Chivas Regal",
+		"aliases": ["시바스 리갈", "Chivas Regal"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Glenlivet",
+		"aliases": ["글렌리벳", "The Glenlivet", "Glenlivet", "더 글렌리벳"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Aberlour",
+		"aliases": ["아벨라워", "Aberlour"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Jameson",
+		"aliases": ["제임슨", "Jameson"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Redbreast",
+		"aliases": ["레드브레스트", "Redbreast"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Beefeater",
+		"aliases": ["비피터", "Beefeater"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Monkey 47",
+		"aliases": ["몽키47", "Monkey 47"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Malibu",
+		"aliases": ["말리부", "Malibu"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Havana Club",
+		"aliases": ["하바나 클럽", "Havana Club"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Kahlua",
+		"aliases": ["깔루아", "Kahlúa", "Kahlua"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Martell",
+		"aliases": ["마르텔", "Martell"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Perrier Jouet",
+		"aliases": ["페리에 주에", "Perrier-Jouët", "Perrier Jouet"],
+		"scope": "brand",
+		"source_url": "https://www.pernod-ricard-korea.com/pernod-ricard-korea",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "GlenAllachie",
+		"aliases": ["글렌알라키", "GlenAllachie"],
+		"scope": "brand",
+		"source_url": "https://www.lottehotel.com/cms/asset/2026/04/27/39519/BAR%2081%20MENU%20260426.pdf",
+		"checked_on": "2026-10-11"
+	},
+	{
+		"canonical": "Macallan",
+		"aliases": ["맥캘란", "더 맥캘란", "The Macallan", "Macallan"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Glenfiddich",
+		"aliases": ["글렌피딕", "Glenfiddich"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Glenmorangie",
+		"aliases": ["글렌모렌지", "Glenmorangie"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "GlenDronach",
+		"aliases": [
+			"글렌드로낙",
+			"더 글렌드로낙",
+			"The GlenDronach",
+			"GlenDronach"
+		],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Glenfarclas",
+		"aliases": ["글렌파클라스", "Glenfarclas"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Balvenie",
+		"aliases": ["발베니", "더 발베니", "The Balvenie", "Balvenie"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Springbank",
+		"aliases": ["스프링뱅크", "Springbank"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Ardbeg",
+		"aliases": ["아드벡", "아드백", "Ardbeg"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Laphroaig",
+		"aliases": ["라프로익", "Laphroaig"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Lagavulin",
+		"aliases": ["라가불린", "Lagavulin"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bowmore",
+		"aliases": ["보모어", "Bowmore"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bruichladdich",
+		"aliases": ["브룩라디", "Bruichladdich"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bunnahabhain",
+		"aliases": ["부나하벤", "Bunnahabhain"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Caol Ila",
+		"aliases": ["쿨일라", "카올일라", "Caol Ila"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Kilchoman",
+		"aliases": ["킬호만", "Kilchoman"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Talisker",
+		"aliases": ["탈리스커", "Talisker"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Highland Park",
+		"aliases": ["하이랜드 파크", "하이랜드파크", "Highland Park"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Oban",
+		"aliases": ["오반", "Oban"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Dalmore",
+		"aliases": ["달모어", "더 달모어", "The Dalmore", "Dalmore"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Dalwhinnie",
+		"aliases": ["달위니", "Dalwhinnie"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Cragganmore",
+		"aliases": ["크래간모어", "Cragganmore"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Singleton",
+		"aliases": ["싱글톤", "더 싱글톤", "The Singleton", "Singleton"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Glengoyne",
+		"aliases": ["글렌고인", "Glengoyne"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Glen Scotia",
+		"aliases": ["글렌스코시아", "글렌 스코시아", "Glen Scotia"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Arran",
+		"aliases": ["아란", "Arran"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "BenRiach",
+		"aliases": ["벤리악", "BenRiach"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Benromach",
+		"aliases": ["벤로막", "Benromach"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Clynelish",
+		"aliases": ["클라이넬리쉬", "클라이넬리시", "Clynelish"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Deanston",
+		"aliases": ["딘스톤", "Deanston"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Edradour",
+		"aliases": ["에드라두어", "Edradour"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Glencadam",
+		"aliases": ["글렌카담", "Glencadam"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Mortlach",
+		"aliases": ["모틀락", "Mortlach"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Old Pulteney",
+		"aliases": ["올드 풀트니", "올드풀트니", "Old Pulteney"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Tobermory",
+		"aliases": ["토버모리", "Tobermory"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Johnnie Walker",
+		"aliases": ["조니워커", "조니 워커", "Johnnie Walker"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Dewars",
+		"aliases": ["듀어스", "Dewar’s", "Dewars"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Famous Grouse",
+		"aliases": [
+			"페이머스 그라우스",
+			"페이머스그라우스",
+			"The Famous Grouse",
+			"Famous Grouse"
+		],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Monkey Shoulder",
+		"aliases": ["몽키숄더", "몽키 숄더", "Monkey Shoulder"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Wild Turkey",
+		"aliases": ["와일드터키", "와일드 터키", "Wild Turkey"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Makers Mark",
+		"aliases": ["메이커스 마크", "메이커스마크", "Maker’s Mark", "Makers Mark"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Buffalo Trace",
+		"aliases": ["버팔로 트레이스", "버팔로트레이스", "Buffalo Trace"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Woodford Reserve",
+		"aliases": ["우드포드 리저브", "우드포드리저브", "Woodford Reserve"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Knob Creek",
+		"aliases": ["놉크릭", "놉 크릭", "Knob Creek"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Blantons",
+		"aliases": ["블랑톤", "블랜톤", "Blanton’s", "Blantons"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Eagle Rare",
+		"aliases": ["이글레어", "이글 레어", "Eagle Rare"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Elijah Craig",
+		"aliases": ["일라이저 크레이그", "일라이자 크레이그", "Elijah Craig"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Four Roses",
+		"aliases": ["포로지스", "포 로지스", "Four Roses"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Jack Daniels",
+		"aliases": ["잭다니엘", "잭 다니엘", "Jack Daniel’s", "Jack Daniels"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Jim Beam",
+		"aliases": ["짐빔", "짐 빔", "Jim Beam"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bulleit",
+		"aliases": ["불렛", "Bulleit"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Michters",
+		"aliases": ["믹터스", "Michter’s", "Michters"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bookers",
+		"aliases": ["부커스", "Booker’s", "Bookers"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Old Forester",
+		"aliases": ["올드 포레스터", "올드포레스터", "Old Forester"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bushmills",
+		"aliases": ["부쉬밀", "부시밀", "Bushmills"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Kavalan",
+		"aliases": ["카발란", "Kavalan"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Yamazaki",
+		"aliases": ["야마자키", "Yamazaki"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Hakushu",
+		"aliases": ["하쿠슈", "Hakushu"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Hibiki",
+		"aliases": ["히비키", "Hibiki"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Nikka",
+		"aliases": ["니카", "닛카", "Nikka"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Yoichi",
+		"aliases": ["요이치", "Yoichi"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Miyagikyo",
+		"aliases": ["미야기쿄", "Miyagikyo"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Chita",
+		"aliases": ["치타", "The Chita", "Chita"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Suntory",
+		"aliases": ["산토리", "Suntory"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Dom Perignon",
+		"aliases": ["돔페리뇽", "돔 페리뇽", "Dom Pérignon", "Dom Perignon"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Krug",
+		"aliases": ["크룩", "크루그", "Krug"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Moet Chandon",
+		"aliases": ["모엣샹동", "모엣 샹동", "Moët & Chandon", "Moet Chandon"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Veuve Clicquot",
+		"aliases": ["뵈브클리코", "뵈브 클리코", "Veuve Clicquot"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bollinger",
+		"aliases": ["볼랭저", "볼랑저", "Bollinger"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Louis Roederer",
+		"aliases": ["루이 로드레", "루이로드레", "Louis Roederer"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Opus One",
+		"aliases": ["오퍼스원", "오퍼스 원", "Opus One"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Chateau Margaux",
+		"aliases": ["샤또 마고", "샤토 마고", "Château Margaux", "Chateau Margaux"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Chateau Lafite",
+		"aliases": [
+			"샤또 라피트",
+			"샤토 라피트",
+			"Château Lafite",
+			"Chateau Lafite"
+		],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Chateau Latour",
+		"aliases": [
+			"샤또 라투르",
+			"샤토 라투르",
+			"Château Latour",
+			"Chateau Latour"
+		],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Chateau Mouton",
+		"aliases": ["샤또 무통", "샤토 무통", "Château Mouton", "Chateau Mouton"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Chateau Haut Brion",
+		"aliases": [
+			"샤또 오브리옹",
+			"샤토 오브리옹",
+			"Château Haut-Brion",
+			"Chateau Haut Brion"
+		],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Sassicaia",
+		"aliases": ["사시카이아", "Sassicaia"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Tignanello",
+		"aliases": ["티냐넬로", "Tignanello"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Cloudy Bay",
+		"aliases": ["클라우디 베이", "클라우디베이", "Cloudy Bay"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Penfolds",
+		"aliases": ["펜폴즈", "Penfolds"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Caymus",
+		"aliases": ["케이머스", "Caymus"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Montes Alpha",
+		"aliases": ["몬테스 알파", "몬테스알파", "Montes Alpha"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Hendricks",
+		"aliases": ["헨드릭스", "Hendrick’s", "Hendricks"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Tanqueray",
+		"aliases": ["탱커레이", "Tanqueray"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bombay Sapphire",
+		"aliases": ["봄베이 사파이어", "봄베이사파이어", "Bombay Sapphire"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Roku",
+		"aliases": ["로쿠", "Roku"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Ki No Bi",
+		"aliases": ["키노비", "기노비", "Ki No Bi"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Don Julio",
+		"aliases": ["돈훌리오", "돈 훌리오", "Don Julio"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Patron",
+		"aliases": ["패트론", "페트론", "Patrón", "Patron"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Clase Azul",
+		"aliases": ["클라세 아줄", "클라세아줄", "Clase Azul"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Jose Cuervo",
+		"aliases": ["호세쿠엘보", "호세 쿠엘보", "Jose Cuervo"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bacardi",
+		"aliases": ["바카디", "Bacardi"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Diplomatico",
+		"aliases": ["디플로마티코", "Diplomático", "Diplomatico"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Zacapa",
+		"aliases": ["자카파", "Zacapa"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Hennessy",
+		"aliases": ["헤네시", "Hennessy"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Remy Martin",
+		"aliases": ["레미마틴", "레미 마틴", "Rémy Martin", "Remy Martin"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Camus",
+		"aliases": ["까뮤", "카뮈", "Camus"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Courvoisier",
+		"aliases": ["쿠르부아지에", "꾸르부아지에", "Courvoisier"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Cointreau",
+		"aliases": ["코인트로", "쿠앵트로", "Cointreau"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Chartreuse",
+		"aliases": ["샤르트뢰즈", "Chartreuse"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Campari",
+		"aliases": ["캄파리", "Campari"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Aperol",
+		"aliases": ["아페롤", "Aperol"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Dassai",
+		"aliases": ["닷사이", "Dassai"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Kubota",
+		"aliases": ["쿠보타", "구보타", "Kubota"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Juyondai",
+		"aliases": ["쥬욘다이", "주욘다이", "Juyondai"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Hakkaisan",
+		"aliases": ["핫카이산", "Hakkaisan"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Hwayo",
+		"aliases": ["화요", "Hwayo"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Ilpoom Jinro",
+		"aliases": ["일품진로", "일품 진로", "Ilpoom Jinro"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Boksoondoga",
+		"aliases": ["복순도가", "Boksoondoga"],
+		"scope": "brand",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Gin",
+		"aliases": ["진", "Gin"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Rum",
+		"aliases": ["럼", "Rum"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Sherry",
+		"aliases": ["셰리", "쉐리", "Sherry"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Bourbon",
+		"aliases": ["버번", "Bourbon"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Solera",
+		"aliases": ["솔레라", "Solera"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Original",
+		"aliases": ["오리지널", "Original"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Harmony",
+		"aliases": ["하모니", "Harmony"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Uigeadail",
+		"aliases": ["우거달", "Uigeadail"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Reserve",
+		"aliases": ["리저브", "Reserve"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	},
+	{
+		"canonical": "Single Malt",
+		"aliases": ["싱글몰트", "싱글 몰트", "Single Malt"],
+		"scope": "expression",
+		"source_url": "https://sooljang.local/curated-brand-aliases-v2",
+		"checked_on": "2026-12-15"
+	}
 ]

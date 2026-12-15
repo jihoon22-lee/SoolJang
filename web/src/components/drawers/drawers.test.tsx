@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/api/client";
 import { ToastProvider } from "@/components/ui/Toast";
+import { EditTastingModal } from "./EditTastingModal";
 import { QuickIntakeDrawer } from "./QuickIntakeDrawer";
 import { QuickTastingDrawer } from "./QuickTastingDrawer";
 import { SommelierDrawer } from "./SommelierDrawer";
@@ -19,6 +20,7 @@ vi.mock("@/api/client", async (orig) => {
       listProducts: vi.fn(),
       tastingTaxonomy: vi.fn(),
       createTasting: vi.fn(),
+      updateTasting: vi.fn(),
       aiSuggestFlavors: vi.fn(),
       listCategories: vi.fn(),
       listVendors: vi.fn(),
@@ -358,6 +360,215 @@ describe("v2 Drawers", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /카메라 스캔 시작/ }));
     expect(await screen.findByText(/카메라를 시작할 수 없습니다/)).toBeInTheDocument();
+  });
+
+  it("StoreScanDrawer evaluates store buy verdicts against local avg price and AI range", async () => {
+    vi.mocked(api.lookupBarcode).mockResolvedValueOnce({
+      barcode: "5060568320014",
+      normalized: "5060568320014",
+      barcode_type: "ean13",
+      source: "local",
+      local_match: { product_id: "p1", sku_id: "s1", product_name: "글렌알라키 15년" },
+    } as never);
+    vi.mocked(api.getProduct).mockResolvedValueOnce({
+      id: "p1",
+      name: "글렌알라키 15년",
+      effective_rating: "9",
+      metrics: { in_stock_count: 1, avg_paid_price: "100000" },
+    } as never);
+
+    wrap(<StoreScanDrawer open onOpenChange={vi.fn()} onRegisterPrefill={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("바코드 직접 입력"), {
+      target: { value: "5060568320014" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "조회" }));
+    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+
+    const priceInput = screen.getByLabelText(/매장 판매가/);
+    fireEvent.change(priceInput, { target: { value: "85000" } });
+    expect(screen.getByText(/내 평단가보다 15% 저렴/)).toBeInTheDocument();
+
+    fireEvent.change(priceInput, { target: { value: "102000" } });
+    expect(screen.getByText(/평단가 수준/)).toBeInTheDocument();
+
+    fireEvent.change(priceInput, { target: { value: "130000" } });
+    expect(screen.getByText(/내 평단가보다 30% 비쌈/)).toBeInTheDocument();
+
+    // AI range verdict branches + sources + web search badge
+    vi.mocked(api.lookupBarcode).mockResolvedValueOnce({
+      barcode: "9999999999999",
+      normalized: "9999999999999",
+      barcode_type: "ean13",
+      source: "not_found",
+    } as never);
+    vi.mocked(api.aiLookupProduct).mockResolvedValueOnce({
+      query: "9999999999999",
+      name_ko: "미등록 위스키",
+      summary: "시세 요약",
+      market_price_min_krw: 100000,
+      market_price_max_krw: 150000,
+      used_web_search: true,
+      sources: [
+        { title: "공식몰", url: "https://shop.example.com/item", domain: "shop.example.com" },
+        { title: "잘못된링크", url: "javascript:alert(1)", domain: "bad" },
+      ],
+      provider: "openai",
+      model: "gpt-4.1-mini",
+    } as never);
+    fireEvent.change(screen.getByLabelText("바코드 직접 입력"), {
+      target: { value: "9999999999999" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "조회" }));
+    expect(await screen.findByText(/미등록 바코드/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /AI 시세·정보 조회/ }));
+    expect(await screen.findByText("웹 검색 근거 포함")).toBeInTheDocument();
+    expect(screen.getByText("공식몰")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/매장 판매가/), { target: { value: "80000" } });
+    expect(screen.getByText(/AI 시세 하단 이하/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/매장 판매가/), { target: { value: "120000" } });
+    expect(screen.getByText(/적정 시세 범위/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/매장 판매가/), { target: { value: "180000" } });
+    expect(screen.getByText(/AI 시세 상단 초과/)).toBeInTheDocument();
+  });
+
+  it("QuickIntakeDrawer supports FX purchase, receipt upload, and EditTastingModal saves edits", async () => {
+    vi.mocked(api.listCategories).mockResolvedValue({ items: [], max_depth: 0, depth_limit: 4 });
+    vi.mocked(api.listVendors).mockResolvedValue([]);
+    vi.mocked(api.createProduct).mockResolvedValueOnce({
+      id: "p-fx",
+      skus: [{ id: "sku-fx", volume_ml: 700 }],
+    } as never);
+    vi.mocked(api.createPurchase).mockResolvedValueOnce({ id: "pu-fx" } as never);
+    vi.mocked(api.uploadAttachment).mockRejectedValueOnce(new Error("upload-err"));
+
+    const onOpenChange = vi.fn();
+    const uIntake = wrap(<QuickIntakeDrawer open onOpenChange={onOpenChange} />);
+    fireEvent.change(screen.getByLabelText("제품명 *"), { target: { value: "야마자키 12년" } });
+    fireEvent.click(screen.getByRole("button", { name: /외화 구매/ }));
+    fireEvent.change(screen.getByLabelText("통화"), { target: { value: "JPY" } });
+    fireEvent.change(screen.getByLabelText("외화 단가"), { target: { value: "15000" } });
+    fireEvent.change(screen.getByLabelText("환율 (원)"), { target: { value: "9.2" } });
+    expect(screen.getByText(/환산 138,000원/)).toBeInTheDocument();
+
+    const fileInputs = document.querySelectorAll('input[type="file"]');
+    const receiptInput = fileInputs[1] as HTMLInputElement;
+    fireEvent.change(receiptInput, {
+      target: { files: [new File(["rcpt"], "receipt.jpg", { type: "image/jpeg" })] },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "술장에 등록" }));
+    await waitFor(() =>
+      expect(api.createPurchase).toHaveBeenCalledWith(
+        expect.objectContaining({
+          currency: "JPY",
+          fx_rate: "9.2",
+          foreign_unit_price: "15000",
+          unit_paid_price: "138000",
+        }),
+      ),
+    );
+    expect(await screen.findByText(/영수증 사진 업로드에 실패했습니다/)).toBeInTheDocument();
+    uIntake.unmount();
+
+    // EditTastingModal update flow
+    vi.mocked(api.updateTasting).mockResolvedValueOnce({ id: "t-edit" } as never);
+    const onClose = vi.fn();
+    const onSaved = vi.fn();
+    wrap(
+      <EditTastingModal
+        tasting={
+          {
+            id: "t-edit",
+            product_id: "p1",
+            product_name: "글렌알라키 15년",
+            tasted_on: "2026-11-20",
+            poured_ml: 30,
+            rating: 8,
+            place: "집",
+            companions: "혼술",
+            nose: "바닐라",
+            palate: "꿀",
+            finish: "오크",
+            note: "기존 메모",
+            flavor_tags: ["셰리", "꿀"],
+          } as never
+        }
+        onClose={onClose}
+        onSaved={onSaved}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("시음 날짜"), { target: { value: "2026-11-21" } });
+    fireEvent.change(screen.getByLabelText("따른 양 (ml)"), { target: { value: "45" } });
+    fireEvent.change(screen.getByLabelText("향 (Nose)"), { target: { value: "꿀" } });
+    fireEvent.change(screen.getByLabelText("맛 (Palate)"), { target: { value: "셰리" } });
+    fireEvent.change(screen.getByLabelText("여운 (Finish)"), { target: { value: "길다" } });
+    fireEvent.change(screen.getByLabelText("장소"), { target: { value: "바" } });
+    fireEvent.change(screen.getByLabelText("함께한 사람"), { target: { value: "친구" } });
+    fireEvent.change(screen.getByLabelText("시음 메모"), { target: { value: "수정된 메모" } });
+    fireEvent.change(screen.getByLabelText("향미 태그 (쉼표 구분)"), {
+      target: { value: "#셰리, 초콜릿" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "수정 저장" }));
+    await waitFor(() =>
+      expect(api.updateTasting).toHaveBeenCalledWith(
+        "t-edit",
+        expect.objectContaining({
+          tasted_on: "2026-11-21",
+          poured_ml: 45,
+          note: "수정된 메모",
+          flavor_tags: ["셰리", "초콜릿"],
+        }),
+      ),
+    );
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles EditTastingModal error and QuickIntakeDrawer duplicate FX validation", async () => {
+    // EditTastingModal error branch + null tasting
+    vi.mocked(api.updateTasting).mockRejectedValueOnce(new Error("upd-fail"));
+    const uEditErr = wrap(
+      <EditTastingModal
+        tasting={
+          { id: "t-e2", product_id: "p1", product_name: "테스트", tasted_on: "2026-11-20" } as never
+        }
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "수정 저장" }));
+    expect(await screen.findByText("시음 수정에 실패했습니다")).toBeInTheDocument();
+    uEditErr.unmount();
+
+    // QuickIntakeDrawer FX validation error + duplicate candidate existing product flow
+    vi.mocked(api.listCategories).mockResolvedValue({ items: [], max_depth: 0, depth_limit: 4 });
+    vi.mocked(api.listVendors).mockResolvedValue([]);
+    vi.mocked(api.aiExtractIntake).mockResolvedValueOnce({
+      provider: "openai",
+      name: "기존 위스키",
+      duplicate_candidates: [{ product_id: "p-dup", name: "기존 위스키", in_stock_count: 1 }],
+    } as never);
+    vi.mocked(api.getProduct).mockResolvedValueOnce({
+      id: "p-dup",
+      skus: [{ id: "sku-dup", volume_ml: 700 }],
+    } as never);
+    vi.mocked(api.createPurchase).mockResolvedValueOnce({ id: "pu-dup" } as never);
+    const uDup = wrap(<QuickIntakeDrawer open onOpenChange={vi.fn()} />);
+    const dupInputs = document.querySelectorAll('input[type="file"]');
+    fireEvent.change(dupInputs[0] as HTMLInputElement, {
+      target: { files: [new File(["lbl"], "label.jpg", { type: "image/jpeg" })] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "AI 분석하기" }));
+    const dupBtn = await screen.findByRole("button", { name: /기존 위스키 \(보유 1병\)/ });
+    fireEvent.click(dupBtn);
+    expect(screen.getByLabelText("규격 용량 (ml)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /외화 구매/ }));
+    fireEvent.change(screen.getByLabelText("외화 단가"), { target: { value: "10000" } });
+    fireEvent.click(screen.getByRole("button", { name: "술장에 등록" }));
+    expect((await screen.findAllByText(/환율이 필요합니다/)).length).toBeGreaterThanOrEqual(1);
+    fireEvent.change(screen.getByLabelText("환율 (원)"), { target: { value: "9.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "술장에 등록" }));
+    await waitFor(() => expect(api.createPurchase).toHaveBeenCalled());
+    uDup.unmount();
   });
 
   it("handles drawer validation and error branches cleanly", async () => {
