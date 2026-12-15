@@ -7,9 +7,25 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from sooljang.domain.flavor_taxonomy import SENSORY_AXES
 from sooljang.infrastructure.database.models import BottleStatus
+
+_VALID_SENSORY_KEYS = frozenset(k for k, _ in SENSORY_AXES)
+
+
+def _validate_sensory_profile(value: dict[str, int] | None) -> dict[str, int] | None:
+    if value is None:
+        return None
+    cleaned: dict[str, int] = {}
+    for key, score in value.items():
+        if key not in _VALID_SENSORY_KEYS:
+            raise ValueError(f"지원하지 않는 감각 축입니다: {key}")
+        if not isinstance(score, int) or isinstance(score, bool) or not 1 <= score <= 5:
+            raise ValueError(f"감각 점수는 1~5 정수여야 합니다: {key}={score}")
+        cleaned[key] = score
+    return cleaned
 
 
 class ShelfLifeAdviceOut(BaseModel):
@@ -92,6 +108,11 @@ class TastingCreate(BaseModel):
     place: str | None = Field(default=None, max_length=200)
     companions: str | None = None
 
+    @field_validator("sensory_profile")
+    @classmethod
+    def _check_sensory(cls, value: dict[str, int] | None) -> dict[str, int] | None:
+        return _validate_sensory_profile(value)
+
 
 class TastingUpdate(BaseModel):
     tasted_on: datetime.date | None = None
@@ -105,6 +126,11 @@ class TastingUpdate(BaseModel):
     sensory_profile: dict[str, int] | None = None
     place: str | None = Field(default=None, max_length=200)
     companions: str | None = None
+
+    @field_validator("sensory_profile")
+    @classmethod
+    def _check_sensory(cls, value: dict[str, int] | None) -> dict[str, int] | None:
+        return _validate_sensory_profile(value)
 
 
 class TastingOut(BaseModel):

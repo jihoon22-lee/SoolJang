@@ -343,7 +343,7 @@ async def create_product(
                 product_id=product.id,
                 volume_ml=sku_in.volume_ml,
                 barcode=barcode,
-                barcode_type=sku_in.barcode_type or barcode_type,
+                barcode_type=barcode_type,
                 package_note=sku_in.package_note,
             )
         )
@@ -540,7 +540,7 @@ async def update_sku(
             if dup is not None:
                 raise ValidationFailedError(f"이미 다른 규격에 등록된 바코드입니다: {barcode}")
         sku.barcode = barcode
-        sku.barcode_type = data.get("barcode_type") or barcode_type
+        sku.barcode_type = barcode_type
     if "package_note" in data:
         sku.package_note = data["package_note"]
     await session.commit()

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
 from sooljang.api.deps import SessionDep, UserDep
-from sooljang.api.errors import ConflictError, NotFoundError
+from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
 from sooljang.clock import utc_now
 from sooljang.infrastructure.database.models import Bottle, BottleStatus, StorageLocation
 
@@ -80,6 +80,8 @@ async def create_location(
     payload: StorageLocationCreate, session: SessionDep, user_id: UserDep
 ) -> StorageLocationOut:
     name = payload.name.strip()
+    if not name:
+        raise ValidationFailedError("보관 위치 이름을 입력하세요")
     exists = await session.scalar(
         select(StorageLocation.id).where(
             StorageLocation.user_id == user_id,
@@ -111,8 +113,24 @@ async def update_location(
     )
     if loc is None:
         raise NotFoundError("보관 위치를 찾을 수 없습니다")
-    for k, v in payload.model_dump(exclude_unset=True).items():
-        setattr(loc, k, v.strip() if k == "name" and v else v)
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and data["name"] is not None:
+        cleaned = data["name"].strip()
+        if not cleaned:
+            raise ValidationFailedError("보관 위치 이름을 입력하세요")
+        dup = await session.scalar(
+            select(StorageLocation.id).where(
+                StorageLocation.user_id == user_id,
+                StorageLocation.name == cleaned,
+                StorageLocation.id != loc.id,
+                StorageLocation.deleted_at.is_(None),
+            )
+        )
+        if dup is not None:
+            raise ConflictError(f"이미 같은 이름의 보관 위치가 있습니다: {cleaned}")
+        data["name"] = cleaned
+    for k, v in data.items():
+        setattr(loc, k, v)
     await session.commit()
     return StorageLocationOut(id=loc.id, name=loc.name, kind=loc.kind, note=loc.note)
 

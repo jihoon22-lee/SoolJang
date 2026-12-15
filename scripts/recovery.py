@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 from sooljang import __version__
 
@@ -63,16 +63,21 @@ def require_space(path: Path, required: int, reserve: int = RESERVE_BYTES) -> No
         raise RecoveryError("복구 작업용 여유 공간이 부족합니다")
 
 
-def key_from_environment() -> Fernet:
+def key_from_environment() -> Fernet | MultiFernet:
     try:
-        return Fernet(os.environ["SOOLJANG_SECRET_KEY"].encode())
+        primary = os.environ["SOOLJANG_SECRET_KEY"].strip()
+        raw_prev = os.environ.get("SOOLJANG_PREVIOUS_SECRET_KEYS", "")
+        previous = [k.strip() for k in raw_prev.split(",") if k.strip() and k.strip() != primary]
+        if previous:
+            return MultiFernet([Fernet(primary.encode()), *(Fernet(k.encode()) for k in previous)])
+        return Fernet(primary.encode())
     except (KeyError, ValueError) as exc:
         raise RecoveryError(
             "복구 마스터 키가 없거나 유효하지 않습니다; 설정을 초기화하지 않습니다"
         ) from exc
 
 
-def check_key(fernet: Fernet, token: str) -> None:
+def check_key(fernet: Fernet | MultiFernet, token: str) -> None:
     try:
         if fernet.decrypt(token.encode()) != KEY_PROBE:
             raise InvalidToken
@@ -154,7 +159,7 @@ class Database:
             .strip()
         )
 
-    def state(self, fernet: Fernet) -> dict[str, Any]:
+    def state(self, fernet: Fernet | MultiFernet) -> dict[str, Any]:
         tables = json.loads(
             self.sql(
                 "SELECT coalesce(json_agg(tablename ORDER BY tablename), '[]'::json) "
@@ -179,14 +184,15 @@ class Database:
                 self.sql(
                     "SELECT coalesce(json_agg(json_build_object('path', storage_path, "
                     "'sha256', sha256, 'bytes', byte_size) ORDER BY storage_path, id), "
-                    "'[]'::json) FROM attachment"
+                    "'[]'::json) FROM attachment WHERE deleted_at IS NULL"
                 )
             )
         encrypted = json.loads(
             self.sql(
                 "SELECT coalesce(json_agg(json_build_array(table_name, column_name)), '[]'::json) "
                 "FROM information_schema.columns WHERE table_schema = 'public' "
-                "AND data_type = 'bytea' AND column_name LIKE '%ciphertext'"
+                "AND data_type = 'bytea' "
+                "AND (column_name LIKE '%ciphertext' OR column_name LIKE '%encrypted%')"
             )
         )
         for table, column in encrypted:
@@ -367,7 +373,7 @@ def _create_backup(
     database: Database,
     directory: Path,
     uploads: Path | None,
-    fernet: Fernet,
+    fernet: Fernet | MultiFernet,
     *,
     keep: int,
     reserve: int,

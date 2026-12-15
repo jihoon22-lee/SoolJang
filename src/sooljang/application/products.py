@@ -215,7 +215,13 @@ async def build_product_query(
             Product.id.in_(
                 select(ProductVariety.product_id)
                 .join(Variety, Variety.id == ProductVariety.variety_id)
-                .where(Variety.name.ilike(f"%{filters.variety.strip()}%"))
+                .where(
+                    ProductVariety.user_id == user_id,
+                    ProductVariety.deleted_at.is_(None),
+                    Variety.user_id == user_id,
+                    Variety.deleted_at.is_(None),
+                    Variety.name.ilike(f"%{filters.variety.strip()}%"),
+                )
             )
         )
 
@@ -434,6 +440,30 @@ async def soft_delete_product(session: AsyncSession, product: Product) -> None:
             )
             for bottle in bottles:
                 bottle.deleted_at = now
+    # 제품 삭제 시 연관 시음·태그·품종 링크도 함께 soft delete 해 통계·캘린더·태그 오염을 막는다.
+    from sooljang.infrastructure.database.models import TastingSession
+
+    tastings = await session.scalars(
+        select(TastingSession).where(
+            TastingSession.product_id == product.id, TastingSession.deleted_at.is_(None)
+        )
+    )
+    for tasting in tastings:
+        tasting.deleted_at = now
+    tag_links = await session.scalars(
+        select(ProductTag).where(
+            ProductTag.product_id == product.id, ProductTag.deleted_at.is_(None)
+        )
+    )
+    for tag_link in tag_links:
+        tag_link.deleted_at = now
+    variety_links = await session.scalars(
+        select(ProductVariety).where(
+            ProductVariety.product_id == product.id, ProductVariety.deleted_at.is_(None)
+        )
+    )
+    for variety_link in variety_links:
+        variety_link.deleted_at = now
     await session.flush()
 
 

@@ -68,7 +68,9 @@ def product_tasting_rating_query(user_id: uuid.UUID) -> Select[Any]:
     )
 
 
-def product_price_metrics_query(user_id: uuid.UUID, *, by_sku: bool = False) -> Select[Any]:
+def product_price_metrics_query(
+    user_id: uuid.UUID, *, by_sku: bool = False, product_id: uuid.UUID | None = None
+) -> Select[Any]:
     """제품/SKU 별 금액 파생 지표 (v2.0: NULL 제외, 실구매가 100ml 기본)."""
     list_amount = func.sum(_recorded_amount(Purchase.unit_list_price))
     paid_amount = func.sum(_recorded_amount(Purchase.unit_paid_price))
@@ -91,6 +93,10 @@ def product_price_metrics_query(user_id: uuid.UUID, *, by_sku: bool = False) -> 
 
     per_100ml_paid = paid_amount * literal(ML_PER_UNIT) / func.nullif(paid_volume, 0)
     per_100ml_list = list_amount * literal(ML_PER_UNIT) / func.nullif(list_volume, 0)
+
+    filters = [Product.user_id == user_id, Product.deleted_at.is_(None)]
+    if product_id is not None:
+        filters.append(Product.id == product_id)
 
     return (
         select(
@@ -129,7 +135,7 @@ def product_price_metrics_query(user_id: uuid.UUID, *, by_sku: bool = False) -> 
                 Purchase.deleted_at.is_(None),
             ),
         )
-        .where(Product.user_id == user_id, Product.deleted_at.is_(None))
+        .where(*filters)
         .group_by(Product.id, *([Sku.id] if by_sku else []))
     )
 
@@ -138,9 +144,14 @@ def _status_count(status: BottleStatus) -> ColumnElement[Any]:
     return func.count(case((Bottle.status == status, literal(1))))
 
 
-def product_bottle_tally_query(user_id: uuid.UUID, *, by_sku: bool = False) -> Select[Any]:
+def product_bottle_tally_query(
+    user_id: uuid.UUID, *, by_sku: bool = False, product_id: uuid.UUID | None = None
+) -> Select[Any]:
     unopened = _status_count(BottleStatus.UNOPENED)
     open_count = _status_count(BottleStatus.OPEN)
+    filters = [Product.user_id == user_id, Product.deleted_at.is_(None)]
+    if product_id is not None:
+        filters.append(Product.id == product_id)
 
     return (
         select(
@@ -174,18 +185,30 @@ def product_bottle_tally_query(user_id: uuid.UUID, *, by_sku: bool = False) -> S
                 Bottle.deleted_at.is_(None),
             ),
         )
-        .where(Product.user_id == user_id, Product.deleted_at.is_(None))
+        .where(*filters)
         .group_by(Product.id, *([Sku.id] if by_sku else []))
     )
 
 
-def sku_metrics_query(user_id: uuid.UUID) -> Select[Any]:
-    prices = product_price_metrics_query(user_id, by_sku=True).subquery("sku_prices")
-    tally = product_bottle_tally_query(user_id, by_sku=True).subquery("sku_bottles")
+def sku_metrics_query(user_id: uuid.UUID, *, product_id: uuid.UUID | None = None) -> Select[Any]:
+    prices = product_price_metrics_query(user_id, by_sku=True, product_id=product_id).subquery(
+        "sku_prices"
+    )
+    tally = product_bottle_tally_query(user_id, by_sku=True, product_id=product_id).subquery(
+        "sku_bottles"
+    )
     in_stock = func.coalesce(tally.c.in_stock, literal(0))
+    paid_qty = func.coalesce(prices.c.paid_quantity, literal(0))
     inventory_value = func.round(
         prices.c.paid_total * cast(in_stock, _MONEY) / func.nullif(prices.c.paid_quantity, 0), 2
     )
+    valued_in_stock_value = case(
+        (and_(in_stock > 0, paid_qty > 0), inventory_value),
+        else_=None,
+    )
+    sku_filters = [Sku.user_id == user_id, Sku.deleted_at.is_(None)]
+    if product_id is not None:
+        sku_filters.append(Sku.product_id == product_id)
     return (
         select(
             Sku.product_id.label("product_id"),
@@ -222,6 +245,7 @@ def sku_metrics_query(user_id: uuid.UUID) -> Select[Any]:
                 for name in ("unopened", "open", "finished", "gifted", "sold", "in_stock")
             ],
             inventory_value.label("inventory_value_at_cost"),
+            valued_in_stock_value.label("valued_in_stock_value"),
         )
         .select_from(Sku)
         .join(
@@ -234,12 +258,14 @@ def sku_metrics_query(user_id: uuid.UUID) -> Select[Any]:
         )
         .outerjoin(prices, prices.c.sku_id == Sku.id)
         .outerjoin(tally, tally.c.sku_id == Sku.id)
-        .where(Sku.user_id == user_id, Sku.deleted_at.is_(None))
+        .where(*sku_filters)
     )
 
 
-def product_metrics_query(user_id: uuid.UUID) -> Select[Any]:
-    skus = sku_metrics_query(user_id).subquery("sku_metrics")
+def product_metrics_query(
+    user_id: uuid.UUID, *, product_id: uuid.UUID | None = None
+) -> Select[Any]:
+    skus = sku_metrics_query(user_id, product_id=product_id).subquery("sku_metrics")
     list_qty = func.sum(skus.c.priced_quantity)
     paid_qty = func.sum(skus.c.paid_quantity)
     list_vol = func.sum(skus.c.list_volume)
@@ -248,6 +274,13 @@ def product_metrics_query(user_id: uuid.UUID) -> Select[Any]:
     paid_amount = func.sum(skus.c.paid_total)
     discount_list = func.sum(skus.c.discount_list_total)
     discount_paid = func.sum(skus.c.discount_paid_total)
+    total_in_stock = func.sum(skus.c.in_stock)
+    valued_in_stock_sum = func.sum(skus.c.valued_in_stock_value)
+    inventory_value = case(
+        (valued_in_stock_sum.is_not(None), valued_in_stock_sum),
+        (and_(total_in_stock == 0, paid_qty > 0), literal(Decimal("0.00"))),
+        else_=None,
+    )
 
     per_100ml_paid = paid_amount * literal(ML_PER_UNIT) / func.nullif(paid_vol, 0)
     per_100ml_list = list_amount * literal(ML_PER_UNIT) / func.nullif(list_vol, 0)
@@ -273,9 +306,9 @@ def product_metrics_query(user_id: uuid.UUID) -> Select[Any]:
                 "gifted",
                 "sold",
                 "in_stock",
-                "inventory_value_at_cost",
             )
         ],
+        inventory_value.label("inventory_value_at_cost"),
         (list_amount / func.nullif(list_qty, 0)).label("avg_list_price"),
         (paid_amount / func.nullif(paid_qty, 0)).label("avg_paid_price"),
         per_100ml_paid.label("price_per_100ml"),
@@ -286,8 +319,7 @@ def product_metrics_query(user_id: uuid.UUID) -> Select[Any]:
 
 
 def single_product_metrics_query(user_id: uuid.UUID, product_id: uuid.UUID) -> Select[Any]:
-    metrics = product_metrics_query(user_id).subquery("all_metrics")
-    return select(metrics).where(metrics.c.product_id == product_id)
+    return product_metrics_query(user_id, product_id=product_id)
 
 
 def purchase_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:

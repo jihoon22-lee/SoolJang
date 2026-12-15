@@ -57,6 +57,7 @@ from sooljang.domain.flavor_taxonomy import (
     SENSORY_AXES,
     opened_shelf_life_advice,
 )
+from sooljang.domain.metrics import quantize_rating
 from sooljang.infrastructure.database.models import (
     Bottle,
     BottleStatus,
@@ -116,11 +117,14 @@ async def list_drinkable_bottles(
         .join(Product, Product.id == Sku.product_id)
         .outerjoin(
             Vendor,
-            (Vendor.id == Purchase.vendor_id) & (Vendor.deleted_at.is_(None)),
+            (Vendor.id == Purchase.vendor_id)
+            & (Vendor.user_id == user_id)
+            & (Vendor.deleted_at.is_(None)),
         )
         .outerjoin(
             StorageLocation,
             (StorageLocation.id == Bottle.storage_location_id)
+            & (StorageLocation.user_id == user_id)
             & (StorageLocation.deleted_at.is_(None)),
         )
         .where(
@@ -151,7 +155,12 @@ async def list_drinkable_bottles(
             else None
         )
         advice = (
-            opened_shelf_life_advice(category_path=path, days_open=days_open, remaining_ratio=ratio)
+            opened_shelf_life_advice(
+                category_path=path,
+                days_open=days_open,
+                remaining_ratio=ratio,
+                abv=float(product.abv) if product.abv is not None else None,
+            )
             if bottle.status == BottleStatus.OPEN
             else None
         )
@@ -481,7 +490,7 @@ async def get_tasting_taxonomy() -> TaxonomyOut:
 async def get_tasting_calendar(
     session: SessionDep,
     user_id: UserDep,
-    month: Annotated[str, Query(pattern=r"^\d{4}-\d{2}$", description="YYYY-MM")],
+    month: Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM")],
 ) -> list[TastingCalendarDay]:
     year, mon = int(month[:4]), int(month[5:7])
     start = datetime.date(year, mon, 1)
@@ -496,9 +505,12 @@ async def get_tasting_calendar(
                 func.coalesce(func.sum(TastingSession.poured_ml), 0),
                 func.avg(TastingSession.rating),
             )
+            .join(Product, Product.id == TastingSession.product_id)
             .where(
                 TastingSession.user_id == user_id,
                 TastingSession.deleted_at.is_(None),
+                Product.user_id == user_id,
+                Product.deleted_at.is_(None),
                 TastingSession.tasted_on >= start,
                 TastingSession.tasted_on <= end,
             )
@@ -511,7 +523,7 @@ async def get_tasting_calendar(
             date=d,
             count=int(cnt),
             total_poured_ml=int(poured),
-            avg_rating=Decimal(str(avg)).quantize(Decimal("0.1")) if avg is not None else None,
+            avg_rating=quantize_rating(Decimal(str(avg))) if avg is not None else None,
         )
         for d, cnt, poured, avg in rows
     ]
@@ -586,8 +598,12 @@ async def get_tastings(
     before: tuple[datetime.date, uuid.UUID] | None = None
     if cursor:
         decoded = Cursor.decode(cursor)
-        if decoded is not None and isinstance(decoded.sort_value, str):
+        if not isinstance(decoded.sort_value, str):
+            raise ValidationFailedError("cursor 값이 올바르지 않습니다")
+        try:
             before = (datetime.date.fromisoformat(decoded.sort_value), decoded.id)
+        except ValueError as error:
+            raise ValidationFailedError("cursor 날짜 형식이 올바르지 않습니다") from error
     rows = await list_tastings(
         session,
         user_id=user_id,
@@ -674,15 +690,21 @@ async def update_tasting(
 ) -> TastingOut:
     await lock_user_writes(session, user_id)
     record = await session.scalar(
-        select(TastingSession).where(
+        select(TastingSession)
+        .join(Product, Product.id == TastingSession.product_id)
+        .where(
             TastingSession.id == tasting_id,
             TastingSession.user_id == user_id,
             TastingSession.deleted_at.is_(None),
+            Product.user_id == user_id,
+            Product.deleted_at.is_(None),
         )
     )
     if record is None:
         raise NotFoundError("시음 기록을 찾을 수 없습니다")
     data = payload.model_dump(exclude_unset=True)
+    if "tasted_on" in data and data["tasted_on"] is None:
+        raise ValidationFailedError("시음 날짜는 비울 수 없습니다")
     if "flavor_tags" in data and data["flavor_tags"] is not None:
         data["flavor_tags"] = list(
             dict.fromkeys(t.strip() for t in data["flavor_tags"] if t.strip())
@@ -720,11 +742,15 @@ async def restore_tasting(
     await lock_user_writes(session, user_id)
     cutoff = utc_now() - datetime.timedelta(days=30)
     record = await session.scalar(
-        select(TastingSession).where(
+        select(TastingSession)
+        .join(Product, Product.id == TastingSession.product_id)
+        .where(
             TastingSession.id == tasting_id,
             TastingSession.user_id == user_id,
             TastingSession.deleted_at.is_not(None),
             TastingSession.deleted_at >= cutoff,
+            Product.user_id == user_id,
+            Product.deleted_at.is_(None),
         )
     )
     if record is None:

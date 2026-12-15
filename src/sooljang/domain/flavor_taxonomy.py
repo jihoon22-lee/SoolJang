@@ -112,6 +112,8 @@ class ShelfLifeAdvice:
 def resolve_flavor_group(category_path: tuple[str, ...] | list[str]) -> str:
     """카테고리 경로에서 대표 향미 그룹 키를 결정한다."""
     joined = " ".join(category_path).lower()
+    if any(k in joined for k in ("위스키", "whisky", "whiskey", "버번", "싱글몰트", "스카치")):
+        return "whisky"
     if any(k in joined for k in ("와인", "wine", "포트", "셰리", "샴페인", "스파클링")):
         return "wine"
     if any(k in joined for k in ("사케", "sake", "니혼슈", "청주")):
@@ -120,9 +122,10 @@ def resolve_flavor_group(category_path: tuple[str, ...] | list[str]) -> str:
         return "beer"
     if any(k in joined for k in ("전통주", "막걸리", "탁주", "약주", "증류식 소주")):
         return "traditional"
+    tokens = {part.strip().lower() for part in category_path}
     if any(
-        k in joined for k in ("진", "럼", "데낄라", "메즈칼", "보드카", "브랜디", "리큐르", "백주")
-    ):
+        k in joined for k in ("데낄라", "메즈칼", "보드카", "브랜디", "리큐르", "백주", "증류주")
+    ) or bool(tokens & {"진", "럼", "gin", "rum"}):
         return "spirits"
     return DEFAULT_FLAVOR_GROUP
 
@@ -132,12 +135,19 @@ def opened_shelf_life_advice(
     category_path: tuple[str, ...] | list[str],
     days_open: int | None,
     remaining_ratio: float | None = None,
+    abv: float | None = None,
 ) -> ShelfLifeAdvice | None:
     """개봉 경과일과 잔량 비율로 주종별 풍미 변화 참고 배지를 계산한다."""
     if days_open is None or days_open < 0:
         return None
     group = resolve_flavor_group(category_path)
     joined = " ".join(category_path).lower()
+
+    # 전통주 > 증류주(안동소주·화요 등) 또는 25도 이상 고도수는 장기 보관 증류주로 분류한다.
+    is_distilled_traditional = group == "traditional" and (
+        any(k in joined for k in ("증류주", "증류식", "소주", "리큐르"))
+        or (abv is not None and abv >= 25.0)
+    )
 
     # 주정강화 와인은 일반 와인보다 오래 간다.
     if group == "wine" and any(k in joined for k in ("포트", "셰리", "마데이라", "주정강화")):
@@ -151,7 +161,7 @@ def opened_shelf_life_advice(
         "sake": (14, 30),
         "traditional": (7, 21),
     }
-    if group in thresholds:
+    if group in thresholds and not is_distilled_traditional:
         watch_days, soon_days = thresholds[group]
         if days_open >= soon_days:
             return ShelfLifeAdvice("drink_soon", f"개봉 {days_open}일 · 빠른 음용 권장", soon_days)
@@ -159,7 +169,7 @@ def opened_shelf_life_advice(
             return ShelfLifeAdvice("watch", f"개봉 {days_open}일 · 풍미 변화 참고", watch_days)
         return ShelfLifeAdvice("fresh", f"개봉 {days_open}일", soon_days)
 
-    # 고도수 증류주(위스키·스피릿): 저잔량(25% 이하) + 장기 개봉 시 산화 참고
+    # 고도수 증류주(위스키·스피릿·증류식 전통주): 저잔량(25% 이하) + 장기 개봉 시 산화 참고
     if remaining_ratio is not None and remaining_ratio <= 0.25 and days_open >= 180:
         return ShelfLifeAdvice("watch", f"개봉 {days_open}일 · 저잔량 산화 참고", 180)
     return ShelfLifeAdvice("fresh", f"개봉 {days_open}일", None)

@@ -6,8 +6,16 @@ import datetime
 import uuid
 from decimal import Decimal
 from typing import Annotated
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from sooljang.domain.purchase_fx import MAX_AMOUNT, MAX_FX_RATE, reconcile_foreign_price
 from sooljang.infrastructure.database.models import BarcodeType, BottleStatus, VendorKind
@@ -63,7 +71,7 @@ class ProductBase(BaseModel):
     region: str | None = Field(default=None, max_length=120)
     abv: Decimal | None = Field(default=None, ge=0, le=100, description="도수(%)")
     vintage: int | None = Field(default=None, ge=1800, le=2200)
-    age_years: Decimal | None = Field(default=None, ge=0)
+    age_years: Decimal | None = Field(default=None, ge=0, le=Decimal("999.9"))
     #: 10점 만점 1점 단위 정수 (0~10, NULL=시음 평균 자동 사용).
     personal_rating: int | None = Field(default=None, ge=0, le=10)
     note: str | None = None
@@ -86,7 +94,7 @@ class ProductUpdate(BaseModel):
     region: str | None = Field(default=None, max_length=120)
     abv: Decimal | None = Field(default=None, ge=0, le=100)
     vintage: int | None = Field(default=None, ge=1800, le=2200)
-    age_years: Decimal | None = Field(default=None, ge=0)
+    age_years: Decimal | None = Field(default=None, ge=0, le=Decimal("999.9"))
     personal_rating: int | None = Field(default=None, ge=0, le=10)
     note: str | None = None
     variety_names: list[str] | None = Field(default=None, max_length=20)
@@ -184,18 +192,42 @@ class ProductPage(BaseModel):
     next_cursor: str | None = None
 
 
+def _validate_optional_http_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 2000:
+        raise ValueError("URL은 2000자를 넘을 수 없습니다")
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("URL은 http:// 또는 https:// 형식이어야 합니다")
+    return cleaned
+
+
 class VendorCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     kind: VendorKind = VendorKind.OTHER
-    url: str | None = None
+    url: str | None = Field(default=None, max_length=2000)
     note: str | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str | None) -> str | None:
+        return _validate_optional_http_url(value)
 
 
 class VendorUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     kind: VendorKind | None = None
-    url: str | None = None
+    url: str | None = Field(default=None, max_length=2000)
     note: str | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str | None) -> str | None:
+        return _validate_optional_http_url(value)
 
 
 class VendorOut(BaseModel):

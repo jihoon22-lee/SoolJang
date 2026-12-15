@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import stat
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Protocol
@@ -76,12 +78,20 @@ def save_upload(
     data: bytes,
     suffix: str = "",
 ) -> str:
-    """파일을 저장하고 상대 경로를 반환한다. 같은 내용이면 덮어쓰지 않는다."""
+    """파일을 임시 파일 + 원자적 rename 으로 저장한다. 같은 내용이면 덮어쓰지 않는다."""
     relative = f"{user_id}/{sha256}{suffix}{extension}"
     path = Path(base_dir) / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
-        path.write_bytes(data)
+        fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".upload-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.replace(tmp_name, path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+            raise
     return relative
 
 

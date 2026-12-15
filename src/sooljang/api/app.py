@@ -99,8 +99,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "평점은 10점 정수 체계이며, 기본 100ml당 가격·가성비는 실구매가 기준이다."
         ),
         version=__version__,
-        openapi_url=f"{API_PREFIX}/openapi.json",
-        docs_url=f"{API_PREFIX}/docs",
+        openapi_url=None if settings.is_production else f"{API_PREFIX}/openapi.json",
+        docs_url=None if settings.is_production else f"{API_PREFIX}/docs",
         redoc_url=None,
         responses=_COMMON_RESPONSES,
     )
