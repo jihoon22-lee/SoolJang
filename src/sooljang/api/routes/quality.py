@@ -38,72 +38,117 @@ class QualityReportOut(BaseModel):
 
 @router.get("", response_model=QualityReportOut, summary="데이터 품질 리포트")
 async def get_quality_report(session: SessionDep, user_id: UserDep) -> QualityReportOut:
-    products = list(
-        await session.scalars(
-            select(Product).where(Product.user_id == user_id, Product.deleted_at.is_(None))
+    # ORM 관계 selectin 하이드레이션을 피해 필요한 컬럼만 경량 프로젝션·LIMIT 100 으로 조회한다.
+    missing_cat_rows = (
+        await session.execute(
+            select(Product.id, Product.name)
+            .where(
+                Product.user_id == user_id,
+                Product.deleted_at.is_(None),
+                Product.category_id.is_(None),
+            )
+            .order_by(Product.updated_at.desc())
+            .limit(100)
         )
-    )
-    skus = list(
-        await session.scalars(select(Sku).where(Sku.user_id == user_id, Sku.deleted_at.is_(None)))
-    )
-    sku_by_id = {s.id: s for s in skus}
-    prod_ids_with_sku = {s.product_id for s in skus}
-    prod_by_id = {p.id: p for p in products}
-
+    ).all()
     missing_category = [
-        QualityItemOut(id=p.id, product_id=p.id, reason="category", label=p.name)
-        for p in products
-        if p.category_id is None
+        QualityItemOut(id=pid, product_id=pid, reason="category", label=name)
+        for pid, name in missing_cat_rows
     ]
+
+    sku_exists = (
+        select(Sku.id)
+        .where(Sku.product_id == Product.id, Sku.user_id == user_id, Sku.deleted_at.is_(None))
+        .exists()
+    )
+    missing_vol_rows = (
+        await session.execute(
+            select(Product.id, Product.name)
+            .where(Product.user_id == user_id, Product.deleted_at.is_(None), ~sku_exists)
+            .order_by(Product.updated_at.desc())
+            .limit(100)
+        )
+    ).all()
     missing_volume = [
-        QualityItemOut(id=p.id, product_id=p.id, reason="volume", label=p.name)
-        for p in products
-        if p.id not in prod_ids_with_sku
+        QualityItemOut(id=pid, product_id=pid, reason="volume", label=name)
+        for pid, name in missing_vol_rows
     ]
 
-    purchases = list(
-        await session.scalars(
-            select(Purchase).where(Purchase.user_id == user_id, Purchase.deleted_at.is_(None))
+    missing_price_rows = (
+        await session.execute(
+            select(Purchase.id, Product.id, Product.name, Purchase.purchased_on, Purchase.quantity)
+            .join(Sku, Sku.id == Purchase.sku_id)
+            .join(Product, Product.id == Sku.product_id)
+            .where(
+                Purchase.user_id == user_id,
+                Purchase.deleted_at.is_(None),
+                Sku.deleted_at.is_(None),
+                Product.deleted_at.is_(None),
+                Purchase.unit_paid_price.is_(None),
+            )
+            .order_by(Purchase.updated_at.desc())
+            .limit(100)
         )
-    )
-    missing_price: list[QualityItemOut] = []
-    missing_vendor: list[QualityItemOut] = []
-    for pur in purchases:
-        sku = sku_by_id.get(pur.sku_id)
-        prod = prod_by_id.get(sku.product_id) if sku else None
-        if prod is None:
-            continue
-        label = f"{prod.name} ({pur.purchased_on or '날짜 미기록'} · {pur.quantity}병)"
-        if pur.unit_paid_price is None:
-            missing_price.append(
-                QualityItemOut(id=pur.id, product_id=prod.id, reason="price", label=label)
-            )
-        if pur.vendor_id is None:
-            missing_vendor.append(
-                QualityItemOut(id=pur.id, product_id=prod.id, reason="vendor", label=label)
-            )
+    ).all()
+    missing_price = [
+        QualityItemOut(
+            id=pur_id,
+            product_id=prod_id,
+            reason="price",
+            label=f"{prod_name} ({purchased_on or '날짜 미기록'} · {qty}병)",
+        )
+        for pur_id, prod_id, prod_name, purchased_on, qty in missing_price_rows
+    ]
 
-    vendors = list(
-        await session.scalars(
-            select(Vendor).where(Vendor.user_id == user_id, Vendor.deleted_at.is_(None))
+    missing_vendor_rows = (
+        await session.execute(
+            select(Purchase.id, Product.id, Product.name, Purchase.purchased_on, Purchase.quantity)
+            .join(Sku, Sku.id == Purchase.sku_id)
+            .join(Product, Product.id == Sku.product_id)
+            .where(
+                Purchase.user_id == user_id,
+                Purchase.deleted_at.is_(None),
+                Sku.deleted_at.is_(None),
+                Product.deleted_at.is_(None),
+                Purchase.vendor_id.is_(None),
+            )
+            .order_by(Purchase.updated_at.desc())
+            .limit(100)
         )
-    )
-    by_norm: dict[str, list[Vendor]] = defaultdict(list)
-    for v in vendors:
-        by_norm[normalize_name_for_matching(v.name)].append(v)
+    ).all()
+    missing_vendor = [
+        QualityItemOut(
+            id=pur_id,
+            product_id=prod_id,
+            reason="vendor",
+            label=f"{prod_name} ({purchased_on or '날짜 미기록'} · {qty}병)",
+        )
+        for pur_id, prod_id, prod_name, purchased_on, qty in missing_vendor_rows
+    ]
+
+    vendor_rows = (
+        await session.execute(
+            select(Vendor.id, Vendor.name).where(
+                Vendor.user_id == user_id, Vendor.deleted_at.is_(None)
+            )
+        )
+    ).all()
+    by_norm: dict[str, list[tuple[uuid.UUID, str]]] = defaultdict(list)
+    for vid, vname in vendor_rows:
+        by_norm[normalize_name_for_matching(vname)].append((vid, vname))
     duplicate_vendors = [
         DuplicateVendorGroupOut(
             normalized_name=norm,
-            vendors=[{"id": str(v.id), "name": v.name} for v in group],
+            vendors=[{"id": str(vid), "name": vname} for vid, vname in group],
         )
         for norm, group in by_norm.items()
         if len(group) >= 2
     ]
 
     return QualityReportOut(
-        missing_category=missing_category[:100],
-        missing_price=missing_price[:100],
-        missing_vendor=missing_vendor[:100],
-        missing_volume=missing_volume[:100],
+        missing_category=missing_category,
+        missing_price=missing_price,
+        missing_vendor=missing_vendor,
+        missing_volume=missing_volume,
         duplicate_vendors=duplicate_vendors,
     )

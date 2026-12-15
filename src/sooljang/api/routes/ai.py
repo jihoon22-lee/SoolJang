@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
+import uuid
+from collections import deque
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, UploadFile, status
@@ -37,7 +41,7 @@ from sooljang.application.ai_service import (
 )
 from sooljang.infrastructure.ai.providers import AiProviderError, ImageInput
 from sooljang.infrastructure.database.models.ai_settings import ProviderKind
-from sooljang.infrastructure.media import InvalidImageError, process_uploaded_image
+from sooljang.infrastructure.media import InvalidImageError, process_vision_image
 from sooljang.infrastructure.storage import (
     UploadTooLargeError,
     read_upload_within_limit,
@@ -47,6 +51,28 @@ from sooljang.infrastructure.storage import (
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 MAX_OCR_IMAGE_BYTES = 12 * 1024 * 1024
+AI_RATE_LIMIT_PER_MINUTE = 20
+_ai_rate_buckets: dict[uuid.UUID, deque[float]] = {}
+
+
+class AiRateLimitedError(DomainError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    error_type = "ai-rate-limited"
+    title = "AI 요청이 너무 많습니다"
+
+
+def _enforce_ai_rate_limit(user_id: uuid.UUID) -> None:
+    now = time.monotonic()
+    bucket = _ai_rate_buckets.setdefault(user_id, deque())
+    while bucket and now - bucket[0] > 60.0:
+        bucket.popleft()
+    if len(bucket) >= AI_RATE_LIMIT_PER_MINUTE:
+        raise AiRateLimitedError("잠시 후 다시 시도하세요 (분당 AI 요청 한도 초과)")
+    bucket.append(now)
+
+
+def reset_ai_rate_limiter() -> None:
+    _ai_rate_buckets.clear()
 
 
 class AiUpstreamError(DomainError):
@@ -120,18 +146,22 @@ async def test_ai_setting(
     )
 
 
-async def _prepare_vision_image(upload: UploadFile) -> ImageInput:
+async def _prepare_vision_image(upload: UploadFile, *, optional: bool = False) -> ImageInput | None:
     try:
         raw = await read_upload_within_limit(upload, max_bytes=MAX_OCR_IMAGE_BYTES)
     except UploadTooLargeError as error:
         raise ValidationFailedError("이미지 크기가 12MB 제한을 초과했습니다") from error
-    if not raw or sniff_image_extension(raw) is None:
+    if not raw:
+        if optional:
+            return None
+        raise ValidationFailedError("지원하는 이미지 파일(JPG/PNG/WebP/HEIC)을 첨부하세요")
+    if sniff_image_extension(raw) is None:
         raise ValidationFailedError("지원하는 이미지 파일(JPG/PNG/WebP/HEIC)을 첨부하세요")
     try:
-        processed = await run_in_threadpool(process_uploaded_image, raw)
+        vision_bytes = await run_in_threadpool(process_vision_image, raw)
     except InvalidImageError as error:
         raise ValidationFailedError(str(error)) from error
-    return ImageInput(data=processed.medium_bytes, media_type="image/webp")
+    return ImageInput(data=vision_bytes, media_type="image/webp")
 
 
 @router.post(
@@ -147,9 +177,18 @@ async def ai_extract_intake(
     receipt_image: Annotated[UploadFile | None, File(description="선택 영수증 사진")] = None,
     provider: Annotated[ProviderKind | None, Form()] = None,
 ) -> IntakeExtractOut:
-    images = [await _prepare_vision_image(label_image)]
-    if receipt_image is not None and receipt_image.filename:
-        images.append(await _prepare_vision_image(receipt_image))
+    _enforce_ai_rate_limit(user_id)
+    if receipt_image is not None:
+        prepared_label, prepared_receipt = await asyncio.gather(
+            _prepare_vision_image(label_image),
+            _prepare_vision_image(receipt_image, optional=True),
+        )
+        assert prepared_label is not None
+        images = [prepared_label] + ([prepared_receipt] if prepared_receipt is not None else [])
+    else:
+        prepared_label = await _prepare_vision_image(label_image)
+        assert prepared_label is not None
+        images = [prepared_label]
     try:
         return await extract_intake_from_images(
             session, settings, user_id, images=images, preferred_provider=provider
@@ -165,6 +204,7 @@ async def ai_extract_intake(
 async def ai_sommelier(
     payload: SommelierRequest, session: SessionDep, settings: SettingsDep, user_id: UserDep
 ) -> SommelierResponseOut:
+    _enforce_ai_rate_limit(user_id)
     try:
         return await recommend_from_cellar(
             session,
@@ -187,6 +227,7 @@ async def ai_sommelier(
 async def ai_lookup_product(
     payload: ProductLookupRequest, session: SessionDep, settings: SettingsDep, user_id: UserDep
 ) -> ProductLookupOut:
+    _enforce_ai_rate_limit(user_id)
     try:
         return await lookup_product_with_ai(
             session,
@@ -207,6 +248,7 @@ async def ai_lookup_product(
 async def ai_suggest_flavors(
     payload: FlavorSuggestRequest, session: SessionDep, settings: SettingsDep, user_id: UserDep
 ) -> FlavorSuggestOut:
+    _enforce_ai_rate_limit(user_id)
     try:
         return await suggest_flavors_from_note(
             session,

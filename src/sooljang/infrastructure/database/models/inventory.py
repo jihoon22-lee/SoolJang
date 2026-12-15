@@ -122,6 +122,7 @@ class Purchase(Base, EntityMixin):
         Index("ix_purchase_sku_id", "sku_id"),
         Index("ix_purchase_user_id_purchased_on", "user_id", "purchased_on"),
         Index("ix_purchase_user_id_updated_at", "user_id", "updated_at"),
+        Index("ix_purchase_user_id_deleted_at_sku_id", "user_id", "deleted_at", "sku_id"),
     )
 
     def __repr__(self) -> str:
