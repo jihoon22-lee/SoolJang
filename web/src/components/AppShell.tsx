@@ -50,15 +50,26 @@ export function AppShell({
   const [offline, setOffline] = useState(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
+  const [swUpdater, setSwUpdater] = useState<((reloadPage?: boolean) => Promise<void>) | null>(
+    null,
+  );
 
   useEffect(() => {
     const goOff = () => setOffline(true);
     const goOn = () => setOffline(false);
+    const onSwUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail;
+      if (typeof detail === "function") {
+        setSwUpdater(() => detail as (reloadPage?: boolean) => Promise<void>);
+      }
+    };
     window.addEventListener("offline", goOff);
     window.addEventListener("online", goOn);
+    window.addEventListener("sooljang:sw-update", onSwUpdate);
     return () => {
       window.removeEventListener("offline", goOff);
       window.removeEventListener("online", goOn);
+      window.removeEventListener("sooljang:sw-update", onSwUpdate);
     };
   }, []);
 
@@ -173,7 +184,7 @@ export function AppShell({
             type="button"
             onClick={() => setCmdOpen(true)}
             aria-label="빠른 검색"
-            className="rounded-lg p-2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg p-2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
           >
             <Search className="h-4 w-4" />
           </button>
@@ -181,19 +192,33 @@ export function AppShell({
             type="button"
             onClick={cycleTheme}
             aria-label="테마 전환"
-            className="rounded-lg p-2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg p-2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
           >
             {resolved === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
           <NavLink
             to="/settings"
             aria-label="설정"
-            className="rounded-lg p-2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg p-2 text-[var(--ink-muted)] hover:text-[var(--ink)]"
           >
             <Settings className="h-4 w-4" />
           </NavLink>
         </div>
       </header>
+
+      {/* PWA Update Banner */}
+      {swUpdater && (
+        <output className="flex flex-wrap items-center justify-center gap-3 bg-[var(--accent-soft)] px-4 py-2 text-xs font-medium text-[var(--accent)] md:pl-60">
+          <span>술장 새 버전이 준비되었습니다.</span>
+          <button
+            type="button"
+            onClick={() => void swUpdater(true)}
+            className="rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+          >
+            지금 새로고침
+          </button>
+        </output>
+      )}
 
       {/* Offline Read Notice */}
       {offline && (

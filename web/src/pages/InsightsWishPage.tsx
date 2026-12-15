@@ -31,7 +31,7 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import { formatMoney, formatRating, todayLocal } from "@/format";
+import { formatMoney, formatRating, safeHttpUrl, todayLocal } from "@/format";
 
 const CHART_COLORS = ["#D99438", "#C45367", "#5DA0B5", "#5BA87F", "#8E90B8", "#D4AA34"];
 
@@ -44,11 +44,11 @@ export function InsightsWishPage() {
     period === "year"
       ? `${now.getFullYear()}-01-01`
       : period === "6m"
-        ? new Date(now.getFullYear(), now.getMonth() - 5, 1).toISOString().slice(0, 10)
+        ? todayLocal(new Date(now.getFullYear(), now.getMonth() - 5, 1))
         : undefined;
 
   const insightsQuery = useQuery({
-    queryKey: ["stats", "insights", period],
+    queryKey: ["stats", "insights", period, dateFrom ?? "all"],
     queryFn: () => api.statsInsights(dateFrom ? { date_from: dateFrom } : undefined),
   });
 
@@ -493,17 +493,20 @@ function WishlistSection() {
                   )}
                 </div>
                 <div className="flex items-center gap-1">
-                  {item.reference_urls?.[0] && (
-                    <a
-                      href={item.reference_urls[0]}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label="참고 링크 열기"
-                      className="rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--accent)]"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                    </a>
-                  )}
+                  {(() => {
+                    const safeHref = safeHttpUrl(item.reference_urls?.[0]);
+                    return safeHref ? (
+                      <a
+                        href={safeHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="참고 링크 열기"
+                        className="rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                      </a>
+                    ) : null;
+                  })()}
                   <button
                     type="button"
                     aria-label="위시 삭제"

@@ -14,6 +14,7 @@ export default defineConfig({
       injectRegister: false,
       workbox: {
         navigateFallback: "/index.html",
+        navigateFallbackDenylist: [/^\/api\//],
         globPatterns: ["**/*.{js,css,html,svg,png,ico}"],
       },
       manifest: {

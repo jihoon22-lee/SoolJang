@@ -1,7 +1,7 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Edit3, GlassWater, Plus, Sparkles, Star, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   ApiError,
@@ -33,6 +33,7 @@ import {
   formatPercent,
   formatRating,
   formatVolume,
+  safeHttpUrl,
   todayLocal,
 } from "@/format";
 
@@ -55,6 +56,14 @@ export function ProductDetailPage({
   const [addPurchaseOpen, setAddPurchaseOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [aiInfo, setAiInfo] = useState<ProductLookupResult | null>(null);
+
+  useEffect(() => {
+    if (!productId) return;
+    setAiInfo(null);
+    setEditOpen(false);
+    setAddPurchaseOpen(false);
+    setDeleteOpen(false);
+  }, [productId]);
 
   const productQuery = useQuery({
     queryKey: ["products", productId],
@@ -374,24 +383,28 @@ export function ProductDetailPage({
           )}
           {(aiInfo.sources?.length ?? 0) > 0 && (
             <div className="flex flex-wrap gap-2 pt-1">
-              {(aiInfo.sources ?? []).map((src) => (
-                <a
-                  key={src.url}
-                  href={src.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-lg bg-[var(--surface)] px-2 py-1 text-[11px] text-[var(--accent)] underline"
-                >
-                  {src.domain}
-                </a>
-              ))}
+              {(aiInfo.sources ?? []).map((src) => {
+                const safeHref = safeHttpUrl(src.url);
+                if (!safeHref) return null;
+                return (
+                  <a
+                    key={src.url}
+                    href={safeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-lg bg-[var(--surface)] px-2 py-1 text-[11px] text-[var(--accent)] underline"
+                  >
+                    {src.domain}
+                  </a>
+                );
+              })}
             </div>
           )}
         </Card>
       )}
 
       {/* 3-Tab Content (Radix Tabs) */}
-      <Tabs.Root defaultValue={initialTab} className="space-y-4">
+      <Tabs.Root key={product.id} defaultValue={initialTab} className="space-y-4">
         <Tabs.List className="flex gap-1 border-b border-[var(--border)]">
           {[
             { value: "overview", label: `개요 · 병 (${bottlesQuery.data?.length ?? 0})` },
@@ -684,6 +697,7 @@ export function ProductDetailPage({
 
       {/* Edit Product Modal */}
       <EditProductModal
+        key={`edit-${product.id}`}
         open={editOpen}
         onOpenChange={setEditOpen}
         product={product}
@@ -692,6 +706,7 @@ export function ProductDetailPage({
 
       {/* Add Purchase Drawer */}
       <AddPurchaseDrawer
+        key={`purchase-${product.id}`}
         open={addPurchaseOpen}
         onOpenChange={setAddPurchaseOpen}
         productId={product.id}
@@ -732,6 +747,17 @@ function EditProductModal({
   const [tags, setTags] = useState((product.tags ?? []).map((t) => t.name).join(", "));
   const [note, setNote] = useState(product.note ?? "");
 
+  useEffect(() => {
+    if (!open) return;
+    setName(product.name);
+    setNameEn(product.name_en ?? "");
+    setCountry(product.country ?? "");
+    setAbv(product.abv ?? "");
+    setRating(product.personal_rating ?? null);
+    setTags((product.tags ?? []).map((t) => t.name).join(", "));
+    setNote(product.note ?? "");
+  }, [open, product]);
+
   const mutation = useMutation({
     mutationFn: () =>
       api.updateProduct(product.id, {
@@ -756,6 +782,7 @@ function EditProductModal({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (mutation.isPending) return;
     mutation.mutate();
   };
 
@@ -830,6 +857,12 @@ function AddPurchaseDrawer({
   const [quantity, setQuantity] = useState("1");
   const [unitPaidPrice, setUnitPaidPrice] = useState("");
   const [unitListPrice, setUnitListPrice] = useState("");
+
+  useEffect(() => {
+    if (!open || !productId) return;
+    setSkuId(skus[0]?.id ?? "");
+    setPurchasedOn(todayLocal());
+  }, [open, productId, skus]);
 
   const vendorsQuery = useQuery({
     queryKey: ["vendors"],

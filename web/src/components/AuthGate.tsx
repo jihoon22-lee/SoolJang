@@ -10,6 +10,7 @@ import {
 } from "react";
 import { ApiError, api, setUnauthorizedListener, type User } from "@/api/client";
 import { clearPersistedQueryCache } from "@/api/queryClient";
+import { clearAllDrafts } from "@/lib/drafts";
 import { Button, FieldLabel, Input } from "./ui/primitives";
 
 interface AuthContextValue {
@@ -45,16 +46,21 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedListener(() => {
+      void qc.cancelQueries();
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+      clearPersistedQueryCache();
+      clearAllDrafts();
       qc.setQueryData(["auth", "me"], null);
-      qc.invalidateQueries({ queryKey: ["auth", "me"] });
     });
     return () => setUnauthorizedListener(null);
   }, [qc]);
 
   const logout = async () => {
     await api.logout().catch(() => undefined);
+    await qc.cancelQueries();
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
     clearPersistedQueryCache();
-    qc.clear();
+    clearAllDrafts();
     qc.setQueryData(["auth", "me"], null);
   };
 
@@ -73,7 +79,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (meQuery.data) {
+  const isAuthExpired =
+    meQuery.isError && meQuery.error instanceof ApiError && meQuery.error.status === 401;
+
+  if (meQuery.data && !isAuthExpired) {
     return (
       <AuthContext.Provider value={{ user: meQuery.data, logout, refreshUser }}>
         {children}
@@ -87,6 +96,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
     <LoginOrSetupCard
       needsSetup={needsSetup}
       onAuthenticated={(user) => {
+        // 계정 전환·재로그인 시 이전 사용자의 캐시와 초안을 완전히 분리한다.
+        void qc.cancelQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+        clearPersistedQueryCache();
+        clearAllDrafts();
         qc.setQueryData(["auth", "me"], user);
       }}
     />

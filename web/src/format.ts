@@ -73,6 +73,19 @@ export function formatCategoryPath(path: string[] | null | undefined): string {
   return !path || path.length === 0 ? "주종 미지정" : path.join(" › ");
 }
 
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2000) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function trimZeros(value: number): string {
   return String(Number(value.toFixed(2)));
 }
