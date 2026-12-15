@@ -4,14 +4,17 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "@/App";
-import { createQueryClient, queryPersister } from "@/api/queryClient";
+import { createQueryClient, queryPersister, shouldPersistQuery } from "@/api/queryClient";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ToastProvider } from "@/components/ui/Toast";
 import { ThemeProvider } from "@/lib/theme";
 import "@/styles/index.css";
 
-registerSW({
+const updateSW = registerSW({
   immediate: true,
+  onNeedRefresh() {
+    window.dispatchEvent(new CustomEvent("sooljang:sw-update", { detail: updateSW }));
+  },
 });
 
 const queryClient = createQueryClient();
@@ -27,7 +30,13 @@ createRoot(container).render(
       <ThemeProvider>
         <PersistQueryClientProvider
           client={queryClient}
-          persistOptions={{ persister: queryPersister, maxAge: 1000 * 60 * 60 * 24 }}
+          persistOptions={{
+            persister: queryPersister,
+            maxAge: 1000 * 60 * 60 * 24,
+            dehydrateOptions: {
+              shouldDehydrateQuery: shouldPersistQuery,
+            },
+          }}
         >
           <ToastProvider>
             <BrowserRouter>

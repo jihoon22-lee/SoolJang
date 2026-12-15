@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Receipt, Sparkles } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { Camera, Globe, Receipt, Sparkles } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api, type DuplicateProductCandidateOut } from "@/api/client";
 import { Drawer } from "@/components/ui/ModalDrawer";
@@ -14,7 +14,13 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import { todayLocal } from "@/format";
+import {
+  convertedPaidPrice,
+  FOREIGN_CURRENCIES,
+  FOREIGN_PRICE_MESSAGES,
+  foreignPriceProblem,
+} from "@/domain/purchaseFx";
+import { formatMoney, todayLocal } from "@/format";
 
 type DuplicateCandidate = DuplicateProductCandidateOut;
 
@@ -63,6 +69,46 @@ export function QuickIntakeDrawer({
   const [unitListPrice, setUnitListPrice] = useState("");
   const [unitPaidPrice, setUnitPaidPrice] = useState("");
   const [isGift, setIsGift] = useState(false);
+  const [useForeign, setUseForeign] = useState(false);
+  const [currency, setCurrency] = useState("JPY");
+  const [fxRate, setFxRate] = useState("");
+  const [foreignUnitPrice, setForeignUnitPrice] = useState("");
+
+  const createdProductIdRef = useRef<string | null>(null);
+  const createdSkuIdRef = useRef<string | null>(null);
+
+  const resetForm = () => {
+    setLabelFile(null);
+    setReceiptFile(null);
+    setDuplicates([]);
+    setExistingProductId("");
+    setName("");
+    setNameEn("");
+    setProducerName("");
+    setCategoryId("");
+    setCountry("");
+    setAbv("");
+    setVintage("");
+    setVolumeMl("700");
+    setBarcode("");
+    setPersonalRating(null);
+    setTagText("");
+    setNote("");
+    setAddPurchase(true);
+    setVendorId("");
+    setNewVendorName("");
+    setPurchasedOn(todayLocal());
+    setQuantity("1");
+    setUnitListPrice("");
+    setUnitPaidPrice("");
+    setIsGift(false);
+    setUseForeign(false);
+    setCurrency("JPY");
+    setFxRate("");
+    setForeignUnitPrice("");
+    createdProductIdRef.current = null;
+    createdSkuIdRef.current = null;
+  };
 
   const categoriesQuery = useQuery({
     queryKey: ["categories"],
@@ -77,7 +123,9 @@ export function QuickIntakeDrawer({
   });
 
   useEffect(() => {
-    if (!open || !prefill) return;
+    if (!open) return;
+    setPurchasedOn(todayLocal());
+    if (!prefill) return;
     if (prefill.name) setName(prefill.name);
     if (prefill.barcode) setBarcode(prefill.barcode);
     if (prefill.volume_ml) setVolumeMl(String(prefill.volume_ml));
@@ -119,23 +167,38 @@ export function QuickIntakeDrawer({
     },
   });
 
+  const computedForeignKrw =
+    useForeign && !isGift ? convertedPaidPrice(foreignUnitPrice, fxRate) : null;
+  const fxProblem =
+    useForeign && !isGift
+      ? foreignPriceProblem({
+          currency,
+          fxRate: fxRate || null,
+          foreignUnitPrice: foreignUnitPrice || null,
+          unitPaidPrice: unitPaidPrice || computedForeignKrw || null,
+        })
+      : null;
+
   const saveMutation = useMutation({
     mutationFn: async () => {
-      let targetProductId = existingProductId;
-      let targetSkuId: string | null = null;
+      let targetProductId = existingProductId || createdProductIdRef.current || "";
+      let targetSkuId: string | null = createdSkuIdRef.current;
       const vol = Number(volumeMl) || 700;
 
       if (targetProductId) {
-        const existing = await api.getProduct(targetProductId);
-        const foundSku = (existing.skus ?? []).find((s) => s.volume_ml === vol);
-        if (foundSku) {
-          targetSkuId = foundSku.id;
-        } else {
-          const createdSku = await api.addSku(targetProductId, {
-            volume_ml: vol,
-            barcode: barcode.trim() || null,
-          });
-          targetSkuId = createdSku.id;
+        if (!targetSkuId) {
+          const existing = await api.getProduct(targetProductId);
+          const foundSku = (existing.skus ?? []).find((s) => s.volume_ml === vol);
+          if (foundSku) {
+            targetSkuId = foundSku.id;
+          } else {
+            const createdSku = await api.addSku(targetProductId, {
+              volume_ml: vol,
+              barcode: barcode.trim() || null,
+            });
+            targetSkuId = createdSku.id;
+          }
+          createdSkuIdRef.current = targetSkuId;
         }
       } else {
         const tags = tagText
@@ -157,17 +220,11 @@ export function QuickIntakeDrawer({
         });
         targetProductId = created.id;
         targetSkuId = created.skus?.[0]?.id ?? null;
+        createdProductIdRef.current = targetProductId;
+        createdSkuIdRef.current = targetSkuId;
       }
 
-      if (labelFile && targetProductId) {
-        const fd = new FormData();
-        fd.append("file", labelFile);
-        fd.append("kind", "label");
-        fd.append("product_id", targetProductId);
-        fd.append("set_as_cover", "true");
-        await api.uploadAttachment(fd);
-      }
-
+      let createdPurchaseId: string | null = null;
       if (addPurchase && targetSkuId) {
         let resolvedVendorId = vendorId || null;
         if (!resolvedVendorId && newVendorName.trim()) {
@@ -177,33 +234,74 @@ export function QuickIntakeDrawer({
           });
           resolvedVendorId = createdVendor.id;
         }
-        await api.createPurchase({
+        const resolvedPaid = isGift
+          ? "0"
+          : useForeign
+            ? unitPaidPrice || computedForeignKrw || null
+            : unitPaidPrice || null;
+        const purchase = await api.createPurchase({
           sku_id: targetSkuId,
           vendor_id: resolvedVendorId,
           purchased_on: purchasedOn || null,
           quantity: Math.max(1, Number(quantity) || 1),
           unit_list_price: isGift ? "0" : unitListPrice || null,
-          unit_paid_price: isGift ? "0" : unitPaidPrice || null,
-          currency: "KRW",
+          unit_paid_price: resolvedPaid,
+          currency: useForeign && !isGift ? currency : "KRW",
+          fx_rate: useForeign && !isGift && fxRate.trim() ? fxRate.trim() : null,
+          foreign_unit_price:
+            useForeign && !isGift && foreignUnitPrice.trim() ? foreignUnitPrice.trim() : null,
           create_bottles: true,
         });
+        createdPurchaseId = purchase.id;
       }
 
-      return targetProductId;
+      const uploadWarnings: string[] = [];
+      if (labelFile && targetProductId) {
+        try {
+          const fd = new FormData();
+          fd.append("file", labelFile);
+          fd.append("kind", "label");
+          fd.append("product_id", targetProductId);
+          fd.append("set_as_cover", "true");
+          await api.uploadAttachment(fd);
+        } catch {
+          uploadWarnings.push("라벨 사진");
+        }
+      }
+      if (receiptFile && targetProductId) {
+        try {
+          const fd = new FormData();
+          fd.append("file", receiptFile);
+          fd.append("kind", "receipt");
+          if (createdPurchaseId) fd.append("purchase_id", createdPurchaseId);
+          else fd.append("product_id", targetProductId);
+          await api.uploadAttachment(fd);
+        } catch {
+          uploadWarnings.push("영수증 사진");
+        }
+      }
+
+      return { productId: targetProductId, uploadWarnings };
     },
-    onSuccess: (productId) => {
+    onSuccess: ({ productId, uploadWarnings }) => {
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["purchases"] });
       qc.invalidateQueries({ queryKey: ["bottles"] });
       qc.invalidateQueries({ queryKey: ["vendors"] });
+      qc.invalidateQueries({ queryKey: ["tags"] });
+      qc.invalidateQueries({ queryKey: ["producers"] });
+      qc.invalidateQueries({ queryKey: ["quality"] });
+      qc.invalidateQueries({ queryKey: ["attachments"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
-      toast.success("술장에 등록했습니다");
-      setName("");
-      setNameEn("");
-      setLabelFile(null);
-      setReceiptFile(null);
-      setDuplicates([]);
-      setExistingProductId("");
+      if (uploadWarnings.length > 0) {
+        toast.push(
+          `술장에 등록했으나 ${uploadWarnings.join(", ")} 업로드에 실패했습니다. 상세 화면에서 다시 첨부할 수 있습니다.`,
+          "info",
+        );
+      } else {
+        toast.success("술장에 등록했습니다");
+      }
+      resetForm();
       onOpenChange(false);
       navigate(`/cellar/${productId}`);
     },
@@ -214,8 +312,13 @@ export function QuickIntakeDrawer({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!existingProductId && !name.trim()) {
+    if (saveMutation.isPending) return;
+    if (!existingProductId && !createdProductIdRef.current && !name.trim()) {
       toast.error("술 이름을 입력하세요");
+      return;
+    }
+    if (addPurchase && fxProblem) {
+      toast.error(FOREIGN_PRICE_MESSAGES[fxProblem]);
       return;
     }
     saveMutation.mutate();
@@ -295,6 +398,30 @@ export function QuickIntakeDrawer({
                   {cand.name} (보유 {cand.in_stock_count}병)
                 </button>
               ))}
+            </div>
+          </div>
+        )}
+
+        {existingProductId && (
+          <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]/40 p-3">
+            <div>
+              <FieldLabel htmlFor="intake-existing-vol">규격 용량 (ml)</FieldLabel>
+              <Input
+                id="intake-existing-vol"
+                type="number"
+                value={volumeMl}
+                onChange={(e) => setVolumeMl(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <FieldLabel htmlFor="intake-existing-barcode">바코드 (신규 규격용)</FieldLabel>
+              <Input
+                id="intake-existing-barcode"
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                placeholder="EAN-13 / UPC"
+              />
             </div>
           </div>
         )}
@@ -501,32 +628,103 @@ export function QuickIntakeDrawer({
                 </div>
               </div>
               {!isGift && (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <FieldLabel htmlFor="intake-paid" hint="비우면 미기록">
-                      병당 실구매가 (원)
-                    </FieldLabel>
-                    <Input
-                      id="intake-paid"
-                      type="number"
-                      min={0}
-                      value={unitPaidPrice}
-                      onChange={(e) => setUnitPaidPrice(e.target.value)}
-                      placeholder="135000"
-                    />
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setUseForeign((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)] hover:underline"
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      {useForeign ? "원화(KRW)로 입력하기" : "외화 구매 (면세·해외직구) 입력"}
+                    </button>
+                    {computedForeignKrw && (
+                      <span className="tabular-nums text-[11px] font-semibold text-[var(--accent)]">
+                        환산 {formatMoney(computedForeignKrw)}
+                      </span>
+                    )}
                   </div>
-                  <div>
-                    <FieldLabel htmlFor="intake-list" hint="선택">
-                      병당 정가 (원)
-                    </FieldLabel>
-                    <Input
-                      id="intake-list"
-                      type="number"
-                      min={0}
-                      value={unitListPrice}
-                      onChange={(e) => setUnitListPrice(e.target.value)}
-                      placeholder="150000"
-                    />
+
+                  {useForeign && (
+                    <div className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 p-2.5">
+                      <div>
+                        <FieldLabel htmlFor="intake-currency">통화</FieldLabel>
+                        <SelectField
+                          id="intake-currency"
+                          value={currency}
+                          onChange={(e) => setCurrency(e.target.value)}
+                        >
+                          {FOREIGN_CURRENCIES.map((code) => (
+                            <option key={code} value={code}>
+                              {code}
+                            </option>
+                          ))}
+                        </SelectField>
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor="intake-fx-price">외화 단가</FieldLabel>
+                        <Input
+                          id="intake-fx-price"
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          value={foreignUnitPrice}
+                          onChange={(e) => setForeignUnitPrice(e.target.value)}
+                          placeholder="12000"
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor="intake-fx-rate">환율 (원)</FieldLabel>
+                        <Input
+                          id="intake-fx-rate"
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          value={fxRate}
+                          onChange={(e) => setFxRate(e.target.value)}
+                          placeholder="9.2"
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {fxProblem && (
+                    <p className="text-xs text-[var(--danger)]">
+                      {FOREIGN_PRICE_MESSAGES[fxProblem]}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <FieldLabel
+                        htmlFor="intake-paid"
+                        hint={
+                          useForeign && computedForeignKrw ? "비우면 환산가 적용" : "비우면 미기록"
+                        }
+                      >
+                        병당 실구매가 (원)
+                      </FieldLabel>
+                      <Input
+                        id="intake-paid"
+                        type="number"
+                        min={0}
+                        value={unitPaidPrice}
+                        onChange={(e) => setUnitPaidPrice(e.target.value)}
+                        placeholder={computedForeignKrw ?? "135000"}
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="intake-list" hint="선택">
+                        병당 정가 (원)
+                      </FieldLabel>
+                      <Input
+                        id="intake-list"
+                        type="number"
+                        min={0}
+                        value={unitListPrice}
+                        onChange={(e) => setUnitListPrice(e.target.value)}
+                        placeholder="150000"
+                      />
+                    </div>
                   </div>
                 </div>
               )}

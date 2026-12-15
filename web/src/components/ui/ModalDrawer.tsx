@@ -46,7 +46,7 @@ export function Modal({
               <button
                 type="button"
                 aria-label="닫기"
-                className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--ink)]"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--ink)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -94,7 +94,7 @@ export function Drawer({
               <button
                 type="button"
                 aria-label="닫기"
-                className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--ink)]"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--ink)]"
               >
                 <X className="h-4 w-4" />
               </button>

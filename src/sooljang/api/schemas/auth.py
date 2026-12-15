@@ -13,7 +13,7 @@ class LoginRequest(BaseModel):
     """로그인 요청."""
 
     email: EmailStr
-    password: str = Field(min_length=1, description="비밀번호")
+    password: str = Field(min_length=1, max_length=256, description="비밀번호")
 
 
 class UserOut(BaseModel):
@@ -49,6 +49,7 @@ class SetupRequest(BaseModel):
     email: EmailStr
     password: str = Field(
         min_length=MIN_PASSWORD_LENGTH,
+        max_length=256,
         description=f"{MIN_PASSWORD_LENGTH}자 이상",
     )
     display_name: str = Field(min_length=1, max_length=120)
@@ -63,8 +64,8 @@ class SetupStatus(BaseModel):
 class PasswordChangeRequest(BaseModel):
     """비밀번호 변경."""
 
-    current_password: str = Field(min_length=1)
-    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH)
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=256)
 
 
 class ProfileUpdateRequest(BaseModel):

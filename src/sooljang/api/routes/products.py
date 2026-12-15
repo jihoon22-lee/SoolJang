@@ -23,6 +23,7 @@ from sooljang.api.schemas.product import (
     ProductOut,
     ProductPage,
     ProductUpdate,
+    SimilarProductOut,
     SkuCreate,
     SkuOut,
     SkuUpdate,
@@ -343,7 +344,7 @@ async def create_product(
                 product_id=product.id,
                 volume_ml=sku_in.volume_ml,
                 barcode=barcode,
-                barcode_type=sku_in.barcode_type or barcode_type,
+                barcode_type=barcode_type,
                 package_note=sku_in.package_note,
             )
         )
@@ -476,6 +477,110 @@ async def bulk_update_products(
     return {"updated": len(products)}
 
 
+@router.get(
+    "/{product_id}/similar",
+    response_model=list[SimilarProductOut],
+    summary="유사한 취향의 술 추천 (향미·5축 감각 기반)",
+)
+async def get_similar_products(
+    product_id: uuid.UUID,
+    session: SessionDep,
+    user_id: UserDep,
+    limit: Annotated[int, Query(ge=1, le=12)] = 5,
+) -> list[SimilarProductOut]:
+    from collections import defaultdict
+
+    from sooljang.domain.similarity import ProductTasteVector, rank_similar_products
+    from sooljang.infrastructure.database.metrics_sql import product_stats_rows_query
+    from sooljang.infrastructure.database.models import TastingSession
+
+    await load_product(session, user_id=user_id, product_id=product_id)
+    live_products = (
+        await session.execute(
+            select(
+                Product.id,
+                Product.name,
+                Product.category_id,
+                Product.personal_rating,
+            ).where(
+                Product.user_id == user_id,
+                Product.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    stat_rows = (await session.execute(product_stats_rows_query(user_id))).all()
+    in_stock_map = {row.product_id: int(row.in_stock or 0) for row in stat_rows}
+    t_rows = (
+        await session.execute(
+            select(
+                TastingSession.product_id,
+                TastingSession.flavor_tags,
+                TastingSession.sensory_profile,
+                TastingSession.rating,
+            ).where(
+                TastingSession.user_id == user_id,
+                TastingSession.deleted_at.is_(None),
+            )
+        )
+    ).all()
+
+    tags_by_prod: dict[uuid.UUID, set[str]] = defaultdict(set)
+    sensory_sums: dict[uuid.UUID, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    rating_sums: dict[uuid.UUID, list[float]] = defaultdict(list)
+    for pid, tags, sensory, t_rating in t_rows:
+        for t in tags or []:
+            if isinstance(t, str) and t.strip():
+                tags_by_prod[pid].add(t.strip())
+        if isinstance(sensory, dict):
+            for axis, val in sensory.items():
+                if isinstance(val, int | float) and 1 <= val <= 5:
+                    sensory_sums[pid][axis].append(float(val))
+        if t_rating is not None:
+            rating_sums[pid].append(float(t_rating))
+
+    vectors: list[ProductTasteVector] = []
+    target_vec: ProductTasteVector | None = None
+    for pid, pname, cat_id, p_rating in live_products:
+        avg_sensory = {
+            axis: sum(vals) / len(vals) for axis, vals in sensory_sums.get(pid, {}).items() if vals
+        }
+        t_ratings = rating_sums.get(pid, [])
+        eff_rating = (
+            float(p_rating)
+            if p_rating is not None
+            else (round(sum(t_ratings) / len(t_ratings), 1) if t_ratings else None)
+        )
+        vec = ProductTasteVector(
+            product_id=pid,
+            product_name=pname,
+            category_id=cat_id,
+            sensory=avg_sensory,
+            flavor_tags=frozenset(tags_by_prod.get(pid, set())),
+            in_stock_count=in_stock_map.get(pid, 0),
+            effective_rating=eff_rating,
+        )
+        if pid == product_id:
+            target_vec = vec
+        vectors.append(vec)
+
+    if target_vec is None:
+        return []
+    matches = rank_similar_products(target_vec, vectors, limit=limit)
+    return [
+        SimilarProductOut(
+            product_id=m.product_id,
+            product_name=m.product_name,
+            score=m.score,
+            shared_flavors=list(m.shared_flavors),
+            in_stock_count=m.in_stock_count,
+            effective_rating=(
+                Decimal(str(m.effective_rating)) if m.effective_rating is not None else None
+            ),
+        )
+        for m in matches
+    ]
+
+
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT, summary="제품 삭제")
 async def delete_product(product_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
     await lock_user_writes(session, user_id)
@@ -540,7 +645,7 @@ async def update_sku(
             if dup is not None:
                 raise ValidationFailedError(f"이미 다른 규격에 등록된 바코드입니다: {barcode}")
         sku.barcode = barcode
-        sku.barcode_type = data.get("barcode_type") or barcode_type
+        sku.barcode_type = barcode_type
     if "package_note" in data:
         sku.package_note = data["package_note"]
     await session.commit()

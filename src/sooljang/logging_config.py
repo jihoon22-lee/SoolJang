@@ -16,6 +16,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SECRET_PATTERN = re.compile(
     r"(sk-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|"
     r"Bearer\s+[A-Za-z0-9._-]{12,}|sooljang_session=[^;\s]+)",
@@ -74,7 +75,7 @@ async def request_logging_middleware(
 ) -> Response:
     """요청별 ID를 부여하고 응답 시간·상태 코드를 구조화 로그로 남긴다."""
     incoming = request.headers.get("X-Request-ID", "").strip()
-    req_id = incoming[:64] if incoming and incoming.isascii() else uuid.uuid4().hex[:12]
+    req_id = incoming if _REQUEST_ID_RE.fullmatch(incoming) else uuid.uuid4().hex[:12]
     token = request_id_var.set(req_id)
     started = time.perf_counter()
     logger = logging.getLogger("sooljang.http")

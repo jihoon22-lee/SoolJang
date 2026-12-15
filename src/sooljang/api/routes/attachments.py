@@ -14,6 +14,7 @@ from starlette.responses import Response
 from sooljang.api.deps import SessionDep, SettingsDep, UserDep
 from sooljang.api.errors import NotFoundError, ValidationFailedError
 from sooljang.api.schemas.attachments import AttachmentOut
+from sooljang.application.write_locks import lock_user_writes
 from sooljang.clock import utc_now
 from sooljang.infrastructure.database.models import (
     Attachment,
@@ -142,6 +143,7 @@ async def upload_attachment(
     except InvalidImageError as error:
         raise ValidationFailedError(str(error)) from error
 
+    await lock_user_writes(session, user_id)
     existing = await session.scalar(
         select(Attachment).where(
             Attachment.user_id == user_id,
@@ -160,6 +162,17 @@ async def upload_attachment(
                 product.cover_attachment_id = existing.id
                 await session.commit()
         return _to_out(existing)
+
+    has_existing_blob = (
+        await session.scalar(
+            select(func.count(Attachment.id)).where(
+                Attachment.user_id == user_id,
+                Attachment.sha256 == processed.sha256,
+                Attachment.deleted_at.is_(None),
+            )
+        )
+        or 0
+    ) > 0
 
     storage_path = await run_in_threadpool(
         save_upload,
@@ -188,13 +201,14 @@ async def upload_attachment(
         suffix="_thumb",
     )
 
+    safe_filename = file.filename[:300] if file.filename else None
     attachment = Attachment(
         user_id=user_id,
         kind=kind,
         storage_path=storage_path,
         medium_path=medium_path,
         thumb_path=thumb_path,
-        original_filename=file.filename,
+        original_filename=safe_filename,
         content_type=processed.original_content_type,
         byte_size=len(processed.original_bytes),
         width=processed.width,
@@ -206,19 +220,26 @@ async def upload_attachment(
         bottle_id=bottle_id,
         tasting_session_id=tasting_session_id,
     )
-    session.add(attachment)
-    await session.flush()
+    try:
+        session.add(attachment)
+        await session.flush()
 
-    if product_id is not None:
-        product = await session.get(Product, product_id)
-        if product is not None and (set_as_cover or product.cover_attachment_id is None):
-            product.cover_attachment_id = attachment.id
-    elif tasting_session_id is not None:
-        tasting = await session.get(TastingSession, tasting_session_id)
-        if tasting is not None and tasting.photo_attachment_id is None:
-            tasting.photo_attachment_id = attachment.id
+        if product_id is not None:
+            product = await session.get(Product, product_id)
+            if product is not None and (set_as_cover or product.cover_attachment_id is None):
+                product.cover_attachment_id = attachment.id
+        elif tasting_session_id is not None:
+            tasting = await session.get(TastingSession, tasting_session_id)
+            if tasting is not None and tasting.photo_attachment_id is None:
+                tasting.photo_attachment_id = attachment.id
 
-    await session.commit()
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        if not has_existing_blob:
+            for rel_path in (storage_path, medium_path, thumb_path):
+                await run_in_threadpool(delete_stored_file, settings.upload_dir, rel_path)
+        raise
     await session.refresh(attachment)
     return _to_out(attachment)
 
@@ -266,6 +287,7 @@ async def attachment_content(
     size: Annotated[Literal["thumb", "medium", "original"], Query()] = "medium",
 ) -> Response:
     """ETag/304 캐싱을 지원해 썸네일·미디엄·원본 이미지를 반환한다."""
+    await lock_user_writes(session, user_id)
     row = await session.scalar(
         select(Attachment).where(
             Attachment.id == attachment_id,
@@ -284,7 +306,9 @@ async def attachment_content(
     )
 
     etag_value = f'"{(row.etag or row.sha256[:32])}-{size}"'
-    if request.headers.get("if-none-match") == etag_value:
+    inm = request.headers.get("if-none-match", "")
+    inm_tokens = [token.strip().removeprefix("W/") for token in inm.split(",") if token.strip()]
+    if "*" in inm_tokens or etag_value in inm_tokens:
         return Response(
             status_code=status.HTTP_304_NOT_MODIFIED,
             headers={
@@ -334,6 +358,7 @@ async def delete_attachment(
     settings: SettingsDep,
 ) -> None:
     """첨부 이미지를 삭제하고 대표 사진 참조·미사용 디스크 파일을 정리한다."""
+    await lock_user_writes(session, user_id)
     row = await session.scalar(
         select(Attachment).where(
             Attachment.id == attachment_id,

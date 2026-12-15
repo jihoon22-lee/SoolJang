@@ -20,7 +20,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
-    UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
@@ -103,6 +103,12 @@ class TastingSession(Base, EntityMixin):
         Index("ix_tasting_session_sku_id_tasted_on", "sku_id", "tasted_on"),
         Index("ix_tasting_session_user_id_tasted_on", "user_id", "tasted_on"),
         Index("ix_tasting_session_user_id_updated_at", "user_id", "updated_at"),
+        Index(
+            "ix_tasting_session_user_id_deleted_at_product_id",
+            "user_id",
+            "deleted_at",
+            "product_id",
+        ),
     )
 
     def __repr__(self) -> str:
@@ -156,19 +162,23 @@ class Attachment(Base, EntityMixin):
             " + (tasting_session_id IS NOT NULL)::int = 1",
             name="attachment_has_exactly_one_owner",
         ),
-        UniqueConstraint(
+        Index(
+            "uq_attachment_user_sha256_kind_owner",
             "user_id",
             "sha256",
             "kind",
             "product_id",
             "bottle_id",
             "tasting_session_id",
-            name="uq_attachment_user_sha256_kind_owner",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+            postgresql_where=text("deleted_at IS NULL"),
         ),
         Index("ix_attachment_product_id", "product_id"),
         Index("ix_attachment_bottle_id", "bottle_id"),
         Index("ix_attachment_tasting_session_id", "tasting_session_id"),
         Index("ix_attachment_user_id_updated_at", "user_id", "updated_at"),
+        Index("ix_attachment_user_id_sha256", "user_id", "sha256"),
     )
 
     def __repr__(self) -> str:

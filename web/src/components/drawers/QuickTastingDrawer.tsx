@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Sparkles } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import { Drawer } from "@/components/ui/ModalDrawer";
 import {
@@ -64,6 +64,16 @@ export function QuickTastingDrawer({
   const [flavorTags, setFlavorTags] = useState<string[]>([]);
   const [sensory, setSensory] = useState<Record<string, number>>({});
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [barSearch, setBarSearch] = useState("");
+  const [debouncedBarSearch, setDebouncedBarSearch] = useState("");
+
+  const hydratedRef = useRef(false);
+  const createdTastingIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedBarSearch(barSearch.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [barSearch]);
 
   const drinkablesQuery = useQuery({
     queryKey: ["bottles", "drinkable"],
@@ -72,8 +82,8 @@ export function QuickTastingDrawer({
   });
 
   const productsQuery = useQuery({
-    queryKey: ["products", "for-tasting"],
-    queryFn: () => api.listProducts({ limit: 100 }),
+    queryKey: ["products", "for-tasting", debouncedBarSearch],
+    queryFn: () => api.listProducts({ q: debouncedBarSearch || undefined, limit: 100 }),
     enabled: open && mode === "bar",
   });
 
@@ -84,16 +94,42 @@ export function QuickTastingDrawer({
     staleTime: 1000 * 60 * 60,
   });
 
+  const resetTastingFields = useCallback(() => {
+    setTastedOn(todayLocal());
+    setPouredMl("30");
+    setRating(null);
+    setPlace("");
+    setCompanions("");
+    setNose("");
+    setPalate("");
+    setFinish("");
+    setNote("");
+    setFlavorTags([]);
+    setSensory({});
+    setPhotoFile(null);
+    createdTastingIdRef.current = null;
+  }, []);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      hydratedRef.current = false;
+      createdTastingIdRef.current = null;
+      return;
+    }
     if (initialBottleId) {
+      resetTastingFields();
       setMode("bottle");
       setBottleId(initialBottleId);
+      setProductId("");
+      hydratedRef.current = true;
       return;
     }
     if (initialProductId) {
+      resetTastingFields();
       setMode("bar");
       setProductId(initialProductId);
+      setBottleId("");
+      hydratedRef.current = true;
       return;
     }
     const draft = loadDraft<DraftState>(DRAFT_KEY);
@@ -112,11 +148,14 @@ export function QuickTastingDrawer({
       setNote(draft.note);
       setFlavorTags(draft.flavorTags ?? []);
       setSensory(draft.sensory ?? {});
+    } else {
+      setTastedOn(todayLocal());
     }
-  }, [open, initialBottleId, initialProductId]);
+    hydratedRef.current = true;
+  }, [open, initialBottleId, initialProductId, resetTastingFields]);
 
   useEffect(() => {
-    if (!open || initialBottleId || initialProductId) return;
+    if (!open || !hydratedRef.current || initialBottleId || initialProductId) return;
     saveDraft<DraftState>(DRAFT_KEY, {
       mode,
       bottleId,
@@ -190,46 +229,54 @@ export function QuickTastingDrawer({
 
   const createMutation = useMutation({
     mutationFn: async () => {
-      const payload = {
-        bottle_id: mode === "bottle" ? bottleId || null : null,
-        product_id: mode === "bar" ? productId || null : null,
-        tasted_on: tastedOn,
-        poured_ml: pouredMl ? Number(pouredMl) : null,
-        rating,
-        place: place.trim() || null,
-        companions: companions.trim() || null,
-        nose: nose.trim() || null,
-        palate: palate.trim() || null,
-        finish: finish.trim() || null,
-        note: note.trim() || null,
-        flavor_tags: flavorTags,
-        sensory_profile: Object.keys(sensory).length > 0 ? sensory : null,
-      };
-      const created = await api.createTasting(payload);
-      if (photoFile) {
-        const fd = new FormData();
-        fd.append("file", photoFile);
-        fd.append("kind", "tasting");
-        fd.append("tasting_session_id", created.id);
-        await api.uploadAttachment(fd);
+      let tastingId = createdTastingIdRef.current;
+      if (!tastingId) {
+        const payload = {
+          bottle_id: mode === "bottle" ? bottleId || null : null,
+          product_id: mode === "bar" ? productId || null : null,
+          tasted_on: tastedOn,
+          poured_ml: pouredMl ? Number(pouredMl) : null,
+          rating,
+          place: place.trim() || null,
+          companions: companions.trim() || null,
+          nose: nose.trim() || null,
+          palate: palate.trim() || null,
+          finish: finish.trim() || null,
+          note: note.trim() || null,
+          flavor_tags: flavorTags,
+          sensory_profile: Object.keys(sensory).length > 0 ? sensory : null,
+        };
+        const created = await api.createTasting(payload);
+        tastingId = created.id;
+        createdTastingIdRef.current = tastingId;
       }
-      return created;
+      let photoFailed = false;
+      if (photoFile && tastingId) {
+        try {
+          const fd = new FormData();
+          fd.append("file", photoFile);
+          fd.append("kind", "tasting");
+          fd.append("tasting_session_id", tastingId);
+          await api.uploadAttachment(fd);
+        } catch {
+          photoFailed = true;
+        }
+      }
+      return { tastingId, photoFailed };
     },
-    onSuccess: () => {
+    onSuccess: ({ photoFailed }) => {
       clearDraft(DRAFT_KEY);
-      setNote("");
-      setNose("");
-      setPalate("");
-      setFinish("");
-      setFlavorTags([]);
-      setSensory({});
-      setRating(null);
-      setPhotoFile(null);
+      resetTastingFields();
       qc.invalidateQueries({ queryKey: ["tastings"] });
       qc.invalidateQueries({ queryKey: ["bottles"] });
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
-      toast.success("시음 기록을 저장했습니다");
+      qc.invalidateQueries({ queryKey: ["attachments"] });
+      if (photoFailed) {
+        toast.push("시음은 저장되었으나 사진 업로드에 실패했습니다.", "info");
+      } else {
+        toast.success("시음 기록을 저장했습니다");
+      }
       onOpenChange(false);
     },
     onError: (err) => {
@@ -243,6 +290,7 @@ export function QuickTastingDrawer({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (createMutation.isPending) return;
     if (mode === "bottle" && !bottleId) {
       toast.error("마실 병을 선택하세요");
       return;
@@ -309,21 +357,33 @@ export function QuickTastingDrawer({
             </SelectField>
           </div>
         ) : (
-          <div>
-            <FieldLabel htmlFor="tasting-product">제품 선택</FieldLabel>
-            <SelectField
-              id="tasting-product"
-              value={productId}
-              onChange={(e) => setProductId(e.target.value)}
-              required
-            >
-              <option value="">제품을 고르세요...</option>
-              {productsQuery.data?.items.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} {p.vintage ? `(${p.vintage})` : ""}
-                </option>
-              ))}
-            </SelectField>
+          <div className="space-y-2">
+            <div>
+              <FieldLabel htmlFor="tasting-product-search">제품 검색</FieldLabel>
+              <Input
+                id="tasting-product-search"
+                type="search"
+                value={barSearch}
+                onChange={(e) => setBarSearch(e.target.value)}
+                placeholder="술 이름, 초성, 영문명으로 필터..."
+              />
+            </div>
+            <div>
+              <FieldLabel htmlFor="tasting-product">제품 선택</FieldLabel>
+              <SelectField
+                id="tasting-product"
+                value={productId}
+                onChange={(e) => setProductId(e.target.value)}
+                required
+              >
+                <option value="">제품을 고르세요...</option>
+                {productsQuery.data?.items.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} {p.vintage ? `(${p.vintage})` : ""}
+                  </option>
+                ))}
+              </SelectField>
+            </div>
           </div>
         )}
 
@@ -477,7 +537,7 @@ export function QuickTastingDrawer({
                               return next;
                             })
                           }
-                          className={`tabular-nums h-6 w-6 rounded-md text-[11px] font-semibold ${
+                          className={`tabular-nums min-h-10 min-w-10 rounded-md text-xs font-semibold sm:min-h-8 sm:min-w-8 ${
                             val === n
                               ? "bg-[var(--accent)] text-[var(--accent-ink)]"
                               : "bg-[var(--surface)] text-[var(--ink-muted)]"

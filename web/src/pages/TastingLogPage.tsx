@@ -1,14 +1,25 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, ChevronLeft, ChevronRight, GlassWater, Plus, Trash2 } from "lucide-react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Edit3,
+  GlassWater,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { ApiError, api } from "@/api/client";
+import { ApiError, api, type TastingItem } from "@/api/client";
+import { EditTastingModal } from "@/components/drawers/EditTastingModal";
+import { ConfirmDialog } from "@/components/ui/ModalDrawer";
 import {
   Badge,
   BottleVisual,
   Button,
   Card,
   EmptyState,
+  QueryErrorState,
   Skeleton,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
@@ -30,27 +41,35 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
 
   const [month, setMonth] = useState(() => monthString(new Date()));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [editingTasting, setEditingTasting] = useState<TastingItem | null>(null);
+  const [deletingTastingId, setDeletingTastingId] = useState<string | null>(null);
 
   const calendarQuery = useQuery({
     queryKey: ["tastings", "calendar", month],
     queryFn: () => api.tastingCalendar(month),
   });
 
-  const tastingsQuery = useQuery({
+  const tastingsQuery = useInfiniteQuery({
     queryKey: ["tastings", "list", selectedDay],
-    queryFn: () =>
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
       api.listTastings({
         tasted_on_min: selectedDay ?? undefined,
         tasted_on_max: selectedDay ?? undefined,
-        limit: 50,
+        limit: 30,
+        cursor: pageParam,
       }),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteTasting(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tastings"] });
+      qc.invalidateQueries({ queryKey: ["bottles"] });
+      qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
+      setDeletingTastingId(null);
       toast.success("시음 기록을 삭제했습니다");
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : "삭제 실패"),
@@ -88,7 +107,10 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
     return cells;
   }, [month, calendarQuery.data]);
 
-  const items = tastingsQuery.data?.items ?? [];
+  const items = useMemo(
+    () => tastingsQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [tastingsQuery.data],
+  );
 
   return (
     <div className="space-y-6">
@@ -121,7 +143,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
               type="button"
               aria-label="이전 달"
               onClick={() => setMonth((m) => shiftMonth(m, -1))}
-              className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
+              className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -129,7 +151,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
               type="button"
               aria-label="다음 달"
               onClick={() => setMonth((m) => shiftMonth(m, 1))}
-              className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
+              className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -179,7 +201,13 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
           <span className="text-xs text-[var(--ink-muted)]">{items.length}건</span>
         </div>
 
-        {tastingsQuery.isLoading ? (
+        {tastingsQuery.isError ? (
+          <QueryErrorState
+            title="시음 기록을 불러오지 못했습니다"
+            error={tastingsQuery.error}
+            onRetry={() => void tastingsQuery.refetch()}
+          />
+        ) : tastingsQuery.isLoading ? (
           <div className="space-y-3">
             {[0, 1, 2].map((k) => (
               <Skeleton key={k} className="h-28" />
@@ -224,16 +252,24 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
                         {t.companions ? ` · ${t.companions}` : ""}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1">
                       {!t.bottle_id && <Badge tone="accent">바/비보유</Badge>}
-                      <span className="tabular-nums text-sm font-bold text-[var(--accent)]">
+                      <span className="tabular-nums mr-1 text-sm font-bold text-[var(--accent)]">
                         {formatRating(t.rating)}
                       </span>
                       <button
                         type="button"
+                        aria-label="시음 수정"
+                        onClick={() => setEditingTasting(t)}
+                        className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--accent)]"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
                         aria-label="시음 삭제"
-                        onClick={() => deleteMutation.mutate(t.id)}
-                        className="rounded p-1 text-[var(--ink-muted)] hover:text-[var(--danger)]"
+                        onClick={() => setDeletingTastingId(t.id)}
+                        className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--danger)]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -262,7 +298,32 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
             ))}
           </div>
         )}
+
+        {tastingsQuery.hasNextPage && (
+          <div className="flex justify-center pt-2">
+            <Button
+              variant="secondary"
+              loading={tastingsQuery.isFetchingNextPage}
+              onClick={() => void tastingsQuery.fetchNextPage()}
+            >
+              더 보기
+            </Button>
+          </div>
+        )}
       </section>
+
+      <EditTastingModal tasting={editingTasting} onClose={() => setEditingTasting(null)} />
+
+      <ConfirmDialog
+        open={Boolean(deletingTastingId)}
+        onOpenChange={(o) => !o && setDeletingTastingId(null)}
+        title="이 시음 기록을 삭제할까요?"
+        description="삭제된 시음 기록은 설정 > 휴지통에서 30일간 복구할 수 있습니다."
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deletingTastingId) deleteMutation.mutate(deletingTastingId);
+        }}
+      />
     </div>
   );
 }

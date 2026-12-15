@@ -1,8 +1,9 @@
-import type {
-  ButtonHTMLAttributes,
-  InputHTMLAttributes,
-  ReactNode,
-  TextareaHTMLAttributes,
+import {
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+  useId,
 } from "react";
 import { attachmentUrl } from "@/api/client";
 import { type CategoryAccentKey, categoryAccentOf } from "@/format";
@@ -175,6 +176,37 @@ export function EmptyState({
   );
 }
 
+export function QueryErrorState({
+  title = "데이터를 불러오지 못했습니다",
+  error,
+  onRetry,
+}: {
+  title?: string;
+  error?: unknown;
+  onRetry?: () => void;
+}) {
+  const detail =
+    error instanceof Error && error.message
+      ? error.message
+      : "네트워크 상태나 서버 연결을 확인한 뒤 다시 시도해 주세요.";
+  return (
+    <div
+      role="alert"
+      className="flex flex-col items-center justify-center rounded-2xl border border-[var(--danger)]/35 bg-[var(--danger-soft)]/50 px-6 py-10 text-center"
+    >
+      <p className="font-display text-base font-bold text-[var(--ink)]">{title}</p>
+      <p className="mt-1.5 max-w-md text-sm text-[var(--ink-muted)]">{detail}</p>
+      {onRetry && (
+        <div className="mt-4">
+          <Button variant="secondary" onClick={onRetry}>
+            다시 시도
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Skeleton({ className }: { className?: string }) {
   return <div className={cn("animate-pulse rounded-xl bg-[var(--surface-raised)]", className)} />;
 }
@@ -208,7 +240,10 @@ export function Rating10Picker({
           )}
         </div>
       </div>
-      <fieldset className="grid grid-cols-11 gap-1 border-0 p-0" aria-label={label}>
+      <fieldset
+        className="grid grid-cols-6 gap-1.5 border-0 p-0 sm:grid-cols-11 sm:gap-1"
+        aria-label={label}
+      >
         {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => {
           const active = value === score;
           const filled = value !== null && score > 0 && score <= value;
@@ -219,7 +254,7 @@ export function Rating10Picker({
               aria-pressed={active}
               onClick={() => onChange(active ? null : score)}
               className={cn(
-                "tabular-nums flex h-9 items-center justify-center rounded-lg border text-xs font-semibold transition-all",
+                "tabular-nums flex min-h-11 items-center justify-center rounded-lg border text-xs font-semibold transition-all sm:min-h-9",
                 active
                   ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm"
                   : filled
@@ -263,6 +298,7 @@ export function BottleVisual({
   size?: "sm" | "md" | "lg";
   className?: string | undefined;
 }) {
+  const clipId = useId();
   const accentKey = categoryAccentOf(categoryPath);
   const accentColor = ACCENT_CSS_VAR[accentKey];
   const imgSrc = attachmentUrl(attachmentId, size === "lg" ? "medium" : "thumb");
@@ -302,7 +338,7 @@ export function BottleVisual({
             aria-hidden="true"
           >
             <defs>
-              <clipPath id={`bottle-clip-${accentKey}-${size}`}>
+              <clipPath id={clipId}>
                 <path d="M26 8h12v18c0 5 10 10 10 22v50a6 6 0 0 1-6 6H22a6 6 0 0 1-6-6V48c0-12 10-17 10-22V8z" />
               </clipPath>
             </defs>
@@ -320,7 +356,7 @@ export function BottleVisual({
               height={Math.round(62 * clampedFill)}
               fill={accentColor}
               fillOpacity="0.48"
-              clipPath={`url(#bottle-clip-${accentKey}-${size})`}
+              clipPath={`url(#${clipId})`}
             />
             <rect x="25" y="4" width="14" height="5" rx="2" fill={accentColor} fillOpacity="0.8" />
           </svg>

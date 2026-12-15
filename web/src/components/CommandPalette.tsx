@@ -17,6 +17,16 @@ export function CommandPalette({
 }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query.trim());
+      setActiveIndex(0);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -30,20 +40,25 @@ export function CommandPalette({
   }, [open, onOpenChange]);
 
   const productsQuery = useQuery({
-    queryKey: ["products", "cmd", query],
-    queryFn: () => api.listProducts({ q: query.trim() || undefined, limit: 8 }),
+    queryKey: ["products", "cmd", debouncedQuery],
+    queryFn: () => api.listProducts({ q: debouncedQuery || undefined, limit: 8 }),
     enabled: open,
   });
+
+  const items = productsQuery.data?.items ?? [];
 
   const go = (to: string) => {
     onOpenChange(false);
     setQuery("");
+    setDebouncedQuery("");
+    setActiveIndex(0);
     navigate(to);
   };
 
   const trigger = (action: "pour" | "intake" | "sommelier" | "scan") => {
     onOpenChange(false);
     setQuery("");
+    setDebouncedQuery("");
     onQuickAction(action);
   };
 
@@ -55,6 +70,22 @@ export function CommandPalette({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || items.length === 0) return;
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActiveIndex((prev) => (prev + 1) % items.length);
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
+            } else if (e.key === "Enter") {
+              const target = items[activeIndex];
+              if (target) {
+                e.preventDefault();
+                go(`/cellar/${target.id}`);
+              }
+            }
+          }}
           placeholder="술 이름, 초성(ㄱㄹㅇㄹㅋ), 영문명 검색..."
           className="h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] pr-3 pl-9 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
         />
@@ -104,12 +135,17 @@ export function CommandPalette({
             내 술장 제품
           </p>
           <div className="max-h-52 space-y-1 overflow-y-auto">
-            {productsQuery.data?.items.map((item) => (
+            {items.map((item, idx) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => go(`/cellar/${item.id}`)}
-                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left hover:bg-[var(--surface-raised)]"
+                onMouseEnter={() => setActiveIndex(idx)}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
+                  idx === activeIndex
+                    ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/40"
+                    : "hover:bg-[var(--surface-raised)]"
+                }`}
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-[var(--ink)]">{item.name}</p>

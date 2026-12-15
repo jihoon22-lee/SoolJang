@@ -30,3 +30,18 @@ export function clearDraft(key: string): void {
     // ignore
   }
 }
+
+export function clearAllDrafts(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(PREFIX)) keys.push(k);
+    }
+    for (const k of keys) {
+      localStorage.removeItem(k);
+    }
+  } catch {
+    // ignore
+  }
+}

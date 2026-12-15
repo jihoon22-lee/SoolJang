@@ -7,8 +7,8 @@
 ## 1. 시스템 개요
 
 개인이 소유한 주류를 **제품 → 규격 → 구매 건 → 개별 병 → 시음 세션** 계층으로 기록하고,
-파생 지표와 통계를 자동 계산하는 단일 사용자 중심 웹 애플리케이션이다. 향후 소수의 지인에게
-공유할 수 있도록 처음부터 멀티테넌시를 준비한다.
+파생 지표·취향 프로필·통계를 자동 계산하는 개인 주류 컬렉션 PWA 플랫폼이다(v2.0.2, schema
+`0023_v2_0_2_indexes`). 모든 업무 테이블은 `user_id`로 격리되어 멀티테넌시 경계를 유지한다.
 
 ### 1.1 시스템 컨텍스트
 
@@ -16,20 +16,19 @@
 flowchart LR
     subgraph 사용자 기기
         PC[PC 브라우저]
-        AND[안드로이드 크롬<br/>PWA 홈 화면]
+        AND[모바일 브라우저<br/>PWA 홈 화면]
     end
-    subgraph 홈 PC
+    subgraph 홈 서버
         TS[Tailscale<br/>HTTPS 종단]
-        PROXY[리버스 프록시]
+        PROXY[Nginx<br/>gzip·보안헤더·동적DNS]
         API[FastAPI 백엔드]
-        DB[(PostgreSQL)]
-        FS[(업로드 파일 저장소)]
+        DB[(PostgreSQL 17)]
+        FS[(업로드 WebP 저장소)]
     end
     subgraph 외부
         OFF[Open Food Facts<br/>바코드 조회]
-        SEARCH[웹 검색 API]
-        LLM[Vision·Text LLM<br/>OCR·선택형 기존 보조]
-        SITES[사용자 등록 소스 사이트]
+        SEARCH[경량 웹 검색 API<br/>Exa·Naver]
+        LLM[멀티 AI<br/>OpenAI·Gemini·Claude]
     end
 
     PC -->|HTTPS| TS
@@ -37,72 +36,75 @@ flowchart LR
     TS --> PROXY --> API
     API --> DB
     API --> FS
-    API -.온디맨드.-> OFF
+    API -.온디맨드 SafeHttp.-> OFF
     API -.온디맨드.-> SEARCH
     API -.온디맨드.-> LLM
-    API -.온디맨드.-> SITES
 ```
 
-외부 탐색은 사용자가 선택한 연결을 명시적으로 조회하며 생성형 답변·요약을 호출하지 않는다.
-가격 감시는 Interest별 정기 조회에 따로 동의한 경우만 제한된 worker가 실행한다. 푸시 수신도
-별도 동의다. 요청마다 설정 revision·호스트·실제 호출량을 검사하며 개인 소비 이력을 보내지 않는다.
-오프라인에서도 기존 기록·로컬 조회와 입력 복원은 유지되지만 외부 탐색·가격 이력·첨부 원본은
-온라인이 필요하다. 상세 계약은 [external-data.md](external-data.md)에 둔다.
+- 서버가 단일 진실 원천(Single Source of Truth)이며, 프론트엔드는 TanStack Query 영속 캐시로
+  오프라인 읽기(인증·AI 설정·명령 팔레트 제외)와 폼 초안 복원을 제공한다. v1의 양방향
+  Dexie/outbox 동기화·CSS 크롤러·가격 감시 워커·웹 푸시는 v2.0에서 공식 폐기했다.
+- AI 보조(원샷 OCR·셀러 소믈리에·경량 검색 기반 시세 요약·향미/5축 추천)는 사용자 명시 호출로만
+  동작하며, 외부 HTTP 요청은 `SafeHttpClient`의 SSRF/호스트/크기 제한을 통과한다.
 
 ### 1.2 컴포넌트 구조
 
 ```mermaid
 flowchart TB
-    subgraph web["web/ — React PWA"]
-        UI[화면·컴포넌트]
-        QC[TanStack Query 캐시]
-        DEX[Dexie IndexedDB<br/>로컬 미러 + outbox]
-        SW[Service Worker<br/>앱 셸 캐시]
+    subgraph web["web/ — React + Vite PWA"]
+        UI[6개 페이지·4개 드로어·Cmd+K]
+        QC[TanStack Query + localStorage 읽기 캐시]
+        SW[Workbox Service Worker<br/>앱 셸 캐시 + 갱신 배너]
     end
     subgraph api["src/sooljang/api — FastAPI"]
-        RT[라우터]
-        SCH[Pydantic 스키마]
+        RT[라우터 · 레이트 리밋]
+        SCH[Pydantic 스키마 · OpenAPI]
     end
     subgraph app["src/sooljang/application — 유스케이스"]
-        UC[서비스·트랜잭션 경계]
-        SYNC[동기화 조정]
-        IMP[임포트 파이프라인]
+        UC[서비스 · 트랜잭션 경계]
+        AI[AI 오케스트레이션]
+        IMP[레거시 CSV 임포트]
     end
     subgraph dom["src/sooljang/domain — 순수 도메인"]
-        ENT[엔티티·값 객체]
-        METRIC[파생 지표 계산]
-        CAT[주종 계층 규칙]
+        METRIC[파생 지표 · 10점 평점 · 외화 환산]
+        SEARCH_D[한영·초성·토큰 검색]
+        SIM[5축 감각 + 향미 유사도 · 보관 기한]
     end
     subgraph infra["src/sooljang/infrastructure"]
-        REPO[SQLAlchemy 리포지토리]
-        MIG[Alembic 마이그레이션]
-        ADPT[외부 소스 어댑터]
-        STORE[파일 저장소]
-        LEG[레거시 CSV 파서]
+        REPO[SQLAlchemy 21개 ORM 테이블]
+        MIG[Alembic 0023_v2_0_2_indexes]
+        ADPT[AI/검색/OFF 어댑터 · SafeHttpClient]
+        MEDIA[EXIF 제거 · WebP 캐스케이드 리사이즈]
     end
 
     UI --> QC --> RT
-    UI --> DEX --> SW
-    DEX -.outbox 전송.-> RT
+    UI --> SW
     RT --> SCH --> UC
+    RT --> AI --> ADPT
     UC --> METRIC
-    UC --> ENT
+    UC --> SEARCH_D
+    UC --> SIM
     UC --> REPO --> MIG
-    UC --> ADPT
-    UC --> STORE
-    IMP --> LEG
-    SYNC --> REPO
+    UC --> MEDIA
+    IMP --> REPO
 ```
 
 의존 방향은 항상 안쪽(도메인)을 향한다. `domain/`은 SQLAlchemy·FastAPI·HTTP를 import하지
-않는다. 파생 지표 계산이 DB 없이 단위 테스트되도록 하기 위한 제약이다.
+않는다. 파생 지표·유사도·검색 규칙은 DB 없이 단위 테스트하며, 가격 관측이 아닌 재계산 가능한
+파생값은 DB에 저장하지 않는다.
 
 ## 2. 데이터 모델
+
+v2.0부터 핵심 21개 업무 테이블(+ `alembic_version`)로 단순화했다. 평점은 10점 정수(0..10),
+선물/무료는 `unit_paid_price = 0`과 미기록(`NULL`)을 엄격히 구분하며, `price_per_100ml`는
+실구매가 기준(정가 기준은 `price_per_100ml_list`)으로 계산한다.
 
 ### 2.1 ERD
 
 ```mermaid
 erDiagram
+    USER ||--o{ USER_SESSION : ""
+    USER ||--o{ USER_PROVIDER_SETTING : ""
     USER ||--o{ PRODUCT : ""
     CATEGORY ||--o{ CATEGORY : "상위-하위"
     CATEGORY ||--o{ PRODUCT : ""
@@ -113,18 +115,14 @@ erDiagram
     SKU ||--o{ PURCHASE : ""
     VENDOR ||--o{ PURCHASE : ""
     PURCHASE ||--o{ BOTTLE : ""
+    STORAGE_LOCATION ||--o{ BOTTLE : ""
     BOTTLE ||--o{ TASTING_SESSION : ""
+    PRODUCT ||--o{ TASTING_SESSION : "비보유 한 잔 포함"
     PRODUCT ||--o{ ATTACHMENT : ""
     PURCHASE ||--o{ ATTACHMENT : ""
     TASTING_SESSION ||--o{ ATTACHMENT : ""
     PRODUCT ||--o{ PRODUCT_TAG : ""
     TAG ||--o{ PRODUCT_TAG : ""
-    EXTERNAL_SOURCE ||--o{ EXTERNAL_RATING : ""
-    EXTERNAL_SOURCE ||--o{ EXTERNAL_REVIEW : ""
-    EXTERNAL_SOURCE ||--o{ PRICE_OBSERVATION : ""
-    PRODUCT ||--o{ EXTERNAL_RATING : ""
-    PRODUCT ||--o{ EXTERNAL_REVIEW : ""
-    SKU ||--o{ PRICE_OBSERVATION : ""
     PRODUCT ||--o{ WISHLIST_ITEM : ""
 ```
 

@@ -88,9 +88,7 @@ async def _seed_scale(
             country=rng.choice(COUNTRIES),
             vintage=rng.choice([None, 2015, 2018, 2020, 2023]),
             abv=Decimal(str(rng.choice([40.0, 43.0, 12.5, 5.0, 46.0]))),
-            personal_rating=Decimal(rng.choice(["3.0", "4.0", "4.5", "5.0", "6.0"]))
-            if rng.random() > 0.2
-            else None,
+            personal_rating=rng.choice([5, 6, 7, 8, 9, 10]) if rng.random() > 0.2 else None,
         )
         session.add(product)
         await session.flush()

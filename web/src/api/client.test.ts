@@ -8,6 +8,7 @@ import {
   setCsrfToken,
   setUnauthorizedListener,
 } from "./client";
+import { clearPersistedQueryCache, createQueryClient, shouldPersistQuery } from "./queryClient";
 
 function jsonResponse(body: unknown, status = 200, contentType = "application/json") {
   return new Response(status === 204 ? null : JSON.stringify(body), {
@@ -214,6 +215,14 @@ describe("api/client", () => {
     await api.statsInsights({ period: "month" });
     await api.statsInsights();
     await api.statsPivot({ row_dimension: "category", metric: "paid_total" });
+    await api.statsRebuyCandidates(5);
+    await api.statsRebuyCandidates();
+    await api.similarProducts("p1", 4);
+    await api.similarProducts("p1");
+    await api.listDrinkSoonBottles(5);
+    await api.listDrinkSoonBottles();
+    expect(api.exportCollectionUrl("json")).toBe("/api/v1/exports/collection?format=json");
+    expect(api.exportCollectionUrl("csv")).toBe("/api/v1/exports/collection?format=csv");
     await api.aiSettings();
     await api.upsertAiSetting("openai", { model: "gpt-6-luna", clear_stored_key: false });
     await api.deleteAiSetting("openai");
@@ -226,5 +235,31 @@ describe("api/client", () => {
     await api.aiSuggestFlavors({ note: "꿀과 셰리", category_path: ["위스키"] });
 
     expect(fetchSpy.mock.calls.length).toBeGreaterThan(75);
+  });
+
+  it("excludes auth, ai, and command palette queries from persistence and clears persisted cache", () => {
+    const qc = createQueryClient();
+    expect(qc).toBeDefined();
+    expect(
+      shouldPersistQuery({ queryKey: ["products", "list"], state: { status: "success" } } as never),
+    ).toBe(true);
+    expect(
+      shouldPersistQuery({ queryKey: ["products", "list"], state: { status: "error" } } as never),
+    ).toBe(false);
+    expect(
+      shouldPersistQuery({ queryKey: ["auth", "me"], state: { status: "success" } } as never),
+    ).toBe(false);
+    expect(
+      shouldPersistQuery({ queryKey: ["ai", "settings"], state: { status: "success" } } as never),
+    ).toBe(false);
+    expect(
+      shouldPersistQuery({
+        queryKey: ["products", "cmd", "glen"],
+        state: { status: "success" },
+      } as never),
+    ).toBe(false);
+    window.localStorage.setItem("sooljang.v2.query-cache", "cached");
+    clearPersistedQueryCache();
+    expect(window.localStorage.getItem("sooljang.v2.query-cache")).toBeNull();
   });
 });

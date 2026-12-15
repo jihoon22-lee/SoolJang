@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Camera, Heart, Plus, ScanBarcode, Sparkles } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Camera, ExternalLink, Heart, Plus, ScanBarcode, Sparkles, X } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   ApiError,
@@ -13,7 +13,7 @@ import { startScanning } from "@/barcode/scanner";
 import { Drawer } from "@/components/ui/ModalDrawer";
 import { Badge, Button, FieldLabel, Input } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import { formatMoney, formatRating } from "@/format";
+import { formatMoney, formatRating, safeHttpUrl } from "@/format";
 
 export function StoreScanDrawer({
   open,
@@ -22,7 +22,13 @@ export function StoreScanDrawer({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onRegisterPrefill: (prefill: { name?: string | null; barcode?: string | null }) => void;
+  onRegisterPrefill: (prefill: {
+    name?: string | null;
+    barcode?: string | null;
+    volume_ml?: number | null;
+    abv?: string | null;
+    country?: string | null;
+  }) => void;
 }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -30,16 +36,25 @@ export function StoreScanDrawer({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stopCameraRef = useRef<(() => void) | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   const [scanning, setScanning] = useState(false);
   const [code, setCode] = useState("");
+  const [storePrice, setStorePrice] = useState("");
   const [lookup, setLookup] = useState<BarcodeLookup | null>(null);
   const [localProduct, setLocalProduct] = useState<ProductItem | null>(null);
   const [aiInfo, setAiInfo] = useState<ProductLookupResult | null>(null);
 
+  const stopCamera = () => {
+    stopCameraRef.current?.();
+    stopCameraRef.current = null;
+    setScanning(false);
+  };
+
   useEffect(() => {
-    if (!open && stopCameraRef.current) {
-      stopCameraRef.current();
+    if (!open) {
+      stopCameraRef.current?.();
       stopCameraRef.current = null;
       setScanning(false);
     }
@@ -88,7 +103,7 @@ export function StoreScanDrawer({
   });
 
   const startCamera = async () => {
-    if (!videoRef.current) return;
+    if (!videoRef.current || scanning) return;
     setScanning(true);
     try {
       const controller = await startScanning(videoRef.current, (detected) => {
@@ -98,6 +113,11 @@ export function StoreScanDrawer({
         setScanning(false);
         lookupMutation.mutate(detected);
       });
+      if (!openRef.current) {
+        controller.stop();
+        setScanning(false);
+        return;
+      }
       stopCameraRef.current = () => controller.stop();
     } catch {
       toast.error("카메라를 시작할 수 없습니다. 바코드 번호를 직접 입력해 주세요.");
@@ -107,12 +127,74 @@ export function StoreScanDrawer({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!code.trim()) return;
+    if (!code.trim() || lookupMutation.isPending) return;
     lookupMutation.mutate(code);
   };
 
   const suggestedName =
     localProduct?.name ?? lookup?.external_suggestion?.name ?? aiInfo?.name_ko ?? code;
+
+  const storePriceNum = useMemo(() => {
+    const n = Number(storePrice);
+    return storePrice.trim() && Number.isFinite(n) && n > 0 ? n : null;
+  }, [storePrice]);
+
+  const buyVerdict = useMemo(() => {
+    if (storePriceNum === null) return null;
+    const avgPaid = localProduct?.metrics?.avg_paid_price
+      ? Number(localProduct.metrics.avg_paid_price)
+      : null;
+    const inStock = localProduct?.metrics?.in_stock_count ?? 0;
+
+    if (avgPaid && Number.isFinite(avgPaid) && avgPaid > 0) {
+      const diffPct = Math.round(((storePriceNum - avgPaid) / avgPaid) * 100);
+      const diffKrw = storePriceNum - avgPaid;
+      if (diffPct <= -10) {
+        return {
+          tone: "success" as const,
+          badge: `내 평단가보다 ${Math.abs(diffPct)}% 저렴`,
+          detail: `내 실평단가(${formatMoney(avgPaid, { short: true })}) 대비 ${formatMoney(Math.abs(diffKrw), { short: true })} 절약 · 현재 ${inStock}병 보유`,
+        };
+      }
+      if (diffPct <= 5) {
+        return {
+          tone: "accent" as const,
+          badge: diffPct < 0 ? `${Math.abs(diffPct)}% 저렴` : `평단가 수준 (+${diffPct}%)`,
+          detail: `내 실평단가(${formatMoney(avgPaid, { short: true })})와 비슷합니다 · 현재 ${inStock}병 보유`,
+        };
+      }
+      return {
+        tone: "warn" as const,
+        badge: `내 평단가보다 ${diffPct}% 비쌈`,
+        detail: `내 실평단가(${formatMoney(avgPaid, { short: true })}) 대비 +${formatMoney(diffKrw, { short: true })} · 현재 ${inStock}병 보유`,
+      };
+    }
+
+    const minP = aiInfo?.market_price_min_krw ? Number(aiInfo.market_price_min_krw) : null;
+    const maxP = aiInfo?.market_price_max_krw ? Number(aiInfo.market_price_max_krw) : null;
+    if (minP && storePriceNum < minP) {
+      return {
+        tone: "success" as const,
+        badge: "AI 시세 하단 이하 · 매수 추천",
+        detail: `예상 시세(${formatMoney(minP, { short: true })} ~ ${formatMoney(maxP, { short: true })})보다 저렴합니다`,
+      };
+    }
+    if (maxP && storePriceNum > maxP) {
+      return {
+        tone: "warn" as const,
+        badge: "AI 시세 상단 초과",
+        detail: `예상 시세 상단(${formatMoney(maxP, { short: true })})보다 높습니다`,
+      };
+    }
+    if (minP || maxP) {
+      return {
+        tone: "accent" as const,
+        badge: "적정 시세 범위",
+        detail: `예상 시세(${formatMoney(minP, { short: true })} ~ ${formatMoney(maxP, { short: true })}) 안에 있습니다`,
+      };
+    }
+    return null;
+  }, [storePriceNum, localProduct, aiInfo]);
 
   return (
     <Drawer
@@ -122,13 +204,24 @@ export function StoreScanDrawer({
       description="매장에서 병 바코드를 스캔해 과거 구매가·보유 재고·시세를 즉시 확인합니다."
     >
       <div className="space-y-4">
-        <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-black/80">
+        <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-black/80">
           <video
             ref={videoRef}
             muted
             playsInline
             className={scanning ? "h-48 w-full object-cover" : "hidden"}
           />
+          {scanning && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={stopCamera}
+              className="absolute top-2.5 right-2.5 bg-black/70 text-white hover:bg-black/90"
+            >
+              <X className="h-3.5 w-3.5" />
+              스캔 중지
+            </Button>
+          )}
           {!scanning && (
             <div className="flex flex-col items-center justify-center gap-2 py-6 text-center">
               <ScanBarcode className="h-8 w-8 text-[var(--accent)]" />
@@ -220,6 +313,32 @@ export function StoreScanDrawer({
               </div>
             )}
 
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+              <FieldLabel htmlFor="store-price-input" hint="사도 될까? 즉석 비교">
+                매장 판매가 (원)
+              </FieldLabel>
+              <Input
+                id="store-price-input"
+                type="number"
+                min={0}
+                value={storePrice}
+                onChange={(e) => setStorePrice(e.target.value)}
+                placeholder="예: 129000"
+              />
+              {buyVerdict && (
+                <div className="mt-2 space-y-1">
+                  <Badge tone={buyVerdict.tone}>{buyVerdict.badge}</Badge>
+                  <p className="text-xs text-[var(--ink-muted)]">{buyVerdict.detail}</p>
+                </div>
+              )}
+              {storePriceNum !== null && !buyVerdict && (
+                <p className="mt-1.5 text-[11px] text-[var(--ink-muted)]">
+                  비교할 과거 구매가가 없습니다. 아래 &ldquo;AI 시세·정보 조회&rdquo;를 누르면
+                  시세와 비교해 드립니다.
+                </p>
+              )}
+            </div>
+
             <div className="flex flex-wrap gap-2 pt-1">
               <Button
                 size="sm"
@@ -244,7 +363,13 @@ export function StoreScanDrawer({
                 variant="primary"
                 onClick={() => {
                   onOpenChange(false);
-                  onRegisterPrefill({ name: suggestedName, barcode: lookup.barcode });
+                  onRegisterPrefill({
+                    name: suggestedName,
+                    barcode: lookup.barcode,
+                    volume_ml: aiInfo?.volume_ml ?? null,
+                    abv: aiInfo?.abv ?? null,
+                    country: aiInfo?.country ?? null,
+                  });
                 }}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -256,15 +381,42 @@ export function StoreScanDrawer({
 
         {aiInfo && (
           <div className="space-y-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] p-3.5 text-xs">
-            <p className="font-semibold text-[var(--accent)]">
-              AI 시세 · 정보 요약 ({aiInfo.provider})
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-[var(--accent)]">
+                AI 시세 · 정보 요약 ({aiInfo.provider})
+              </p>
+              {aiInfo.used_web_search && <Badge tone="accent">웹 검색 근거 포함</Badge>}
+            </div>
             <p className="leading-relaxed text-[var(--ink)]">{aiInfo.summary}</p>
             {(aiInfo.market_price_min_krw || aiInfo.market_price_max_krw) && (
               <p className="tabular-nums font-medium">
                 예상 시세: {formatMoney(aiInfo.market_price_min_krw, { short: true })} ~{" "}
                 {formatMoney(aiInfo.market_price_max_krw, { short: true })}
               </p>
+            )}
+            {aiInfo.sources && aiInfo.sources.length > 0 && (
+              <div className="space-y-1 border-t border-[var(--border)] pt-2">
+                <p className="text-[11px] font-medium text-[var(--ink-muted)]">참고 출처</p>
+                <ul className="space-y-1">
+                  {aiInfo.sources.slice(0, 4).map((src) => {
+                    const href = safeHttpUrl(src.url);
+                    if (!href) return null;
+                    return (
+                      <li key={href}>
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{src.title || href}</span>
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
           </div>
         )}

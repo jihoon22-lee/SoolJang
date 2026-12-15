@@ -22,6 +22,7 @@ from sooljang.api.routes import (
     auth,
     barcodes,
     categories,
+    exports,
     health,
     legacy_import,
     producers,
@@ -99,8 +100,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "평점은 10점 정수 체계이며, 기본 100ml당 가격·가성비는 실구매가 기준이다."
         ),
         version=__version__,
-        openapi_url=f"{API_PREFIX}/openapi.json",
-        docs_url=f"{API_PREFIX}/docs",
+        openapi_url=None if settings.is_production else f"{API_PREFIX}/openapi.json",
+        docs_url=None if settings.is_production else f"{API_PREFIX}/docs",
         redoc_url=None,
         responses=_COMMON_RESPONSES,
     )
@@ -144,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         wishlist.router,
         quality.router,
         ai.router,
+        exports.router,
     ):
         app.include_router(router, prefix=API_PREFIX, dependencies=[protected])
     return app

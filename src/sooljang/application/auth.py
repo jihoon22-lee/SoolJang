@@ -231,10 +231,11 @@ async def create_user(
     role: UserRole = UserRole.OWNER,
 ) -> User:
     """사용자를 만든다. 비밀번호 정책은 `hash_password` 가 검사한다."""
+    hashed = await asyncio.to_thread(_hash_bounded, password)
     user = User(
         email=normalize_email(email),
         display_name=display_name.strip(),
-        password_hash=hash_password(password),
+        password_hash=hashed,
         role=role,
     )
     session.add(user)
@@ -256,6 +257,30 @@ def _verify_bounded(password: str, password_hash: str) -> bool:
         return verify_password(password, password_hash)
 
 
+def _hash_bounded(password: str) -> str:
+    with _VERIFY_SLOTS:
+        return hash_password(password)
+
+
+_DUMMY_PASSWORD_HASH: str | None = None
+
+
+def _dummy_password_hash() -> str:
+    """미존재 이메일 타이밍 차이를 줄이기 위한 지연 초기화 더미 해시."""
+    global _DUMMY_PASSWORD_HASH
+    if _DUMMY_PASSWORD_HASH is None:
+        _DUMMY_PASSWORD_HASH = hash_password("sooljang-dummy-timing-guard-v2")
+    return _DUMMY_PASSWORD_HASH
+
+
+async def verify_password_async(password: str, password_hash: str) -> bool:
+    return await asyncio.to_thread(_verify_bounded, password, password_hash)
+
+
+async def hash_password_async(password: str) -> str:
+    return await asyncio.to_thread(_hash_bounded, password)
+
+
 async def authenticate(
     session: AsyncSession,
     *,
@@ -275,18 +300,16 @@ async def authenticate(
 
     user = await find_user_by_email(session, normalized)
     # Argon2 확인은 수십 ms 동안 CPU 를 쓴다. 이벤트 루프에서 돌리면 그동안 다른 요청이 멈춘다.
-    if (
-        user is None
-        or not user.is_active
-        or not await asyncio.to_thread(_verify_bounded, password, user.password_hash)
-    ):
+    target_hash = user.password_hash if user is not None else _dummy_password_hash()
+    password_ok = await asyncio.to_thread(_verify_bounded, password, target_hash)
+    if user is None or not user.is_active or not password_ok:
         raise AuthError("이메일 또는 비밀번호가 올바르지 않습니다")
 
     if needs_rehash(user.password_hash):
         # Argon2 파라미터가 올라갔다. 로그인 시점에 조용히 갱신한다.
-        user.password_hash = hash_password(password)
+        user.password_hash = await asyncio.to_thread(_hash_bounded, password)
 
-    limiter.reset(f"email:{normalized}", ip_key)
+    limiter.reset(f"email:{normalized}")
     user.last_login_at = datetime.datetime.now(datetime.UTC)
     await session.flush()
     return user

@@ -41,24 +41,42 @@ async def main() -> int:
         rows = (
             await session.execute(
                 text(
-                    "SELECT id, encrypted_api_key FROM ai_provider_setting "
-                    "WHERE encrypted_api_key IS NOT NULL"
+                    "SELECT id, encrypted_api_key, extra_encrypted_secret "
+                    "FROM ai_provider_setting "
+                    "WHERE encrypted_api_key IS NOT NULL OR extra_encrypted_secret IS NOT NULL"
                 )
             )
         ).all()
-        for row_id, ciphertext in rows:
+        for row_id, ciphertext, extra_ciphertext in rows:
             try:
-                updated = rotate_secret(
-                    bytes(ciphertext),
-                    master_key=settings.secret_key,
-                    previous_keys=settings.previous_secret_keys,
+                updated_primary = (
+                    rotate_secret(
+                        bytes(ciphertext),
+                        master_key=settings.secret_key,
+                        previous_keys=settings.previous_secret_keys,
+                    )
+                    if ciphertext is not None
+                    else None
+                )
+                updated_extra = (
+                    rotate_secret(
+                        bytes(extra_ciphertext),
+                        master_key=settings.secret_key,
+                        previous_keys=settings.previous_secret_keys,
+                    )
+                    if extra_ciphertext is not None
+                    else None
                 )
             except InvalidToken:
-                print(f"행 {row_id}: 복호화 실패 (키 누락). 건너뜁니다.", file=sys.stderr)
+                print(f"행 {row_id}: 복호화 실패 (키 누락). 작업을 중단합니다.", file=sys.stderr)
                 return 1
             await session.execute(
-                text("UPDATE ai_provider_setting SET encrypted_api_key = :val WHERE id = :id"),
-                {"val": updated, "id": row_id},
+                text(
+                    "UPDATE ai_provider_setting "
+                    "SET encrypted_api_key = :primary_val, extra_encrypted_secret = :extra_val "
+                    "WHERE id = :id"
+                ),
+                {"primary_val": updated_primary, "extra_val": updated_extra, "id": row_id},
             )
             rotated += 1
         await session.commit()

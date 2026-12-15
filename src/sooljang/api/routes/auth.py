@@ -9,7 +9,7 @@ import ipaddress
 from typing import Annotated
 
 from fastapi import APIRouter, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from sooljang.api.deps import SessionDep, current_session
 from sooljang.api.errors import ConflictError, DomainError, ValidationFailedError
@@ -28,11 +28,12 @@ from sooljang.application.auth import (
     WeakPasswordError,
     authenticate,
     create_user,
-    hash_password,
+    get_rate_limiter,
+    hash_password_async,
     issue_session,
     revoke_all_sessions,
     revoke_session,
-    verify_password,
+    verify_password_async,
 )
 from sooljang.config import get_settings
 from sooljang.infrastructure.database.models import Session, User
@@ -134,6 +135,8 @@ async def setup(
     **사용자가 하나도 없을 때만 허용한다.** 그러지 않으면 누구나 계정을 만들 수 있다.
     추가 계정은 로그인한 소유자가 만든다(Task 20 공유 기능).
     """
+    # 동시 초기 설정 요청이 중복 OWNER 계정을 만들지 못하도록 전역 advisory lock 으로 직렬화한다.
+    await session.execute(text("SELECT pg_advisory_xact_lock(73402918)"))
     count = await session.scalar(
         select(func.count()).select_from(User).where(User.deleted_at.is_(None))
     )
@@ -271,6 +274,13 @@ async def change_password(
     비밀번호를 바꾸는 이유는 대개 유출 우려다. 기존 세션을 살려 두면 바꾼 의미가 없다.
     현재 세션은 유지해 사용자가 다시 로그인하지 않게 한다.
     """
+    limiter = get_rate_limiter()
+    pw_key = f"pw:{active_session.user_id}"
+    try:
+        limiter.acquire(pw_key)
+    except RateLimitedError as error:
+        raise TooManyRequestsError(str(error)) from error
+
     # 세션 활동 시각 쓰기에 기대지 않고 현재 암호 확인부터 변경까지 직렬화한다.
     # 두 탭이 같은 옛 암호로 동시에 성공해 한쪽의 새 암호를 덮지 않게 한다.
     user = await session.scalar(
@@ -281,14 +291,15 @@ async def change_password(
     )
     if user is None:
         raise UnauthorizedError("사용자를 찾을 수 없습니다")
-    if not verify_password(payload.current_password, user.password_hash):
+    if not await verify_password_async(payload.current_password, user.password_hash):
         raise UnauthorizedError("현재 비밀번호가 올바르지 않습니다")
 
     try:
-        user.password_hash = hash_password(payload.new_password)
+        user.password_hash = await hash_password_async(payload.new_password)
     except WeakPasswordError as error:
         raise ValidationFailedError(str(error)) from error
 
+    limiter.reset(pw_key)
     await revoke_all_sessions(session, user.id)
     # 현재 세션은 되살려 사용자가 즉시 로그아웃되지 않게 한다.
     active_session.revoked_at = None

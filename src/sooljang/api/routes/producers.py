@@ -3,17 +3,32 @@
 from __future__ import annotations
 
 import uuid
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 
 from sooljang.api.deps import SessionDep, UserDep
-from sooljang.api.errors import ConflictError, NotFoundError
+from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
 from sooljang.clock import utc_now
 from sooljang.infrastructure.database.models import Producer, Product
 
 router = APIRouter(prefix="/producers", tags=["producers"])
+
+
+def _validate_website(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 2000:
+        raise ValueError("URL은 2000자를 넘을 수 없습니다")
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("URL은 http:// 또는 https:// 형식이어야 합니다")
+    return cleaned
 
 
 class ProducerCreate(BaseModel):
@@ -21,8 +36,13 @@ class ProducerCreate(BaseModel):
     name_en: str | None = Field(default=None, max_length=200)
     country: str | None = Field(default=None, max_length=80)
     region: str | None = Field(default=None, max_length=120)
-    website: str | None = None
+    website: str | None = Field(default=None, max_length=2000)
     note: str | None = None
+
+    @field_validator("website")
+    @classmethod
+    def _check_website(cls, value: str | None) -> str | None:
+        return _validate_website(value)
 
 
 class ProducerUpdate(BaseModel):
@@ -30,8 +50,13 @@ class ProducerUpdate(BaseModel):
     name_en: str | None = Field(default=None, max_length=200)
     country: str | None = Field(default=None, max_length=80)
     region: str | None = Field(default=None, max_length=120)
-    website: str | None = None
+    website: str | None = Field(default=None, max_length=2000)
     note: str | None = None
+
+    @field_validator("website")
+    @classmethod
+    def _check_website(cls, value: str | None) -> str | None:
+        return _validate_website(value)
 
 
 class ProducerOut(BaseModel):
@@ -92,6 +117,8 @@ async def create_producer(
     payload: ProducerCreate, session: SessionDep, user_id: UserDep
 ) -> ProducerOut:
     name = payload.name.strip()
+    if not name:
+        raise ValidationFailedError("생산자 이름을 입력하세요")
     exists = await session.scalar(
         select(Producer.id).where(
             Producer.user_id == user_id,
@@ -126,8 +153,24 @@ async def update_producer(
     )
     if producer is None:
         raise NotFoundError("생산자를 찾을 수 없습니다")
-    for k, v in payload.model_dump(exclude_unset=True).items():
-        setattr(producer, k, v.strip() if k == "name" and v else v)
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and data["name"] is not None:
+        cleaned = data["name"].strip()
+        if not cleaned:
+            raise ValidationFailedError("생산자 이름을 입력하세요")
+        dup = await session.scalar(
+            select(Producer.id).where(
+                Producer.user_id == user_id,
+                func.lower(Producer.name) == cleaned.lower(),
+                Producer.id != producer.id,
+                Producer.deleted_at.is_(None),
+            )
+        )
+        if dup is not None:
+            raise ConflictError(f"이미 존재하는 생산자입니다: {cleaned}")
+        data["name"] = cleaned
+    for k, v in data.items():
+        setattr(producer, k, v)
     await session.commit()
     return ProducerOut.model_validate(producer)
 

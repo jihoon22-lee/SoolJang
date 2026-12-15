@@ -75,7 +75,10 @@ def _serialize(value: Any) -> Any:
 def _deserialize(value: Any) -> Any:
     if isinstance(value, dict):
         if "__decimal__" in value:
-            return Decimal(value["__decimal__"])
+            dec = Decimal(value["__decimal__"])
+            if not dec.is_finite():
+                raise ValueError("non-finite decimal in cursor")
+            return dec
         if "__iso__" in value:
             return value["__iso__"]
     return value

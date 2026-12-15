@@ -11,6 +11,7 @@ import {
   EmptyState,
   FieldLabel,
   Input,
+  QueryErrorState,
   Rating10Picker,
   SelectField,
   Skeleton,
@@ -150,5 +151,16 @@ describe("UI primitives, Toast, ModalDrawer, ErrorBoundary", () => {
     expect(screen.getByText("잠시 문제가 생겼습니다")).toBeInTheDocument();
     expect(screen.getByText("boom-render")).toBeInTheDocument();
     spy.mockRestore();
+  });
+
+  it("renders QueryErrorState with custom error detail and retry button", () => {
+    const onRetry = vi.fn();
+    render(
+      <QueryErrorState title="조회 실패" error={new Error("서버 연결 끊김")} onRetry={onRetry} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("조회 실패");
+    expect(screen.getByText("서버 연결 끊김")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

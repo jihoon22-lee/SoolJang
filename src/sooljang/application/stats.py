@@ -547,8 +547,15 @@ async def get_timeseries(
             continue
         p_groups[row.purchased_on.strftime("%Y-%m")].append(row)
 
-    t_stmt = select(TastingSession.tasted_on, TastingSession.poured_ml).where(
-        TastingSession.user_id == user_id, TastingSession.deleted_at.is_(None)
+    t_stmt = (
+        select(TastingSession.tasted_on, TastingSession.poured_ml)
+        .join(Product, Product.id == TastingSession.product_id)
+        .where(
+            TastingSession.user_id == user_id,
+            TastingSession.deleted_at.is_(None),
+            Product.user_id == user_id,
+            Product.deleted_at.is_(None),
+        )
     )
     if date_from:
         t_stmt = t_stmt.where(TastingSession.tasted_on >= date_from)
@@ -578,9 +585,13 @@ async def get_flavor_profile(session: AsyncSession, *, user_id: uuid.UUID) -> di
                 TastingSession.flavor_tags,
                 TastingSession.sensory_profile,
                 TastingSession.rating,
-            ).where(
+            )
+            .join(Product, Product.id == TastingSession.product_id)
+            .where(
                 TastingSession.user_id == user_id,
                 TastingSession.deleted_at.is_(None),
+                Product.user_id == user_id,
+                Product.deleted_at.is_(None),
             )
         )
     ).all()
@@ -645,29 +656,60 @@ async def get_period_insights(
         if (date_from is None or (r.purchased_on is not None and r.purchased_on >= date_from))
         and (date_to is None or (r.purchased_on is not None and r.purchased_on <= date_to))
     ]
-    t_stmt = select(TastingSession.rating, TastingSession.poured_ml).where(
-        TastingSession.user_id == user_id, TastingSession.deleted_at.is_(None)
+    t_stmt = (
+        select(TastingSession.tasted_on, TastingSession.rating, TastingSession.poured_ml)
+        .join(Product, Product.id == TastingSession.product_id)
+        .where(
+            TastingSession.user_id == user_id,
+            TastingSession.deleted_at.is_(None),
+            Product.user_id == user_id,
+            Product.deleted_at.is_(None),
+        )
     )
     if date_from:
         t_stmt = t_stmt.where(TastingSession.tasted_on >= date_from)
     if date_to:
         t_stmt = t_stmt.where(TastingSession.tasted_on <= date_to)
     t_rows = (await session.execute(t_stmt)).all()
-    rated = [int(r) for r, _ in t_rows if r is not None]
+    rated = [int(r) for _, r, _ in t_rows if r is not None]
+
+    # 이미 조회한 filtered_p 와 t_rows 로 월별 시계열을 단일 패스 집계한다(중복 DB 조회 제거).
+    p_groups: dict[str, list[Any]] = defaultdict(list)
+    for r in filtered_p:
+        if r.purchased_on is not None:
+            p_groups[r.purchased_on.strftime("%Y-%m")].append(r)
+    t_groups: dict[str, list[int | None]] = defaultdict(list)
+    for tasted_on, _, poured_ml in t_rows:
+        t_groups[tasted_on.strftime("%Y-%m")].append(poured_ml)
+    months = sorted(set(p_groups) | set(t_groups))
+    series = [
+        TimeSeriesPoint(
+            month=month,
+            bottle_count=sum(int(r.quantity) for r in p_groups.get(month, [])),
+            paid_total=_money(_sum_decimal(r.paid_amount for r in p_groups.get(month, []))),
+            tasting_count=len(t_groups.get(month, [])),
+            poured_ml=sum(int(ml or 0) for ml in t_groups.get(month, [])),
+        )
+        for month in months
+    ]
 
     prod_rows = await _rows(session, user_id)
     unrated_in_stock = sum(
         1 for r in prod_rows if int(r.in_stock or 0) > 0 and r.personal_rating is None
     )
     missing_price = await session.scalar(
-        select(func.count(Purchase.id)).where(
+        select(func.count(Purchase.id))
+        .join(Sku, Sku.id == Purchase.sku_id)
+        .join(Product, Product.id == Sku.product_id)
+        .where(
             Purchase.user_id == user_id,
             Purchase.deleted_at.is_(None),
+            Sku.deleted_at.is_(None),
+            Product.deleted_at.is_(None),
             Purchase.unit_paid_price.is_(None),
         )
     )
 
-    series = await get_timeseries(session, user_id=user_id, date_from=date_from, date_to=date_to)
     return {
         "date_from": date_from,
         "date_to": date_to,
@@ -675,7 +717,7 @@ async def get_period_insights(
         "bottles_bought": sum(int(r.quantity) for r in filtered_p),
         "spend_total": _money(_sum_decimal(r.paid_amount for r in filtered_p)),
         "tastings_count": len(t_rows),
-        "poured_ml_total": sum(int(ml or 0) for _, ml in t_rows),
+        "poured_ml_total": sum(int(ml or 0) for _, _, ml in t_rows),
         "avg_tasting_rating": (
             quantize_rating(Decimal(sum(rated)) / Decimal(len(rated))) if rated else None
         ),
@@ -683,3 +725,41 @@ async def get_period_insights(
         "unrated_in_stock_count": unrated_in_stock,
         "missing_price_purchases_count": int(missing_price or 0),
     }
+
+
+async def get_rebuy_candidates(
+    session: AsyncSession, *, user_id: uuid.UUID, limit: int = 10
+) -> list[dict[str, Any]]:
+    """재고가 0병이고 평점이 높은(>=7) 재구매 추천 후보를 평점·가성비 순으로 반환한다."""
+    rows = await _rows(session, user_id)
+    candidates: list[dict[str, Any]] = []
+    for row in rows:
+        in_stock = int(row.in_stock or 0)
+        consumed = int(row.finished or 0)
+        if in_stock > 0 or row.personal_rating is None:
+            continue
+        rating = quantize_rating(Decimal(str(row.personal_rating)))
+        if rating < Decimal("7.0"):
+            continue
+        p100 = _money(row.price_per_100ml)
+        vfm = compute_value_for_money(rating, p100) if p100 is not None else None
+        candidates.append(
+            {
+                "product_id": row.product_id,
+                "product_name": row.product_name,
+                "effective_rating": rating,
+                "avg_paid_price": _money(row.avg_paid_price),
+                "price_per_100ml": p100,
+                "value_for_money": vfm,
+                "consumed_count": consumed,
+            }
+        )
+    candidates.sort(
+        key=lambda c: (
+            -c["effective_rating"],
+            -(c["value_for_money"] or Decimal(0)),
+            -c["consumed_count"],
+            str(c["product_id"]),
+        )
+    )
+    return candidates[:limit]

@@ -16,6 +16,7 @@ from sooljang.api.schemas.stats import (
     PivotRequest,
     RankingEntryOut,
     RankingsOut,
+    RebuyCandidateOut,
     StatsSummaryOut,
     TimeSeriesPointOut,
 )
@@ -33,6 +34,7 @@ from sooljang.application.stats import (
     get_period_insights,
     get_pivot,
     get_rankings,
+    get_rebuy_candidates,
     get_summary,
     get_timeseries,
 )
@@ -139,3 +141,17 @@ async def period_insights(
     data = await get_period_insights(session, user_id=user_id, date_from=date_from, date_to=date_to)
     data["monthly_series"] = [_timeseries_point_out(p) for p in data["monthly_series"]]
     return PeriodInsightsOut(**data)
+
+
+@router.get(
+    "/rebuy-candidates",
+    response_model=list[RebuyCandidateOut],
+    summary="재구매 추천 후보 (재고 0 · 고평점)",
+)
+async def rebuy_candidates(
+    session: SessionDep,
+    user_id: UserDep,
+    limit: Annotated[int, Query(ge=1, le=30)] = 8,
+) -> list[RebuyCandidateOut]:
+    rows = await get_rebuy_candidates(session, user_id=user_id, limit=limit)
+    return [RebuyCandidateOut(**row) for row in rows]

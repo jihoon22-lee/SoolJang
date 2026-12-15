@@ -10,7 +10,11 @@ import logging
 
 import httpx
 
+from sooljang.infrastructure.external.safe_http import HttpLimits, SafeHttpClient
+from sooljang.infrastructure.external.search import canonical_document_url
+
 BASE_URL = "https://world.openfoodfacts.org/api/v2/product"
+_ALLOWED_HOSTS = frozenset({"world.openfoodfacts.org"})
 #: 응답 필드를 좁혀 전송량을 줄인다. 이 프로젝트가 쓰는 값만 요청한다.
 _FIELDS = "product_name,brands,quantity,image_url"
 _TIMEOUT_SECONDS = 5.0
@@ -46,30 +50,51 @@ async def lookup(
     `transport` 는 테스트가 `httpx.MockTransport` 로 실제 네트워크 호출 없이 응답을
     흉내 낼 수 있게 하는 자리다 — 운영에서는 항상 `None`(기본 전송)이다.
     """
+    url = f"{BASE_URL}/{barcode}.json"
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, transport=transport) as client:
-            response = await client.get(f"{BASE_URL}/{barcode}.json", params={"fields": _FIELDS})
-            response.raise_for_status()
-            payload = response.json()
+        if transport is not None:
+            async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, transport=transport) as client:
+                response = await client.get(url, params={"fields": _FIELDS})
+                response.raise_for_status()
+                payload = response.json()
+        else:
+            limits = HttpLimits(
+                deadline_seconds=_TIMEOUT_SECONDS,
+                io_timeout_seconds=_TIMEOUT_SECONDS,
+                max_response_bytes=512_000,
+                max_redirects=1,
+                max_retries=0,
+            )
+            async with SafeHttpClient(_ALLOWED_HOSTS, limits=limits) as client:
+                response = await client.get(url, params={"fields": _FIELDS})
+                response.raise_for_status()
+                payload = response.json()
     except (httpx.HTTPError, ValueError) as error:
         # 네트워크 장애·타임아웃·잘못된 JSON — 전부 "찾지 못함" 으로 취급한다. 이 조회
         # 하나 때문에 전체 요청을 실패시키지 않는다.
         logger.warning("Open Food Facts 조회 실패(barcode=%s): %s", barcode, error)
         return None
 
-    if payload.get("status") != 1:
+    if not isinstance(payload, dict) or payload.get("status") != 1:
         return None
 
-    product = payload.get("product") or {}
+    product = payload.get("product")
+    if not isinstance(product, dict):
+        return None
     name = product.get("product_name") or None
-    if not name:
+    if not isinstance(name, str) or not name.strip():
         # 이름 없는 결과는 사용자에게 보여줄 게 없다 — 못 찾은 것과 같이 취급한다.
         return None
+
+    raw_img = product.get("image_url")
+    safe_img = canonical_document_url(raw_img) if isinstance(raw_img, str) else None
 
     return OpenFoodFactsProduct(
         barcode=barcode,
         name=name,
-        brand=product.get("brands") or None,
-        quantity_text=product.get("quantity") or None,
-        image_url=product.get("image_url") or None,
+        brand=product.get("brands") if isinstance(product.get("brands"), str) else None,
+        quantity_text=(
+            product.get("quantity") if isinstance(product.get("quantity"), str) else None
+        ),
+        image_url=safe_img,
     )

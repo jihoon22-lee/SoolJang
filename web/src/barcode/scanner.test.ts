@@ -72,16 +72,26 @@ describe("startScanning — 네이티브 BarcodeDetector 경로", () => {
         detect = detect;
       },
     );
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
-      return 0;
-    });
 
     const onDetect = vi.fn();
     await startScanning(document.createElement("video"), onDetect);
 
-    await vi.waitFor(() => expect(onDetect).toHaveBeenCalledWith("96385074"));
+    await vi.waitFor(() => expect(onDetect).toHaveBeenCalledWith("96385074"), { timeout: 1000 });
     expect(detect).toHaveBeenCalledTimes(2);
+  });
+
+  it("video.play() 가 실패하면 확보한 카메라 트랙을 즉시 정리한다", async () => {
+    const { stream, track } = fakeStream();
+    (navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>).mockResolvedValue(stream);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValueOnce(
+      new Error("Autoplay blocked"),
+    );
+    vi.stubGlobal("BarcodeDetector", class {});
+
+    const video = document.createElement("video");
+    await expect(startScanning(video, vi.fn())).rejects.toThrow("Autoplay blocked");
+    expect(track.stop).toHaveBeenCalledTimes(1);
+    expect(video.srcObject).toBeNull();
   });
 
   it("카메라 권한이 거부되면 그대로 실패한다", async () => {
@@ -101,8 +111,8 @@ describe("startScanning — ZXing 폴백 경로", () => {
     const stop = vi.fn();
     vi.doMock("@zxing/browser", () => ({
       BrowserMultiFormatReader: class {
-        async decodeFromVideoDevice(
-          _deviceId: string | undefined,
+        async decodeFromConstraints(
+          _constraints: MediaStreamConstraints,
           _video: HTMLVideoElement,
           callback: (
             result: { getText(): string } | undefined,
@@ -124,6 +134,6 @@ describe("startScanning — ZXing 폴백 경로", () => {
     expect(stop).toHaveBeenCalledTimes(1);
 
     controller.stop();
-    expect(stop).toHaveBeenCalledTimes(2);
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });

@@ -9,9 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
 from sooljang.api.deps import SessionDep, UserDep
-from sooljang.api.errors import ConflictError, NotFoundError
+from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
 from sooljang.clock import utc_now
-from sooljang.infrastructure.database.models import ProductTag, Tag
+from sooljang.infrastructure.database.models import Product, ProductTag, Tag
 
 router = APIRouter(prefix="/tags", tags=["tags"])
 
@@ -41,7 +41,13 @@ async def list_tags(session: SessionDep, user_id: UserDep) -> list[TagOut]:
         tid: cnt
         for tid, cnt in await session.execute(
             select(ProductTag.tag_id, func.count())
-            .where(ProductTag.user_id == user_id, ProductTag.deleted_at.is_(None))
+            .join(Product, Product.id == ProductTag.product_id)
+            .where(
+                ProductTag.user_id == user_id,
+                ProductTag.deleted_at.is_(None),
+                Product.user_id == user_id,
+                Product.deleted_at.is_(None),
+            )
             .group_by(ProductTag.tag_id)
         )
     }
@@ -57,6 +63,8 @@ async def list_tags(session: SessionDep, user_id: UserDep) -> list[TagOut]:
 @router.post("", response_model=TagOut, status_code=status.HTTP_201_CREATED, summary="태그 생성")
 async def create_tag(payload: TagCreate, session: SessionDep, user_id: UserDep) -> TagOut:
     name = payload.name.strip().lstrip("#").strip()
+    if not name:
+        raise ValidationFailedError("태그 이름을 입력하세요")
     exists = await session.scalar(
         select(Tag.id).where(
             Tag.user_id == user_id,
@@ -82,7 +90,20 @@ async def update_tag(
     if tag is None:
         raise NotFoundError("태그를 찾을 수 없습니다")
     if payload.name is not None:
-        tag.name = payload.name.strip().lstrip("#").strip()
+        cleaned = payload.name.strip().lstrip("#").strip()
+        if not cleaned:
+            raise ValidationFailedError("태그 이름을 입력하세요")
+        dup = await session.scalar(
+            select(Tag.id).where(
+                Tag.user_id == user_id,
+                func.lower(Tag.name) == cleaned.lower(),
+                Tag.id != tag.id,
+                Tag.deleted_at.is_(None),
+            )
+        )
+        if dup is not None:
+            raise ConflictError(f"이미 존재하는 태그입니다: {cleaned}")
+        tag.name = cleaned
     if payload.color is not None:
         tag.color = payload.color
     await session.commit()

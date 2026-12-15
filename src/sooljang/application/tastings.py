@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from sooljang.application.history import changes, log_event
 from sooljang.clock import local_today
+from sooljang.domain.metrics import quantize_rating
 from sooljang.infrastructure.database.models import (
     Bottle,
     BottleStatus,
@@ -203,6 +204,8 @@ async def hand_over_bottle(
 async def reopen_bottle(session: AsyncSession, bottle: Bottle) -> Bottle:
     if bottle.status == BottleStatus.UNOPENED:
         raise BottleTransitionError("미개봉 병은 되돌릴 상태가 없습니다")
+    if bottle.status == BottleStatus.OPEN:
+        raise BottleTransitionError("이미 개봉된 병입니다")
 
     before = _state(bottle)
     bottle.status = BottleStatus.OPEN
@@ -437,9 +440,7 @@ async def summarize_tastings(
     return TastingSummary(
         session_count=int(session_count or 0),
         rated_count=int(rated_count or 0),
-        average_rating=(
-            Decimal(str(average)).quantize(Decimal("0.1")) if average is not None else None
-        ),
+        average_rating=(quantize_rating(Decimal(str(average))) if average is not None else None),
         first_rating=first_rating,
         latest_rating=latest_rating,
         total_poured_ml=int(total_poured or 0),

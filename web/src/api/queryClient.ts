@@ -1,5 +1,5 @@
 import { createSyncStoragePersister } from "@tanstack/query-sync-storage-persister";
-import { QueryClient } from "@tanstack/react-query";
+import { type Query, QueryClient } from "@tanstack/react-query";
 import { ApiError } from "./client";
 
 const CACHE_KEY = "sooljang.v2.query-cache";
@@ -30,6 +30,16 @@ export const queryPersister = createSyncStoragePersister({
   key: CACHE_KEY,
   throttleTime: 1500,
 });
+
+/** 인증·민감 설정·휘발성 검색 쿼리는 localStorage 영속 캐시에서 제외한다. */
+export function shouldPersistQuery(query: Query): boolean {
+  if (query.state.status !== "success") return false;
+  const head = query.queryKey[0];
+  if (head === "auth") return false;
+  if (head === "ai") return false;
+  if (head === "products" && query.queryKey[1] === "cmd") return false;
+  return true;
+}
 
 export function clearPersistedQueryCache(): void {
   try {

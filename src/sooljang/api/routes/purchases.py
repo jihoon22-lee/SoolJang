@@ -528,6 +528,21 @@ async def split_purchase(
     offset = 0
     for part, target_vid in zip(payload.parts, resolved_vendor_ids, strict=True):
         fields_set = part.model_fields_set
+        part_paid = (
+            part.unit_paid_price if "unit_paid_price" in fields_set else original.unit_paid_price
+        )
+        part_currency = original.currency
+        part_fx_rate = original.fx_rate
+        part_foreign_price = original.foreign_unit_price
+        if (
+            "unit_paid_price" in fields_set
+            and part_paid != original.unit_paid_price
+            and original.foreign_unit_price is not None
+        ):
+            # 분할 건의 원화 실구매가를 개별 조정하면 원 구매 외화 단가와 어긋나 원화로 분리한다.
+            part_currency = "KRW"
+            part_fx_rate = None
+            part_foreign_price = None
         child = Purchase(
             user_id=user_id,
             sku_id=original.sku_id,
@@ -541,14 +556,10 @@ async def split_purchase(
                 if "unit_list_price" in fields_set
                 else original.unit_list_price
             ),
-            unit_paid_price=(
-                part.unit_paid_price
-                if "unit_paid_price" in fields_set
-                else original.unit_paid_price
-            ),
-            currency=original.currency,
-            fx_rate=original.fx_rate,
-            foreign_unit_price=original.foreign_unit_price,
+            unit_paid_price=part_paid,
+            currency=part_currency,
+            fx_rate=part_fx_rate,
+            foreign_unit_price=part_foreign_price,
             discount_note=original.discount_note,
         )
         session.add(child)
@@ -574,13 +585,33 @@ async def split_purchase(
     return [await _to_purchase_out(session, p) for p in created]
 
 
+async def _load_purchase_readonly(
+    session: SessionDep, user_id: uuid.UUID, purchase_id: uuid.UUID
+) -> Purchase:
+    purchase = await session.scalar(
+        select(Purchase)
+        .join(Sku, Sku.id == Purchase.sku_id)
+        .join(Product, Product.id == Sku.product_id)
+        .where(
+            Purchase.id == purchase_id,
+            Purchase.user_id == user_id,
+            Purchase.deleted_at.is_(None),
+            Sku.deleted_at.is_(None),
+            Product.deleted_at.is_(None),
+        )
+    )
+    if purchase is None:
+        raise NotFoundError(f"구매 건을 찾을 수 없습니다: {purchase_id}")
+    return purchase
+
+
 @purchases_router.get(
     "/{purchase_id}/bottles", response_model=list[BottleOut], summary="구매 병 목록"
 )
 async def list_purchase_bottles(
     purchase_id: uuid.UUID, session: SessionDep, user_id: UserDep
 ) -> list[BottleOut]:
-    await _load_purchase_for_write(session, user_id, purchase_id)
+    await _load_purchase_readonly(session, user_id, purchase_id)
     bottles = list(
         await session.scalars(
             select(Bottle)
@@ -600,5 +631,5 @@ async def list_purchase_bottles(
 async def purchase_history(
     purchase_id: uuid.UUID, session: SessionDep, user_id: UserDep
 ) -> list[dict[str, Any]]:
-    await _load_purchase_for_write(session, user_id, purchase_id)
+    await _load_purchase_readonly(session, user_id, purchase_id)
     return await entity_history(session, user_id=user_id, entity="purchase", entity_id=purchase_id)
