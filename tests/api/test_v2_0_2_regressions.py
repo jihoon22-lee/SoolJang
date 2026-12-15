@@ -343,7 +343,7 @@ async def test_open_food_facts_uses_safe_http_and_handles_invalid_json(
             return None
 
         async def get(self, url: str, params: dict[str, str] | None = None) -> httpx.Response:
-            assert "openfoodfacts.org" in url
+            assert httpx.URL(url).host == "world.openfoodfacts.org"
             return httpx.Response(200, content=self._body, request=httpx.Request("GET", url))
 
     valid_payload = json.dumps(
