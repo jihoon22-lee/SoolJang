@@ -1,16 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckSquare,
   Download,
   LayoutGrid,
   List,
+  MapPin,
   Plus,
   ScanBarcode,
   Search,
   SlidersHorizontal,
   Wine,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, api, type ProductItem } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
@@ -21,11 +22,18 @@ import {
   Card,
   EmptyState,
   Input,
+  QueryErrorState,
   SelectField,
   Skeleton,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { formatAbv, formatCategoryPath, formatMoney, formatRating } from "@/format";
+
+function escapeCsvCell(value: unknown): string {
+  const raw = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replaceAll('"', '""')}"`;
+}
 
 export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -39,6 +47,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
   const [bulkTags, setBulkTags] = useState("");
 
   const q = searchParams.get("q") ?? "";
+  const [searchInput, setSearchInput] = useState(q);
   const categoryId = searchParams.get("category_id") ?? "";
   const storageLocationId = searchParams.get("storage_location_id") ?? "";
   const tagId = searchParams.get("tag_id") ?? "";
@@ -47,6 +56,10 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
   const sort = searchParams.get("sort") ?? "updated_at";
   const order = searchParams.get("order") ?? "desc";
 
+  useEffect(() => {
+    setSearchInput(q);
+  }, [q]);
+
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
     if (!value) next.delete(key);
@@ -54,8 +67,19 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
     setSearchParams(next, { replace: true });
   };
 
+  useEffect(() => {
+    if (searchInput === q) return;
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams(searchParams);
+      if (!searchInput.trim()) next.delete("q");
+      else next.set("q", searchInput);
+      setSearchParams(next, { replace: true });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, q, searchParams, setSearchParams]);
+
   const queryParams = useMemo(() => {
-    const p: Record<string, unknown> = { limit: 100, sort, order };
+    const p: Record<string, unknown> = { limit: 60, sort, order };
     if (q.trim()) p.q = q.trim();
     if (categoryId) p.category_id = categoryId;
     if (storageLocationId) p.storage_location_id = storageLocationId;
@@ -66,9 +90,12 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
     return p;
   }, [q, categoryId, storageLocationId, tagId, inStockParam, ratingMin, sort, order]);
 
-  const productsQuery = useQuery({
-    queryKey: ["products", queryParams],
-    queryFn: () => api.listProducts(queryParams),
+  const productsQuery = useInfiniteQuery({
+    queryKey: ["products", "infinite", queryParams],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      api.listProducts(pageParam ? { ...queryParams, cursor: pageParam } : queryParams),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
   });
 
   const categoriesQuery = useQuery({
@@ -98,6 +125,8 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
       }),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["tags"] });
+      qc.invalidateQueries({ queryKey: ["stats"] });
       setSelectedIds([]);
       setBulkCategoryId("");
       setBulkTags("");
@@ -108,7 +137,10 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
     },
   });
 
-  const items = productsQuery.data?.items ?? [];
+  const items = useMemo(
+    () => productsQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [productsQuery.data],
+  );
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -135,9 +167,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
       p.metrics?.avg_paid_price ?? "",
       p.metrics?.price_per_100ml ?? "",
     ]);
-    const csv = [headers, ...rows]
-      .map((r) => r.map((v) => `"${String(v).replaceAll('"', '""')}"`).join(","))
-      .join("\n");
+    const csv = [headers, ...rows].map((r) => r.map((v) => escapeCsvCell(v)).join(",")).join("\n");
     const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -176,8 +206,8 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
           <Input
             type="search"
-            value={q}
-            onChange={(e) => setParam("q", e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder="이름, 영문명, 초성(ㄱㄹㅇㄹㅋ) 검색..."
             className="pl-9"
           />
@@ -239,6 +269,43 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
           </div>
         </div>
       </div>
+
+      {/* Cabinet / Storage Location Quick Chips */}
+      {(locationsQuery.data?.length ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)]">
+            <MapPin className="h-3.5 w-3.5" />
+            보관장
+          </span>
+          <button
+            type="button"
+            onClick={() => setParam("storage_location_id", "")}
+            className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+              !storageLocationId
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+            }`}
+          >
+            전체
+          </button>
+          {locationsQuery.data?.map((loc) => (
+            <button
+              key={loc.id}
+              type="button"
+              onClick={() =>
+                setParam("storage_location_id", storageLocationId === loc.id ? "" : loc.id)
+              }
+              className={`tabular-nums rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                storageLocationId === loc.id
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              }`}
+            >
+              {loc.name} · {loc.in_stock_count}병
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Expandable Filter Panel */}
       {showFilters && (
@@ -369,7 +436,13 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
       )}
 
       {/* Product List / Grid */}
-      {productsQuery.isLoading ? (
+      {productsQuery.isError ? (
+        <QueryErrorState
+          title="셀러 목록을 불러오지 못했습니다"
+          error={productsQuery.error}
+          onRetry={() => void productsQuery.refetch()}
+        />
+      ) : productsQuery.isLoading ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[0, 1, 2, 3, 4, 5].map((k) => (
             <Skeleton key={k} className="h-64" />
@@ -451,6 +524,18 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {productsQuery.hasNextPage && (
+        <div className="flex justify-center pt-2">
+          <Button
+            variant="secondary"
+            loading={productsQuery.isFetchingNextPage}
+            onClick={() => void productsQuery.fetchNextPage()}
+          >
+            더 보기
+          </Button>
         </div>
       )}
     </div>

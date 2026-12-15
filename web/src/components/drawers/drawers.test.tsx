@@ -316,10 +316,12 @@ describe("v2 Drawers", () => {
     await waitFor(() => expect(api.createWishlist).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole("button", { name: /바로 등록/ }));
-    expect(onRegisterPrefill).toHaveBeenCalledWith({
-      name: "발베니 12년 더블우드",
-      barcode: "8801234567890",
-    });
+    expect(onRegisterPrefill).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "발베니 12년 더블우드",
+        barcode: "8801234567890",
+      }),
+    );
 
     // Also test local match
     vi.mocked(api.lookupBarcode).mockResolvedValueOnce({

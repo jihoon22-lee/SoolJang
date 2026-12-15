@@ -34,6 +34,8 @@ export async function startScanning(
   return startZXingScanning(video, onDetect);
 }
 
+const DETECT_INTERVAL_MS = 180;
+
 async function startNativeScanning(
   video: HTMLVideoElement,
   onDetect: BarcodeDetectedHandler,
@@ -41,38 +43,50 @@ async function startNativeScanning(
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: "environment" },
   });
-  video.srcObject = stream;
-  await video.play();
-
-  const BarcodeDetectorCtor = window.BarcodeDetector;
-  if (!BarcodeDetectorCtor) {
-    throw new Error("이 브라우저는 BarcodeDetector 를 지원하지 않습니다");
-  }
-  const detector = new BarcodeDetectorCtor({ formats: SUPPORTED_FORMATS });
   let stopped = false;
+  let timerId: number | null = null;
+  function release(): void {
+    stopped = true;
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
+    }
+    for (const track of stream.getTracks()) track.stop();
+    video.srcObject = null;
+  }
+
+  let detector: InstanceType<NonNullable<typeof window.BarcodeDetector>>;
+  try {
+    video.srcObject = stream;
+    await video.play();
+    const BarcodeDetectorCtor = window.BarcodeDetector;
+    if (!BarcodeDetectorCtor) {
+      throw new Error("이 브라우저는 BarcodeDetector 를 지원하지 않습니다");
+    }
+    detector = new BarcodeDetectorCtor({ formats: SUPPORTED_FORMATS });
+  } catch (error) {
+    release();
+    throw error;
+  }
 
   const tick = async () => {
     if (stopped) return;
     try {
       const codes = await detector.detect(video);
+      if (stopped) return;
       const first = codes[0];
       if (first?.rawValue) {
-        // 한 번 감지하면 카메라까지 끈다 — 다시 스캔하려면 호출부가 재시작한다. 루프만
-        // 멈추고 track 을 남기면 카메라 표시등과 배터리 소모가 화면을 떠난 뒤에도 남는다.
         release();
         onDetect(first.rawValue);
         return;
       }
     } catch {
-      // 프레임 하나를 못 읽은 것은 무시하고 다음 프레임을 시도한다.
+      // 프레임 하나를 못 읽은 것은 무시하고 다음 주기에 재시도한다.
     }
-    requestAnimationFrame(() => void tick());
+    if (!stopped) {
+      timerId = window.setTimeout(() => void tick(), DETECT_INTERVAL_MS);
+    }
   };
-  function release(): void {
-    stopped = true;
-    for (const track of stream.getTracks()) track.stop();
-    video.srcObject = null;
-  }
   void tick();
 
   return { stop: release };
@@ -84,15 +98,27 @@ async function startZXingScanning(
 ): Promise<ScannerController> {
   const { BrowserMultiFormatReader } = await import("@zxing/browser");
   const reader = new BrowserMultiFormatReader();
-  const controls = await reader.decodeFromVideoDevice(
-    undefined,
+  let stopped = false;
+  const controls = await reader.decodeFromConstraints(
+    { video: { facingMode: "environment" } },
     video,
     (result, _error, activeControls) => {
-      if (result) {
-        onDetect(result.getText());
+      if (stopped) {
         activeControls.stop();
+        return;
+      }
+      if (result) {
+        stopped = true;
+        activeControls.stop();
+        onDetect(result.getText());
       }
     },
   );
-  return { stop: () => controls.stop() };
+  return {
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      controls.stop();
+    },
+  };
 }

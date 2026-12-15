@@ -24,6 +24,7 @@ export type VendorItem = Schemas["VendorOut"];
 
 export type ProductItem = Schemas["ProductOut"];
 export type ProductPage = Schemas["ProductPage"];
+export type SimilarProductItem = Schemas["SimilarProductOut"];
 export type ProductMetrics = Schemas["ProductMetricsOut"];
 export type SkuItem = Schemas["SkuOut"];
 export type PurchaseItem = Schemas["PurchaseOut"];
@@ -47,6 +48,7 @@ export type TimeSeriesPoint = Schemas["TimeSeriesPointOut"];
 export type PivotCell = Schemas["PivotCellOut"];
 export type FlavorProfile = Schemas["FlavorProfileOut"];
 export type PeriodInsights = Schemas["PeriodInsightsOut"];
+export type RebuyCandidateItem = Schemas["RebuyCandidateOut"];
 export type SavedView = Schemas["SavedViewOut"];
 export type ImportAnalysis = Schemas["ImportAnalysis"];
 export type ImportCommitResult = Schemas["ImportCommitResult"];
@@ -248,6 +250,8 @@ export const api = {
     request<ProductItem>("PATCH", `/products/${id}/cover`, { body: { attachment_id } }),
   bulkUpdateProducts: (body: Schemas["ProductBulkUpdate"]) =>
     request<{ updated: number }>("POST", "/products/bulk-update", { body }),
+  similarProducts: (id: string, limit = 5) =>
+    request<SimilarProductItem[]>("GET", `/products/${id}/similar`, { params: { limit } }),
   addSku: (productId: string, body: Schemas["SkuCreate"]) =>
     request<SkuItem>("POST", `/products/${productId}/skus`, { body }),
   updateSku: (skuId: string, body: Schemas["SkuUpdate"]) =>
@@ -278,6 +282,8 @@ export const api = {
   // --- Bottles & Tastings ---
   listDrinkableBottles: (params?: Record<string, unknown>) =>
     request<DrinkableBottleItem[]>("GET", "/bottles/drinkable", params ? { params } : undefined),
+  listDrinkSoonBottles: (limit = 10) =>
+    request<DrinkableBottleItem[]>("GET", "/bottles/drink-soon", { params: { limit } }),
   listBottles: (params?: Record<string, unknown>) =>
     request<BottleItem[]>("GET", "/bottles", params ? { params } : undefined),
   openBottle: (id: string, body: Schemas["OpenBottleRequest"] = {}) =>
@@ -388,6 +394,10 @@ export const api = {
     request<PeriodInsights>("GET", "/stats/insights", params ? { params } : undefined),
   statsPivot: (body: Schemas["PivotRequest"]) =>
     request<PivotCell[]>("POST", "/stats/pivot", { body }),
+  statsRebuyCandidates: (limit = 8) =>
+    request<RebuyCandidateItem[]>("GET", "/stats/rebuy-candidates", { params: { limit } }),
+  exportCollectionUrl: (format: "json" | "csv") =>
+    `${API_BASE}/exports/collection?format=${format}`,
 
   // --- AI & Search Settings + 4 AI Assistants ---
   aiSettings: () => request<AiSettingsOverview>("GET", "/ai/settings"),

@@ -1,7 +1,10 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   CheckCircle2,
+  Download,
+  GitMerge,
   KeyRound,
   RefreshCw,
   RotateCcw,
@@ -10,8 +13,8 @@ import {
   Upload,
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
-import { ApiError, api, type ProviderStatus } from "@/api/client";
+import { Link, useSearchParams } from "react-router";
+import { ApiError, api, type ImportAnalysis, type ProviderStatus } from "@/api/client";
 import { useAuth } from "@/components/AuthGate";
 import {
   Badge,
@@ -19,6 +22,7 @@ import {
   Card,
   FieldLabel,
   Input,
+  QueryErrorState,
   SelectField,
   Skeleton,
 } from "@/components/ui/primitives";
@@ -82,6 +86,16 @@ function AiSettingsTab() {
     queryFn: () => api.aiSettings(),
   });
 
+  if (settingsQuery.isError) {
+    return (
+      <QueryErrorState
+        title="AI 설정을 불러오지 못했습니다"
+        error={settingsQuery.error}
+        onRetry={() => void settingsQuery.refetch()}
+      />
+    );
+  }
+
   if (settingsQuery.isLoading) {
     return <Skeleton className="h-64" />;
   }
@@ -137,13 +151,14 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
 
   const [apiKey, setApiKey] = useState("");
   const [extraSecret, setExtraSecret] = useState("");
-  const [model, setModel] = useState(status.model ?? "");
+  const [model, setModel] = useState(status.model ?? status.recommended_models?.[0] ?? "");
   const [liveModels, setLiveModels] = useState<string[] | null>(null);
   const [customMode, setCustomMode] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"save" | "default" | "clear" | null>(null);
 
   useEffect(() => {
-    setModel(status.model ?? "");
-  }, [status.model]);
+    setModel(status.model ?? status.recommended_models?.[0] ?? "");
+  }, [status.model, status.recommended_models]);
 
   const modelOptions = Array.from(
     new Set([
@@ -153,8 +168,13 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
   );
 
   const saveMutation = useMutation({
-    mutationFn: (override?: { is_default?: boolean; clear_stored_key?: boolean }) =>
-      api.upsertAiSetting(status.provider, {
+    mutationFn: (override?: {
+      is_default?: boolean;
+      clear_stored_key?: boolean;
+      action?: "save" | "default" | "clear";
+    }) => {
+      setPendingAction(override?.action ?? "save");
+      return api.upsertAiSetting(status.provider, {
         api_key: override?.clear_stored_key ? null : apiKey.trim() || null,
         extra_secret: override?.clear_stored_key
           ? null
@@ -164,7 +184,8 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
         model: status.kind === "ai" ? model.trim() || null : null,
         is_default: override?.is_default ?? null,
         clear_stored_key: override?.clear_stored_key ?? false,
-      }),
+      });
+    },
     onSuccess: (_res, vars) => {
       setApiKey("");
       setExtraSecret("");
@@ -176,6 +197,7 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
       );
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : "저장 실패"),
+    onSettled: () => setPendingAction(null),
   });
 
   const modelsMutation = useMutation({
@@ -219,11 +241,27 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
         </div>
         <div className="flex items-center gap-1.5">
           {status.is_default && <Badge tone="accent">기본</Badge>}
-          <Badge tone={status.configured ? "success" : "default"}>
-            {status.configured ? "연결 가능" : "미설정"}
+          <Badge
+            tone={status.decryption_error ? "danger" : status.configured ? "success" : "default"}
+          >
+            {status.decryption_error ? "복호화 오류" : status.configured ? "연결 가능" : "미설정"}
           </Badge>
         </div>
       </div>
+
+      {status.decryption_error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] p-2.5 text-xs text-[var(--danger)]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <p>
+            암호화 키 불일치로 DB에 저장된 키를 복호화하지 못했습니다. 새 API 키를 입력해 덮어쓰거나
+            서버의 <code className="font-mono">SOOLJANG_PREVIOUS_SECRET_KEYS</code> 설정을
+            확인하세요.
+          </p>
+        </div>
+      )}
 
       {status.kind === "ai" && (
         <div className="space-y-1.5">
@@ -310,8 +348,9 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
         <Button
           size="sm"
           variant="primary"
-          loading={saveMutation.isPending}
-          onClick={() => saveMutation.mutate(undefined)}
+          disabled={saveMutation.isPending}
+          loading={saveMutation.isPending && pendingAction === "save"}
+          onClick={() => saveMutation.mutate({ action: "save" })}
         >
           저장
         </Button>
@@ -319,8 +358,9 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
           <Button
             size="sm"
             variant="secondary"
-            loading={saveMutation.isPending}
-            onClick={() => saveMutation.mutate({ is_default: true })}
+            disabled={saveMutation.isPending}
+            loading={saveMutation.isPending && pendingAction === "default"}
+            onClick={() => saveMutation.mutate({ is_default: true, action: "default" })}
           >
             기본 AI로 지정
           </Button>
@@ -338,8 +378,9 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
           <Button
             size="sm"
             variant="ghost"
-            loading={saveMutation.isPending}
-            onClick={() => saveMutation.mutate({ clear_stored_key: true })}
+            disabled={saveMutation.isPending}
+            loading={saveMutation.isPending && pendingAction === "clear"}
+            onClick={() => saveMutation.mutate({ clear_stored_key: true, action: "clear" })}
           >
             DB 키 삭제 (env 사용)
           </Button>
@@ -454,21 +495,29 @@ function AppearanceAndAccountTab() {
           className="space-y-2.5 border-t border-[var(--border)] pt-3"
         >
           <h3 className="text-xs font-semibold text-[var(--ink-muted)]">비밀번호 변경</h3>
-          <Input
-            type="password"
-            value={currentPw}
-            onChange={(e) => setCurrentPw(e.target.value)}
-            placeholder="현재 비밀번호"
-            required
-          />
-          <Input
-            type="password"
-            value={newPw}
-            onChange={(e) => setNewPw(e.target.value)}
-            placeholder="새 비밀번호 (10자 이상)"
-            minLength={10}
-            required
-          />
+          <div>
+            <FieldLabel htmlFor="pw-current">현재 비밀번호</FieldLabel>
+            <Input
+              id="pw-current"
+              type="password"
+              value={currentPw}
+              onChange={(e) => setCurrentPw(e.target.value)}
+              placeholder="현재 비밀번호"
+              required
+            />
+          </div>
+          <div>
+            <FieldLabel htmlFor="pw-new">새 비밀번호</FieldLabel>
+            <Input
+              id="pw-new"
+              type="password"
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              placeholder="새 비밀번호 (10자 이상)"
+              minLength={10}
+              required
+            />
+          </div>
           <Button type="submit" size="sm" variant="primary" loading={pwMutation.isPending}>
             비밀번호 변경
           </Button>
@@ -508,6 +557,7 @@ function MasterDataTab() {
   const delLoc = useMutation({
     mutationFn: (id: string) => api.deleteStorageLocation(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["storage-locations"] }),
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "보관 위치 삭제 실패"),
   });
 
   const addTag = useMutation({
@@ -523,6 +573,7 @@ function MasterDataTab() {
   const delTag = useMutation({
     mutationFn: (id: string) => api.deleteTag(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["tags"] }),
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "태그 삭제 실패"),
   });
 
   const addCat = useMutation({
@@ -685,6 +736,10 @@ function MaintenanceTab() {
   const qc = useQueryClient();
   const toast = useToast();
   const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvPreview, setCsvPreview] = useState<ImportAnalysis | null>(null);
+  const [activeQualitySection, setActiveQualitySection] = useState<
+    "missing_category" | "missing_price" | "missing_vendor" | "duplicate_vendors" | null
+  >(null);
 
   const qualityQuery = useQuery({
     queryKey: ["quality"],
@@ -700,8 +755,38 @@ function MaintenanceTab() {
     mutationFn: (id: string) => api.restoreTasting(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tastings"] });
+      qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["stats"] });
       toast.success("시음 기록을 복구했습니다");
     },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "복구 실패"),
+  });
+
+  const mergeVendorMutation = useMutation({
+    mutationFn: ({ sourceId, targetId }: { sourceId: string; targetId: string }) =>
+      api.mergeVendor(sourceId, targetId),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["quality"] });
+      qc.invalidateQueries({ queryKey: ["vendors"] });
+      qc.invalidateQueries({ queryKey: ["purchases"] });
+      qc.invalidateQueries({ queryKey: ["stats"] });
+      toast.success(`중복 구매처를 병합했습니다 (구매 ${res.moved_purchases}건 이동)`);
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "구매처 병합 실패"),
+  });
+
+  const analyzeMutation = useMutation({
+    mutationFn: async () => {
+      if (!csvFile) throw new Error("CSV 파일을 선택하세요");
+      return api.analyzeLegacyCsv(csvFile);
+    },
+    onSuccess: (res) => {
+      setCsvPreview(res);
+      toast.success(
+        `사전 분석 완료: 제품 ${res.totals.products}종, 구매 ${res.totals.purchases}건, 병 ${res.totals.bottles}개`,
+      );
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : String(err)),
   });
 
   const importMutation = useMutation({
@@ -711,11 +796,18 @@ function MaintenanceTab() {
     },
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["purchases"] });
+      qc.invalidateQueries({ queryKey: ["bottles"] });
+      qc.invalidateQueries({ queryKey: ["vendors"] });
+      qc.invalidateQueries({ queryKey: ["categories"] });
+      qc.invalidateQueries({ queryKey: ["tags"] });
+      qc.invalidateQueries({ queryKey: ["quality"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
       toast.success(
         `임포트 완료: 제품 ${res.products_created}건, 구매 ${res.purchases_created}건, 병 ${res.bottles_created}개`,
       );
       setCsvFile(null);
+      setCsvPreview(null);
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : String(err)),
   });
@@ -725,29 +817,167 @@ function MaintenanceTab() {
   return (
     <div className="space-y-4">
       <Card className="space-y-3 p-4">
-        <h2 className="font-display text-base font-bold">데이터 품질 점검</h2>
-        {q ? (
-          <div className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
-            <div className="rounded-xl bg-[var(--surface-raised)] p-3">
-              <p className="text-xs text-[var(--ink-muted)]">주종 미지정</p>
-              <p className="tabular-nums text-lg font-bold">{q.missing_category.length}건</p>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-base font-bold">데이터 품질 점검 · 빠른 정리</h2>
+          <span className="text-[11px] text-[var(--ink-muted)]">항목 카드를 눌러 바로 수정</span>
+        </div>
+        {qualityQuery.isError ? (
+          <QueryErrorState
+            title="데이터 품질 보고서를 불러오지 못했습니다"
+            error={qualityQuery.error}
+            onRetry={() => void qualityQuery.refetch()}
+          />
+        ) : q ? (
+          <>
+            <div className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
+              {(
+                [
+                  {
+                    key: "missing_category",
+                    label: "주종 미지정",
+                    count: `${q.missing_category.length}건`,
+                  },
+                  {
+                    key: "missing_price",
+                    label: "가격 미기록",
+                    count: `${q.missing_price.length}건`,
+                  },
+                  {
+                    key: "missing_vendor",
+                    label: "구매처 미지정",
+                    count: `${q.missing_vendor.length}건`,
+                  },
+                  {
+                    key: "duplicate_vendors",
+                    label: "중복 구매처 후보",
+                    count: `${q.duplicate_vendors.length}그룹`,
+                  },
+                ] as const
+              ).map((tile) => (
+                <button
+                  key={tile.key}
+                  type="button"
+                  onClick={() =>
+                    setActiveQualitySection((prev) => (prev === tile.key ? null : tile.key))
+                  }
+                  className={`rounded-xl border p-3 text-center transition-colors ${
+                    activeQualitySection === tile.key
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                      : "border-transparent bg-[var(--surface-raised)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <p className="text-xs text-[var(--ink-muted)]">{tile.label}</p>
+                  <p className="tabular-nums text-lg font-bold">{tile.count}</p>
+                </button>
+              ))}
             </div>
-            <div className="rounded-xl bg-[var(--surface-raised)] p-3">
-              <p className="text-xs text-[var(--ink-muted)]">가격 미기록</p>
-              <p className="tabular-nums text-lg font-bold">{q.missing_price.length}건</p>
-            </div>
-            <div className="rounded-xl bg-[var(--surface-raised)] p-3">
-              <p className="text-xs text-[var(--ink-muted)]">구매처 미지정</p>
-              <p className="tabular-nums text-lg font-bold">{q.missing_vendor.length}건</p>
-            </div>
-            <div className="rounded-xl bg-[var(--surface-raised)] p-3">
-              <p className="text-xs text-[var(--ink-muted)]">중복 구매처 후보</p>
-              <p className="tabular-nums text-lg font-bold">{q.duplicate_vendors.length}그룹</p>
-            </div>
-          </div>
+
+            {activeQualitySection && activeQualitySection !== "duplicate_vendors" && (
+              <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]/40 p-3 text-xs">
+                {q[activeQualitySection].length === 0 ? (
+                  <p className="text-[var(--ink-muted)]">정리할 항목이 없습니다.</p>
+                ) : (
+                  q[activeQualitySection].slice(0, 30).map((item) => {
+                    const targetId = item.product_id ?? item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface)] px-2.5 py-1.5"
+                      >
+                        <span className="truncate font-medium">{item.label}</span>
+                        <Link
+                          to={`/cellar/${targetId}`}
+                          className="shrink-0 font-semibold text-[var(--accent)] hover:underline"
+                        >
+                          상세 수정 →
+                        </Link>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {activeQualitySection === "duplicate_vendors" && (
+              <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]/40 p-3 text-xs">
+                {q.duplicate_vendors.length === 0 ? (
+                  <p className="text-[var(--ink-muted)]">중복 구매처 후보가 없습니다.</p>
+                ) : (
+                  q.duplicate_vendors.map((group) => {
+                    const primary = group.vendors[0];
+                    const others = group.vendors.slice(1);
+                    return (
+                      <div
+                        key={group.normalized_name}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--surface)] px-3 py-2"
+                      >
+                        <div>
+                          <p className="font-semibold">
+                            기준: {primary?.name ?? group.normalized_name}
+                          </p>
+                          <p className="text-[11px] text-[var(--ink-muted)]">
+                            중복 후보: {others.map((v) => v.name).join(", ")}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {primary?.id &&
+                            others.map((dup) =>
+                              dup.id ? (
+                                <Button
+                                  key={dup.id}
+                                  size="sm"
+                                  variant="secondary"
+                                  loading={mergeVendorMutation.isPending}
+                                  onClick={() =>
+                                    mergeVendorMutation.mutate({
+                                      sourceId: dup.id ?? "",
+                                      targetId: primary.id ?? "",
+                                    })
+                                  }
+                                >
+                                  <GitMerge className="h-3.5 w-3.5" />
+                                  {dup.name} 병합
+                                </Button>
+                              ) : null,
+                            )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </>
         ) : (
           <Skeleton className="h-20" />
         )}
+      </Card>
+
+      <Card className="space-y-3 p-4">
+        <div>
+          <h2 className="font-display text-base font-bold">컬렉션 전체 내보내기</h2>
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+            보유 제품·구매·병·시음·위시리스트 전체 데이터를 JSON 또는 엑셀 호환 CSV로 백업합니다.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a
+            href={api.exportCollectionUrl("json")}
+            download
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] px-3.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+          >
+            <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+            전체 JSON 백업
+          </a>
+          <a
+            href={api.exportCollectionUrl("csv")}
+            download
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] px-3.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+          >
+            <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+            엑셀 호환 CSV 내보내기
+          </a>
+        </div>
       </Card>
 
       <Card className="space-y-3 p-4">
@@ -789,9 +1019,21 @@ function MaintenanceTab() {
               type="file"
               accept=".csv,text/csv"
               className="hidden"
-              onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                setCsvFile(e.target.files?.[0] ?? null);
+                setCsvPreview(null);
+              }}
             />
           </label>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!csvFile}
+            loading={analyzeMutation.isPending}
+            onClick={() => analyzeMutation.mutate()}
+          >
+            미리보기 분석
+          </Button>
           <Button
             size="sm"
             variant="primary"
@@ -802,6 +1044,20 @@ function MaintenanceTab() {
             가져오기 실행
           </Button>
         </div>
+        {csvPreview && (
+          <div className="space-y-1.5 rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)]/50 p-3 text-xs">
+            <p className="font-semibold text-[var(--accent)]">사전 분석 결과</p>
+            <p className="tabular-nums">
+              원본 {csvPreview.totals.source_rows}행 → 제품 {csvPreview.totals.products}종 · 구매{" "}
+              {csvPreview.totals.purchases}건 · 병 {csvPreview.totals.bottles}개
+            </p>
+            {(csvPreview.review.failing_rows?.length ?? 0) > 0 && (
+              <p className="text-[var(--danger)]">
+                적재 실패 예상 행: {csvPreview.review.failing_rows?.join(", ")}
+              </p>
+            )}
+          </div>
+        )}
       </Card>
     </div>
   );

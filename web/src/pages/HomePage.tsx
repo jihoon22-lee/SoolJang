@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Camera, GlassWater, ScanBarcode, Sparkles, Wine } from "lucide-react";
+import { ArrowRight, Camera, Clock, GlassWater, ScanBarcode, Sparkles, Wine } from "lucide-react";
 import { Link } from "react-router";
 import { api } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
@@ -9,6 +9,7 @@ import {
   Button,
   Card,
   EmptyState,
+  QueryErrorState,
   Skeleton,
 } from "@/components/ui/primitives";
 import { formatCategoryPath, formatMoney, formatRating, formatVolume } from "@/format";
@@ -30,12 +31,20 @@ export function HomePage({
     queryFn: () => api.listDrinkableBottles({ status: "open" }),
   });
 
+  const drinkSoonQuery = useQuery({
+    queryKey: ["bottles", "drink-soon"],
+    queryFn: () => api.listDrinkSoonBottles(6),
+  });
+
   const recentTastingsQuery = useQuery({
     queryKey: ["tastings", "recent"],
     queryFn: () => api.listTastings({ limit: 6 }),
   });
 
   const summary = summaryQuery.data;
+  const urgentBottles = (drinkSoonQuery.data ?? []).filter(
+    (b) => b.shelf_life_advice && b.shelf_life_advice.level !== "fresh",
+  );
 
   return (
     <div className="space-y-7">
@@ -68,52 +77,103 @@ export function HomePage({
       </section>
 
       {/* Cellar KPI Strip */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {summaryQuery.isLoading ? (
-          [0, 1, 2, 3].map((k) => <Skeleton key={k} className="h-24" />)
-        ) : (
-          <>
-            <Card className="p-4">
-              <p className="text-xs text-[var(--ink-muted)]">현재 보유</p>
-              <p className="tabular-nums mt-1.5 text-2xl font-bold">
-                {summary?.in_stock_count ?? 0}
-                <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">병</span>
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                미개봉 {summary?.unopened_count ?? 0} · 개봉 {summary?.opened_count ?? 0}
-              </p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-[var(--ink-muted)]">보유 재고 원가</p>
-              <p className="tabular-nums mt-1.5 text-2xl font-bold text-[var(--accent)]">
-                {formatMoney(summary?.inventory_value_at_cost, { short: true })}
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                누적 실지출 {formatMoney(summary?.paid_total, { short: true })}
-              </p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-[var(--ink-muted)]">소진한 병</p>
-              <p className="tabular-nums mt-1.5 text-2xl font-bold">
-                {summary?.consumed_count ?? 0}
-                <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">병</span>
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                총 구매 {summary?.purchased_count ?? 0}병 · 거래처 {summary?.vendor_count ?? 0}곳
-              </p>
-            </Card>
-            <Card className="p-4">
-              <p className="text-xs text-[var(--ink-muted)]">컬렉션 평균 평점</p>
-              <p className="tabular-nums mt-1.5 text-2xl font-bold">
-                {formatRating(summary?.avg_personal_rating)}
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                평균 실구매 100ml당 {formatMoney(summary?.avg_price_per_100ml, { short: true })}
-              </p>
-            </Card>
-          </>
-        )}
-      </section>
+      {summaryQuery.isError ? (
+        <QueryErrorState
+          title="술장 요약 통계를 불러오지 못했습니다"
+          error={summaryQuery.error}
+          onRetry={() => void summaryQuery.refetch()}
+        />
+      ) : (
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {summaryQuery.isLoading ? (
+            [0, 1, 2, 3].map((k) => <Skeleton key={k} className="h-24" />)
+          ) : (
+            <>
+              <Card className="p-4">
+                <p className="text-xs text-[var(--ink-muted)]">현재 보유</p>
+                <p className="tabular-nums mt-1.5 text-2xl font-bold">
+                  {summary?.in_stock_count ?? 0}
+                  <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">병</span>
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                  미개봉 {summary?.unopened_count ?? 0} · 개봉 {summary?.opened_count ?? 0}
+                </p>
+              </Card>
+              <Card className="p-4">
+                <p className="text-xs text-[var(--ink-muted)]">보유 재고 원가</p>
+                <p className="tabular-nums mt-1.5 text-2xl font-bold text-[var(--accent)]">
+                  {formatMoney(summary?.inventory_value_at_cost, { short: true })}
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                  누적 실지출 {formatMoney(summary?.paid_total, { short: true })}
+                </p>
+              </Card>
+              <Card className="p-4">
+                <p className="text-xs text-[var(--ink-muted)]">소진한 병</p>
+                <p className="tabular-nums mt-1.5 text-2xl font-bold">
+                  {summary?.consumed_count ?? 0}
+                  <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">병</span>
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                  총 구매 {summary?.purchased_count ?? 0}병 · 거래처 {summary?.vendor_count ?? 0}곳
+                </p>
+              </Card>
+              <Card className="p-4">
+                <p className="text-xs text-[var(--ink-muted)]">컬렉션 평균 평점</p>
+                <p className="tabular-nums mt-1.5 text-2xl font-bold">
+                  {formatRating(summary?.avg_personal_rating)}
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                  평균 실구매 100ml당 {formatMoney(summary?.avg_price_per_100ml, { short: true })}
+                </p>
+              </Card>
+            </>
+          )}
+        </section>
+      )}
+
+      {/* Drink-Soon Priority Strip */}
+      {urgentBottles.length > 0 && (
+        <Card className="space-y-3 border-[var(--warn)]/40 bg-[var(--warn-soft)]/50 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display flex items-center gap-1.5 text-base font-bold text-[var(--ink)]">
+              <Clock className="h-4 w-4 text-[var(--warn)]" />
+              지금 먼저 마시면 좋은 병 ({urgentBottles.length})
+            </h2>
+            <span className="text-[11px] text-[var(--ink-muted)]">
+              개봉 경과 · 잔량 기준 우선 추천
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {urgentBottles.slice(0, 3).map((bottle) => (
+              <div
+                key={bottle.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <Link
+                    to={`/cellar/${bottle.product_id}`}
+                    className="block truncate text-sm font-semibold hover:text-[var(--accent)]"
+                  >
+                    {bottle.product_name}
+                  </Link>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                    <Badge
+                      tone={bottle.shelf_life_advice?.level === "drink_soon" ? "danger" : "warn"}
+                    >
+                      {bottle.shelf_life_advice?.label}
+                    </Badge>
+                    <span className="tabular-nums">잔량 {formatVolume(bottle.remaining_ml)}</span>
+                  </div>
+                </div>
+                <Button size="sm" variant="secondary" onClick={() => onPourBottle(bottle.id)}>
+                  한 잔
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Open Bottles Section */}
       <section className="space-y-3">

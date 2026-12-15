@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/api/client";
+import { ApiError, api } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { ToastProvider } from "@/components/ui/Toast";
@@ -20,6 +20,8 @@ vi.mock("recharts", () => ({
   ),
   AreaChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   Area: () => null,
+  BarChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Bar: () => null,
   XAxis: () => null,
   YAxis: () => null,
   Tooltip: () => null,
@@ -49,14 +51,19 @@ vi.mock("@/api/client", async (orig) => {
       statsFlavors: vi.fn(),
       statsRankings: vi.fn(),
       statsInsights: vi.fn(),
+      statsPivot: vi.fn(),
+      statsRebuyCandidates: vi.fn(),
       listDrinkableBottles: vi.fn(),
+      listDrinkSoonBottles: vi.fn(),
       listTastings: vi.fn(),
       tastingCalendar: vi.fn(),
+      updateTasting: vi.fn(),
       deleteTasting: vi.fn(),
       listDeletedTastings: vi.fn(),
       restoreTasting: vi.fn(),
       listProducts: vi.fn(),
       getProduct: vi.fn(),
+      similarProducts: vi.fn(),
       updateProduct: vi.fn(),
       deleteProduct: vi.fn(),
       bulkUpdateProducts: vi.fn(),
@@ -67,6 +74,7 @@ vi.mock("@/api/client", async (orig) => {
       finishBottle: vi.fn(),
       giftBottle: vi.fn(),
       reopenBottle: vi.fn(),
+      setRemaining: vi.fn(),
       moveBottleLocation: vi.fn(),
       listPurchases: vi.fn(),
       createPurchase: vi.fn(),
@@ -84,6 +92,7 @@ vi.mock("@/api/client", async (orig) => {
       deleteTag: vi.fn(),
       listVendors: vi.fn(),
       createVendor: vi.fn(),
+      mergeVendor: vi.fn(),
       listWishlist: vi.fn(),
       createWishlist: vi.fn(),
       deleteWishlist: vi.fn(),
@@ -195,21 +204,25 @@ describe("v2 Pages", () => {
       display_name: "술장주인",
       role: "owner",
     });
+    vi.mocked(api.listDrinkSoonBottles).mockResolvedValue([]);
+    vi.mocked(api.similarProducts).mockResolvedValue([]);
+    vi.mocked(api.statsRebuyCandidates).mockResolvedValue([]);
+    vi.mocked(api.statsPivot).mockResolvedValue([]);
   });
 
   it("HomePage displays KPIs, open bottles, recent tastings, and empty states", async () => {
     vi.mocked(api.statsSummary).mockResolvedValue({
-      total_products: 12,
-      purchased_bottles: 20,
-      in_stock_bottles: 8,
-      opened_bottles: 2,
-      consumed_bottles: 12,
-      total_paid_amount: "1800000",
-      total_list_amount: "2000000",
-      inventory_value_paid: "950000",
-      overall_discount_rate: "0.10",
-      avg_bottle_paid_price: "90000",
-      tasting_sessions: 30,
+      product_count: 12,
+      purchased_count: 20,
+      in_stock_count: 8,
+      unopened_count: 6,
+      opened_count: 2,
+      consumed_count: 12,
+      vendor_count: 4,
+      paid_total: "1800000",
+      list_total: "2000000",
+      inventory_value_at_cost: "950000",
+      avg_price_per_100ml: "18000",
       avg_personal_rating: "8.2",
     } as never);
     vi.mocked(api.listDrinkableBottles).mockResolvedValue([
@@ -400,6 +413,9 @@ describe("v2 Pages", () => {
     await waitFor(() => expect(api.setProductCover).toHaveBeenCalledWith("p1", "att-2"));
     const delAttBtns = screen.getAllByLabelText("사진 삭제");
     if (delAttBtns[0]) fireEvent.click(delAttBtns[0]);
+    expect(await screen.findByText("이 사진을 삭제할까요?")).toBeInTheDocument();
+    const confirmAttBtns = screen.getAllByRole("button", { name: /^삭제$/ });
+    fireEvent.click(confirmAttBtns[confirmAttBtns.length - 1] as HTMLButtonElement);
     await waitFor(() => expect(api.deleteAttachment).toHaveBeenCalled());
 
     // AI lookup + Edit modal + Add Purchase drawer
@@ -456,6 +472,9 @@ describe("v2 Pages", () => {
     );
     expect(await screen.findByText("훌륭함")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("시음 삭제"));
+    expect(await screen.findByText("이 시음 기록을 삭제할까요?")).toBeInTheDocument();
+    const confirmTastBtns = screen.getAllByRole("button", { name: /^삭제$/ });
+    fireEvent.click(confirmTastBtns[confirmTastBtns.length - 1] as HTMLButtonElement);
     await waitFor(() => expect(api.deleteTasting).toHaveBeenCalledWith("t1"));
     u2.unmount();
 
@@ -472,6 +491,9 @@ describe("v2 Pages", () => {
     );
     expect(await screen.findByText(/보틀샵/)).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("구매 삭제"));
+    expect(await screen.findByText("이 구매 기록을 삭제할까요?")).toBeInTheDocument();
+    const confirmPuBtns = screen.getAllByRole("button", { name: /^삭제$/ });
+    fireEvent.click(confirmPuBtns[confirmPuBtns.length - 1] as HTMLButtonElement);
     await waitFor(() => expect(api.deletePurchase).toHaveBeenCalledWith("pu1"));
   });
 
@@ -507,26 +529,31 @@ describe("v2 Pages", () => {
     fireEvent.click(screen.getByLabelText("이전 달"));
     fireEvent.click(screen.getByLabelText("다음 달"));
     fireEvent.click(screen.getByLabelText("시음 삭제"));
+    expect(await screen.findByText("이 시음 기록을 삭제할까요?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^삭제$/ }));
     await waitFor(() => expect(api.deleteTasting).toHaveBeenCalledWith("t1"));
   });
 
   it("InsightsWishPage renders insights periods & wishlist AI/convert/delete flows", async () => {
     vi.mocked(api.statsInsights).mockResolvedValue({
-      period_spend: "750000",
-      period_bottles: 8,
-      period_tastings: 10,
-      avg_paid_price: "93750",
+      spend_total: "750000",
+      bottles_bought: 8,
+      tastings_count: 10,
+      poured_ml_total: 300,
+      avg_tasting_rating: "8.5",
+      missing_price_purchases_count: 1,
+      unrated_in_stock_count: 2,
+      monthly_series: [{ month: "2026-11", paid_total: "200000", tasting_count: 4 }],
     } as never);
     vi.mocked(api.statsByCategory).mockResolvedValue([
       {
         category_id: "c1",
-        category_name: "위스키",
-        category_path: ["위스키"],
+        name: "위스키",
+        path: ["위스키"],
         product_count: 5,
         purchased_count: 8,
         in_stock_count: 5,
-        total_paid_amount: "750000",
-        avg_paid_price: "93750",
+        total_spend: "750000",
       },
     ] as never);
     vi.mocked(api.statsTimeseries).mockResolvedValue([
@@ -605,6 +632,8 @@ describe("v2 Pages", () => {
     await waitFor(() => expect(api.createWishlist).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByLabelText("위시 삭제"));
+    expect(await screen.findByText("위시리스트 항목을 삭제할까요?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^삭제$/ }));
     await waitFor(() => expect(api.deleteWishlist).toHaveBeenCalledWith("w1"));
 
     fireEvent.click(screen.getByRole("button", { name: /AI 시세 조회/ }));
@@ -805,7 +834,7 @@ describe("v2 Pages", () => {
       </AuthGate>,
       ["/settings?tab=maintenance"],
     );
-    expect(await screen.findByText("데이터 품질 점검")).toBeInTheDocument();
+    expect(await screen.findByText("데이터 품질 점검 · 빠른 정리")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /복구/ }));
     await waitFor(() => expect(api.restoreTasting).toHaveBeenCalledWith("dt1"));
 
@@ -846,7 +875,9 @@ describe("v2 Pages", () => {
     uSoldOut.unmount();
 
     // 2. ProductDetailPage not-found + empty sub-tabs + open bottle
-    vi.mocked(api.getProduct).mockResolvedValueOnce(undefined as never);
+    vi.mocked(api.getProduct).mockRejectedValueOnce(
+      new ApiError({ status: 404, detail: "제품을 찾을 수 없습니다" }),
+    );
     vi.mocked(api.listBottles).mockResolvedValueOnce([]);
     vi.mocked(api.listTastings).mockResolvedValueOnce({ items: [], next_cursor: null });
     vi.mocked(api.listPurchases).mockResolvedValueOnce([]);
