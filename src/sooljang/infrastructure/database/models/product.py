@@ -106,6 +106,7 @@ class Product(Base, EntityMixin):
             "vintage",
             "abv",
             unique=True,
+            postgresql_nulls_not_distinct=True,
             postgresql_where="deleted_at IS NULL",
         ),
         Index(

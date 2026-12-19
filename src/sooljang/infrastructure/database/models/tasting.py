@@ -142,6 +142,9 @@ class Attachment(Base, EntityMixin):
     product_id: Mapped[uuid.UUID | None] = mapped_column(
         PgUUID(as_uuid=True), ForeignKey("product.id", ondelete="CASCADE"), default=None
     )
+    purchase_id: Mapped[uuid.UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("purchase.id", ondelete="CASCADE"), default=None
+    )
     bottle_id: Mapped[uuid.UUID | None] = mapped_column(
         PgUUID(as_uuid=True), ForeignKey("bottle.id", ondelete="CASCADE"), default=None
     )
@@ -159,6 +162,7 @@ class Attachment(Base, EntityMixin):
         CheckConstraint("byte_size > 0", name="byte_size_positive"),
         CheckConstraint(
             "(product_id IS NOT NULL)::int + (bottle_id IS NOT NULL)::int"
+            " + (purchase_id IS NOT NULL)::int"
             " + (tasting_session_id IS NOT NULL)::int = 1",
             name="attachment_has_exactly_one_owner",
         ),
@@ -170,11 +174,13 @@ class Attachment(Base, EntityMixin):
             "product_id",
             "bottle_id",
             "tasting_session_id",
+            "purchase_id",
             unique=True,
             postgresql_nulls_not_distinct=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
         Index("ix_attachment_product_id", "product_id"),
+        Index("ix_attachment_purchase_id", "purchase_id"),
         Index("ix_attachment_bottle_id", "bottle_id"),
         Index("ix_attachment_tasting_session_id", "tasting_session_id"),
         Index("ix_attachment_user_id_updated_at", "user_id", "updated_at"),

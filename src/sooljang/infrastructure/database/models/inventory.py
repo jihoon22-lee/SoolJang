@@ -99,6 +99,8 @@ class Purchase(Base, EntityMixin):
 
     discount_note: Mapped[str | None] = mapped_column(Text, default=None)
     import_note: Mapped[str | None] = mapped_column(Text, default=None)
+    # 수정·분할·삭제 이력에서도 보존할 원본 행의 식별자. 메모와 분리한다.
+    import_source_id: Mapped[str | None] = mapped_column(String(64), default=None)
 
     sku: Mapped[Sku] = relationship("Sku", lazy="selectin")
     vendor: Mapped[Vendor | None] = relationship("Vendor", lazy="selectin")
@@ -123,6 +125,12 @@ class Purchase(Base, EntityMixin):
         Index("ix_purchase_user_id_purchased_on", "user_id", "purchased_on"),
         Index("ix_purchase_user_id_updated_at", "user_id", "updated_at"),
         Index("ix_purchase_user_id_deleted_at_sku_id", "user_id", "deleted_at", "sku_id"),
+        Index(
+            "ix_purchase_user_id_import_source_id",
+            "user_id",
+            "import_source_id",
+            postgresql_where="import_source_id IS NOT NULL",
+        ),
     )
 
     def __repr__(self) -> str:

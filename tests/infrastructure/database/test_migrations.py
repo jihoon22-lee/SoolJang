@@ -18,6 +18,8 @@ pytestmark = pytest.mark.requires_db
 EXPECTED_TABLES = {
     "app_user",
     "app_session",
+    "create_receipt",
+    "recommendation_feedback",
     "category",
     "category_seed",
     "producer",
