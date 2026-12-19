@@ -101,19 +101,24 @@ class LegacySheetError(ValueError):
 
 
 def read_rows(source: Path | bytes | str) -> list[tuple[str, ...]]:
-    """CP949 CSV 를 논리 행 목록으로 읽는다.
+    """UTF-8(BOM 포함)·CP949 CSV를 논리 행 목록으로 읽는다.
 
     셀 내부 개행 때문에 물리 줄 수와 논리 행 수가 다르다(실측 1,199 대 531). 위치
     판정은 반드시 **논리 행** 기준이어야 하므로 `csv` 모듈에 맡긴다.
     """
-    if isinstance(source, Path):
-        raw = source.read_bytes().decode(LEGACY_ENCODING)
-    elif isinstance(source, bytes):
-        raw = source.decode(LEGACY_ENCODING)
+    data = source.read_bytes() if isinstance(source, Path) else source
+    if isinstance(data, bytes):
+        try:
+            raw = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raw = data.decode(LEGACY_ENCODING)
     else:
-        raw = source
+        raw = data.removeprefix("\ufeff")
     reader = csv.reader(io.StringIO(raw, newline=""))
-    return [tuple(row) for row in reader]
+    try:
+        return [tuple(row) for row in reader]
+    except csv.Error as error:
+        raise LegacySheetError("CSV의 셀 길이와 구분자를 확인하세요") from error
 
 
 def _is_blank(cells: Sequence[str]) -> bool:

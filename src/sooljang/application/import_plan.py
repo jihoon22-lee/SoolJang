@@ -7,11 +7,13 @@
 쓰게 되어 "미리 본 것과 다른 결과" 가 나오지 않는다.
 """
 
+import hashlib
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from sooljang.infrastructure.legacy.normalize import product_name_key_error
 from sooljang.infrastructure.legacy.records import LegacyRecord, ParseReport
 
 #: 구매처 문자열에서 병수 힌트를 뽑는 패턴.
@@ -54,6 +56,7 @@ class PlannedProduct:
     """만들 제품 하나와 그에 딸린 규격·구매 건."""
 
     line_number: int
+    source_row_id: str
     name: str
     normalized_name: str
     vintage: int | None
@@ -75,6 +78,10 @@ class PlannedProduct:
     @property
     def total_quantity(self) -> int:
         return sum(purchase.quantity for purchase in self.purchases)
+
+    def purchase_source_id(self, part_index: int) -> str:
+        """원본 행에서 같은 구매처가 두 번 나와도 각 구매 조각의 출처는 다르다."""
+        return hashlib.sha256(f"legacy-v1:{self.source_row_id}:{part_index}".encode()).hexdigest()
 
 
 @dataclass(slots=True)
@@ -229,6 +236,9 @@ def build_plan(report: ParseReport) -> ImportPlan:
 
     for record in report.records:
         planned = _plan_product(record)
+        if error := product_name_key_error(planned.normalized_name):
+            plan.failing_rows.append((planned.line_number, error))
+            continue
         if planned.volume_ml is None and planned.purchases:
             plan.failing_rows.append((planned.line_number, BLANK_VOLUME_FAILURE))
             continue
@@ -259,6 +269,7 @@ def _plan_product(record: LegacyRecord) -> PlannedProduct:
 
     return PlannedProduct(
         line_number=record.line_number,
+        source_row_id=record.source_row_id,
         name=record.name,
         normalized_name=record.normalized_name,
         vintage=record.vintage,
