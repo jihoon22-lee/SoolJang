@@ -60,8 +60,8 @@ SOOLJANG_API_URL=http://127.0.0.1:8210 npm --prefix web run dev   # → http://l
 |---|---|
 | 구현 중 | 관찰 가능한 동작을 확인하는 관련 테스트부터 실행 |
 | 모든 변경 제출 전 | `uv run --frozen ruff check .`, `uv run --frozen ruff format --check .`, `uv run --frozen ty check`, `npm --prefix web run check`, `bash scripts/scan-secrets.sh` |
-| 백엔드 동작 변경 | 격리 테스트 URL을 지정한 전체 `uv run --frozen pytest` (branch 포함 85% 유지) |
-| 웹 동작 변경 | 웹 check의 Vitest coverage(80%)·build + 해당 실브라우저 시나리오 |
+| 백엔드 동작 변경 | 격리 테스트 URL로 전체 pytest 실행. 행·분기 합산 85%와 순수 분기 85% 모두 확인 |
+| 웹 동작 변경 | 웹 check의 Vitest coverage(분기 85%, 행·함수·구문 80%)·build + 해당 실브라우저 시나리오 |
 | 스키마/모델 변경 | 폐기 가능한 DB에서 `make migration-check`, 이어서 같은 DB URL로 `uv run --frozen alembic check`; 이전 데이터·중단/재실행·복구 검증 |
 | 외부 소스 변경 | mock/contract fixture + 승인 범위 안의 opt-in 실연결; 문서 확인·키 저장·실제 추출을 구분 |
 | 문서/지침 변경 | 변경 링크·명령·현재 계획과의 정합성, 스킬 frontmatter와 호출 범위; 문구를 복제하는 코드 테스트는 추가하지 않음 |
@@ -71,7 +71,8 @@ SOOLJANG_API_URL=http://127.0.0.1:8210 npm --prefix web run dev   # → http://l
 ```bash
 SOOLJANG_ENV_FILE='' SOOLJANG_ENVIRONMENT=test \
 SOOLJANG_DATABASE_URL=postgresql+psycopg://sooljang@127.0.0.1:54329/sooljang_test \
-uv run --frozen pytest
+uv run --frozen pytest --cov-report=json:.coverage.branches.json &&
+uv run --frozen python scripts/check_branch_coverage.py .coverage.branches.json
 ```
 
 독립 Alembic 명령은 pytest fixture가 비밀 설정을 채워주지 않는다. 폐기 가능한 테스트 DB를
@@ -101,6 +102,38 @@ test·secret scan만 실행하며 웹 build, migration 왕복/드리프트, 버�
 실행하므로 모델 드리프트는 별도 `alembic check`가 필요하다. 현재 required gate는
 [quality.yml](../.github/workflows/quality.yml)을 기준으로 유지한다.
 
+### 2.1 컬렉션 검증 재현
+
+아래 검사는 기본 실행에서 건너뛴다. 폐기 가능한 로컬 PostgreSQL의 주소와 DB 이름을
+확인한 후 한 번에 하나씩 실행한다. 테스트가 스키마를 지운다. 외부 키와 운영 환경을
+물려받지 않는 셸을 사용한다. 브라우저 검사는 빌드된 앱·실제 API·Chromium을 사용하며
+외부 조회를 대역으로 바꾼다. 브라우저가 없으면 `web`에서 설치한 Playwright에 맞는
+Chromium을 준비한다.
+
+```bash
+export SOOLJANG_ENV_FILE='' SOOLJANG_ENVIRONMENT=test
+export SOOLJANG_DATABASE_URL=postgresql+psycopg://sooljang@127.0.0.1:54329/sooljang_test
+reports="$(mktemp -d)"
+npm --prefix web run build
+SOOLJANG_RUN_BROWSER_TESTS=1 SOOLJANG_BROWSER_REPORT_DIR="$reports/browser" \
+  uv run --frozen pytest --no-cov tests/browser
+SOOLJANG_RUN_RECOVERY_TESTS=1 uv run --frozen pytest --no-cov tests/scripts/test_nightly.py
+SOOLJANG_BENCHMARK_REPORT_DIR="$reports/api" SOOLJANG_BENCHMARK_SAMPLES=70 \
+  uv run --frozen pytest --no-cov tests/performance/test_collection_latency.py
+```
+
+복원 시험은 이 기기에 설치된 PostgreSQL 도구로 별도 인스턴스를 만든다.
+`SOOLJANG_PG_BIN`에 해당 버전의 실행 파일 디렉터리를 지정할 수 있다. 벤치마크는
+429종·1,078병과 4,290종·10,780병에서 각 API를 두 번 예열하고 동일 순서로 섞어 호출한다.
+`latency-429.json`, `latency-4290.json`에 원표본(ms)·중앙값·p95·SQL 횟수·응답 바이트를
+기록한다. 비교 시 측정 횟수와 부하를 맞추고 실제 네트워크·기기 측정은 따로 보고한다.
+
+스키마 0024 이전에는 대상 DB 주소를 명시적으로 지정하고
+`uv run --frozen python -m scripts.check_product_identities`를 실행한다. 읽기 전용으로
+변경 예정 건수, 무효 ID와 충돌 ID 그룹을 출력한다. 충돌 시 자동으로 합치지 않는다.
+새로 저장한 영수증·출처·생성 요청 이력·추천 평가가 있는 경우 downgrade가 중단될 수
+있으므로 이전 버전으로 전환할 때는 검증된 백업과 [복원 절차](operations.md)를 사용한다.
+
 ## 3. 증거와 완료
 
 동일 코드·환경·입력의 성공 검증을 이유 없이 반복하지 않는다. 실패 원인이나 미해결 우려가
@@ -112,9 +145,9 @@ PR 묶음당 `workthrough/YYYY-MM-DD-scope.md` 하나에 실제 변경·검증·
 요약/링크를 남긴다. mock 통과·DB skip·기존 성공 로그를 새 환경의 실검증으로 보고하지 않는다.
 형식/링크 검사와 실제 스킬 호출 결과도 구분한다.
 
-현재 실사용 품질 수용은 `docs/plan.md`의 QS01~QS20을 사용한다. 이전 v1.9.0의
+현재 실사용 품질 수용은 `docs/plan.md` §4의 컬렉션 신뢰성 기준을 사용한다. 이전 v1.9.0의
 usage/S01~S20·G01~G09는 `docs/history.md`에 보존된 회귀 기준이다.
-제품·규격·구매는 빈 합성 계정에서 UI로 생성하고, API GET/IndexedDB 읽기로 대상 ID와 실제
+제품·규격·구매는 빈 합성 계정에서 UI로 생성하고, API GET과 격리 DB 조회로 대상 ID와 실제
 상태를 확인한다. 서비스워커 제어 후 offline reload, 서버 commit 후 응답 유실, 별도 로그인
 context의 동시 수정과 계정 전환을 구분한다. 외부 가격·카메라 경계 mock은 실제 소스·기기
 검증이 아니다. 운영 내역·백업·업로드·자격증명은 검증 fixture나 저장소에 포함하지 않는다.
