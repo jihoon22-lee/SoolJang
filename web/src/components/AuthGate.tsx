@@ -1,16 +1,31 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { hydrate, onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Wine } from "lucide-react";
 import {
   createContext,
   type FormEvent,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useState,
 } from "react";
-import { ApiError, api, setUnauthorizedListener, type User } from "@/api/client";
+import {
+  ApiError,
+  api,
+  setReadOnlySnapshot,
+  setUnauthorizedListener,
+  type User,
+} from "@/api/client";
+import {
+  ACCESS_KEY,
+  accessMarker,
+  notifyAccountChange,
+  SNAPSHOT_KEY,
+  savedSnapshot,
+} from "@/api/offline";
 import { clearPersistedQueryCache } from "@/api/queryClient";
 import { clearAllDrafts } from "@/lib/drafts";
+import { OfflineUnlock } from "./OfflineAccess";
 import { Button, FieldLabel, Input } from "./ui/primitives";
 
 interface AuthContextValue {
@@ -30,38 +45,117 @@ export function useAuth(): AuthContextValue {
 export function AuthGate({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
 
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [localLock, setLocalLock] = useState(() => accessMarker()?.startsWith("logout:") ?? false);
+  const [snapshot, setSnapshot] = useState<{ user: User; expires: number } | null>(null);
+
+  const reset = useCallback(
+    (clearDisk = true) => {
+      setReadOnlySnapshot(false);
+      setSnapshot(null);
+      void qc.cancelQueries();
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+      if (clearDisk) {
+        clearPersistedQueryCache();
+        clearAllDrafts();
+      }
+      qc.setQueryData(["auth", "me"], null);
+    },
+    [qc],
+  );
+
   const meQuery = useQuery({
     queryKey: ["auth", "me"],
-    queryFn: () => api.me(),
+    queryFn: async () => {
+      const account = await api.me();
+      const previous = qc.getQueryData<User>(["auth", "me"]);
+      if (previous && previous.id !== account.id) {
+        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+        clearAllDrafts();
+        clearPersistedQueryCache();
+      }
+      savedSnapshot(account.id);
+      return account;
+    },
+    enabled: online && !localLock && !snapshot,
     retry: false,
-    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    staleTime: 60000,
   });
-
+  const isAuthExpired = meQuery.error instanceof ApiError && meQuery.error.status === 401;
   const setupQuery = useQuery({
     queryKey: ["auth", "setup"],
     queryFn: () => api.setupStatus(),
-    enabled: meQuery.isError,
+    enabled: online && isAuthExpired,
     retry: false,
   });
 
   useEffect(() => {
-    setUnauthorizedListener(() => {
-      void qc.cancelQueries();
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+    if (isAuthExpired) {
       clearPersistedQueryCache();
       clearAllDrafts();
-      qc.setQueryData(["auth", "me"], null);
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+    }
+  }, [isAuthExpired, qc]);
+
+  useEffect(() => {
+    setUnauthorizedListener(() => {
+      reset();
+      setLocalLock(true);
+      notifyAccountChange("logout");
     });
-    return () => setUnauthorizedListener(null);
-  }, [qc]);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === ACCESS_KEY) {
+        reset(false);
+        setLocalLock(true);
+      } else if (snapshot && (e.key === SNAPSHOT_KEY || e.key === null)) {
+        reset(false);
+      }
+    };
+    const offline = () => {
+      setOnline(false);
+      onlineManager.setOnline(false);
+    };
+    const reconnect = () => {
+      setOnline(true);
+      if (snapshot) {
+        reset(false);
+        void qc.invalidateQueries({ queryKey: ["auth", "me"] });
+      }
+      onlineManager.setOnline(true);
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("online", reconnect);
+    window.addEventListener("offline", offline);
+    return () => {
+      setUnauthorizedListener(null);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("online", reconnect);
+      window.removeEventListener("offline", offline);
+    };
+  }, [qc, reset, snapshot]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    setReadOnlySnapshot(true);
+    const expire = () => {
+      if (Date.now() >= snapshot.expires) reset();
+    };
+    const timer = window.setTimeout(expire, Math.max(0, snapshot.expires - Date.now()));
+    document.addEventListener("visibilitychange", expire);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", expire);
+      setReadOnlySnapshot(false);
+    };
+  }, [snapshot, reset]);
 
   const logout = async () => {
-    await api.logout().catch(() => undefined);
-    await qc.cancelQueries();
-    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
-    clearPersistedQueryCache();
-    clearAllDrafts();
-    qc.setQueryData(["auth", "me"], null);
+    const server = online && !snapshot ? api.logout().catch(() => undefined) : undefined;
+    reset();
+    notifyAccountChange("logout");
+    setLocalLock(true);
+    await server;
   };
 
   const refreshUser = async () => {
@@ -79,14 +173,31 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  const isAuthExpired =
-    meQuery.isError && meQuery.error instanceof ApiError && meQuery.error.status === 401;
-
-  if (meQuery.data && !isAuthExpired) {
+  const signedIn = snapshot?.user ?? (!isAuthExpired && !localLock ? meQuery.data : null);
+  if (signedIn) {
     return (
-      <AuthContext.Provider value={{ user: meQuery.data, logout, refreshUser }}>
+      <AuthContext.Provider key={signedIn.id} value={{ user: signedIn, logout, refreshUser }}>
+        {snapshot && (
+          <output className="block bg-[var(--warn-soft)] px-3 py-2 text-center text-xs">
+            읽기용 사본 · {new Date(snapshot.expires - 24 * 60 * 60 * 1000).toLocaleString("ko-KR")}{" "}
+            기준
+          </output>
+        )}
         {children}
       </AuthContext.Provider>
+    );
+  }
+  if (!online) {
+    return (
+      <OfflineUnlock
+        onUnlock={(next) => {
+          onlineManager.setOnline(false);
+          setReadOnlySnapshot(true);
+          hydrate(qc, next.data);
+          qc.setQueryData(["auth", "me"], next.user);
+          setSnapshot({ user: next.user, expires: next.expires });
+        }}
+      />
     );
   }
 
@@ -101,6 +212,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
         qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
         clearPersistedQueryCache();
         clearAllDrafts();
+        notifyAccountChange("login");
+        setLocalLock(false);
         qc.setQueryData(["auth", "me"], user);
       }}
     />

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Camera, Clock, GlassWater, ScanBarcode, Sparkles, Wine } from "lucide-react";
 import { Link } from "react-router";
 import { api } from "@/api/client";
@@ -26,10 +26,14 @@ export function HomePage({
     queryFn: () => api.statsSummary(),
   });
 
-  const openBottlesQuery = useQuery({
-    queryKey: ["bottles", "drinkable", "open"],
-    queryFn: () => api.listDrinkableBottles({ status: "open" }),
+  const openBottlesQuery = useInfiniteQuery({
+    queryKey: ["bottles", "drinkable", "open", "pages"],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      api.listDrinkableBottles({ status: "open", limit: 12, after_id: pageParam }),
+    getNextPageParam: (page) => (page.length === 12 ? page.at(-1)?.id : undefined),
   });
+  const opened = openBottlesQuery.data?.pages.flat() ?? [];
 
   const drinkSoonQuery = useQuery({
     queryKey: ["bottles", "drink-soon"],
@@ -58,7 +62,7 @@ export function HomePage({
             오늘 어떤 한 잔으로 시작할까요?
           </h1>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           <Button variant="primary" size="sm" onClick={quickActions.openQuickPour}>
             <GlassWater className="h-4 w-4" />한 잔 기록
           </Button>
@@ -95,7 +99,7 @@ export function HomePage({
                   {summary?.in_stock_count ?? 0}
                   <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">병</span>
                 </p>
-                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                <p className="mt-1 break-keep text-[11px] text-[var(--ink-muted)]">
                   미개봉 {summary?.unopened_count ?? 0} · 개봉 {summary?.opened_count ?? 0}
                 </p>
               </Card>
@@ -104,7 +108,7 @@ export function HomePage({
                 <p className="tabular-nums mt-1.5 text-2xl font-bold text-[var(--accent)]">
                   {formatMoney(summary?.inventory_value_at_cost, { short: true })}
                 </p>
-                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                <p className="mt-1 break-keep text-[11px] text-[var(--ink-muted)]">
                   누적 실지출 {formatMoney(summary?.paid_total, { short: true })}
                 </p>
               </Card>
@@ -114,7 +118,7 @@ export function HomePage({
                   {summary?.consumed_count ?? 0}
                   <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">병</span>
                 </p>
-                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                <p className="mt-1 break-keep text-[11px] text-[var(--ink-muted)]">
                   총 구매 {summary?.purchased_count ?? 0}병 · 거래처 {summary?.vendor_count ?? 0}곳
                 </p>
               </Card>
@@ -123,8 +127,11 @@ export function HomePage({
                 <p className="tabular-nums mt-1.5 text-2xl font-bold">
                   {formatRating(summary?.avg_personal_rating)}
                 </p>
-                <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-                  평균 실구매 100ml당 {formatMoney(summary?.avg_price_per_100ml, { short: true })}
+                <p className="mt-1 break-keep text-[11px] text-[var(--ink-muted)]">
+                  100ml당 실구매가{" "}
+                  <span className="whitespace-nowrap">
+                    {formatMoney(summary?.avg_price_per_100ml, { short: true })}
+                  </span>
                 </p>
               </Card>
             </>
@@ -193,7 +200,13 @@ export function HomePage({
               <Skeleton key={k} className="h-56" />
             ))}
           </div>
-        ) : (openBottlesQuery.data?.length ?? 0) === 0 ? (
+        ) : openBottlesQuery.isError && !opened.length ? (
+          <QueryErrorState
+            title="개봉한 병을 조회하지 못했습니다"
+            error={openBottlesQuery.error}
+            onRetry={() => void openBottlesQuery.refetch()}
+          />
+        ) : opened.length === 0 ? (
           <EmptyState
             icon={<Wine className="h-8 w-8" />}
             title="아직 개봉된 병이 없습니다"
@@ -206,7 +219,7 @@ export function HomePage({
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {openBottlesQuery.data?.map((bottle) => {
+            {opened.map((bottle) => {
               const fillRatio =
                 bottle.remaining_ml !== null &&
                 bottle.remaining_ml !== undefined &&
@@ -259,6 +272,15 @@ export function HomePage({
               );
             })}
           </div>
+        )}
+        {openBottlesQuery.hasNextPage && (!summary || opened.length < summary.opened_count) && (
+          <Button
+            variant="secondary"
+            onClick={() => void openBottlesQuery.fetchNextPage()}
+            loading={openBottlesQuery.isFetchingNextPage}
+          >
+            개봉 병 더 보기
+          </Button>
         )}
       </section>
 

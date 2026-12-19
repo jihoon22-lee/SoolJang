@@ -52,6 +52,9 @@ export function App() {
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [intakePrefill, setIntakePrefill] = useState<
     | {
+        existingProductId?: string;
+        existingSkuId?: string;
+        unitPaidPrice?: string;
         name?: string | null;
         barcode?: string | null;
         volume_ml?: number | null;

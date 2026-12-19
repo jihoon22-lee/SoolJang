@@ -4,10 +4,12 @@ import {
   type ReactNode,
   type TextareaHTMLAttributes,
   useId,
+  useState,
 } from "react";
 import { attachmentUrl } from "@/api/client";
 import { type CategoryAccentKey, categoryAccentOf } from "@/format";
 import { cn } from "@/lib/cn";
+import { useOffline } from "@/lib/connectivity";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 type ButtonSize = "sm" | "md" | "lg";
@@ -33,7 +35,7 @@ export function Button({
       type={type}
       disabled={disabled || loading}
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex max-md:min-h-11 max-md:min-w-11 items-center justify-center gap-2 rounded-xl font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50",
         size === "sm" && "h-8 px-3 text-xs",
         size === "md" && "h-10 px-4 text-sm",
         size === "lg" && "h-11 px-5 text-sm",
@@ -70,7 +72,7 @@ export function FieldLabel({
   hint?: string | undefined;
 }) {
   return (
-    <div className="mb-1.5 flex items-baseline justify-between gap-2">
+    <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 break-keep">
       <label htmlFor={htmlFor} className="text-xs font-medium text-[var(--ink-muted)]">
         {children}
       </label>
@@ -83,7 +85,7 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
   return (
     <input
       className={cn(
-        "h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]/60 focus:border-[var(--accent)] focus:outline-none",
+        "h-10 max-md:min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)]/60 focus:border-[var(--accent)] focus:outline-none",
         className,
       )}
       {...props}
@@ -111,7 +113,7 @@ export function SelectField({
   return (
     <select
       className={cn(
-        "h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none",
+        "h-10 max-md:min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none",
         className,
       )}
       {...props}
@@ -301,7 +303,9 @@ export function BottleVisual({
   const clipId = useId();
   const accentKey = categoryAccentOf(categoryPath);
   const accentColor = ACCENT_CSS_VAR[accentKey];
-  const imgSrc = attachmentUrl(attachmentId, size === "lg" ? "medium" : "thumb");
+  const offline = useOffline();
+  const [failed, setFailed] = useState<string | null>(null);
+  const imgSrc = offline ? null : attachmentUrl(attachmentId, size === "lg" ? "medium" : "thumb");
   const clampedFill =
     fillRatio === null || fillRatio === undefined ? 0.72 : Math.max(0.04, Math.min(1, fillRatio));
 
@@ -315,10 +319,11 @@ export function BottleVisual({
         className,
       )}
     >
-      {imgSrc ? (
+      {imgSrc && imgSrc !== failed ? (
         <img
           src={imgSrc}
           alt={alt}
+          onError={() => setFailed(imgSrc)}
           loading="lazy"
           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
         />

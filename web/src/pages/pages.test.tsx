@@ -43,6 +43,8 @@ vi.mock("@/api/client", async (orig) => {
       setupStatus: vi.fn(),
       me: vi.fn(),
       health: vi.fn(),
+      exportCellar: vi.fn(),
+      backupStatus: vi.fn(async () => ({ status: "unknown", report: null })),
       updateProfile: vi.fn(),
       changePassword: vi.fn(),
       statsSummary: vi.fn(),
@@ -64,6 +66,7 @@ vi.mock("@/api/client", async (orig) => {
       listProducts: vi.fn(),
       getProduct: vi.fn(),
       similarProducts: vi.fn(),
+      purchaseBasis: vi.fn(),
       updateProduct: vi.fn(),
       deleteProduct: vi.fn(),
       bulkUpdateProducts: vi.fn(),
@@ -110,6 +113,7 @@ vi.mock("@/api/client", async (orig) => {
 });
 
 const SAMPLE_PRODUCT = {
+  updated_at: "2026-10-01T00:00:00Z",
   id: "p1",
   name: "글렌알라키 15년",
   name_en: "GlenAllachie 15",
@@ -206,6 +210,7 @@ describe("v2 Pages", () => {
     });
     vi.mocked(api.listDrinkSoonBottles).mockResolvedValue([]);
     vi.mocked(api.similarProducts).mockResolvedValue([]);
+    vi.mocked(api.purchaseBasis).mockResolvedValue([]);
     vi.mocked(api.statsRebuyCandidates).mockResolvedValue([]);
     vi.mocked(api.statsPivot).mockResolvedValue([]);
   });
@@ -273,6 +278,10 @@ describe("v2 Pages", () => {
       next_cursor: null,
     });
     vi.mocked(api.bulkUpdateProducts).mockResolvedValue({ updated: 1 });
+    vi.mocked(api.exportCellar).mockResolvedValue({ blob: new Blob(["csv"]), rows: 101 });
+    const download = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:csv");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 
@@ -281,7 +290,10 @@ describe("v2 Pages", () => {
 
     // CSV export while item is loaded
     fireEvent.click(screen.getByRole("button", { name: /CSV/ }));
-    expect(URL.createObjectURL).toHaveBeenCalled();
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    expect(download).toHaveBeenCalledOnce();
+    download.mockRestore();
+    expect(api.exportCellar).toHaveBeenCalledWith({ sort: "updated_at", order: "desc" });
 
     // Select & bulk update
     fireEvent.click(screen.getByLabelText("글렌알라키 15년 선택"));
@@ -345,6 +357,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.listPurchases).mockResolvedValue([
       {
         id: "pu1",
+        updated_at: "2026-10-01T00:00:00Z",
         sku_id: "s1",
         vendor_name: "보틀샵",
         volume_ml: 700,
@@ -730,6 +743,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.createCategory).mockResolvedValue({ id: "c2", name: "진" } as never);
     vi.mocked(api.createVendor).mockResolvedValue({ id: "v2", name: "면세점" } as never);
     vi.mocked(api.qualityReport).mockResolvedValue({
+      inspected_files: false,
       missing_category: [],
       missing_price: [],
       missing_vendor: [],
@@ -1066,6 +1080,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.listBottles).mockResolvedValue([]);
     vi.mocked(api.addSku).mockResolvedValue({
       id: "sku-added",
+      updated_at: "2026-10-02T00:00:00Z",
       volume_ml: 700,
       barcode: null,
       barcode_type: null,
@@ -1183,6 +1198,8 @@ describe("v2 Pages", () => {
         label_no: 1,
         status: "open",
         remaining_ml: 500,
+        volume_ml: 700,
+        updated_at: "2026-10-10T00:00:00Z",
         opened_on: "2026-10-01",
         storage_location_id: null,
       },
@@ -1201,6 +1218,7 @@ describe("v2 Pages", () => {
       },
       {
         id: "pu1",
+        updated_at: "2026-10-01T00:00:00Z",
         sku_id: "s1",
         vendor_name: "보틀샵",
         volume_ml: 700,
@@ -1216,6 +1234,7 @@ describe("v2 Pages", () => {
         product_id: "p-sim",
         product_name: "글렌드로낙 15년",
         score: 0.91,
+        rating_count: 2,
         shared_flavors: ["셰리", "꿀"],
         in_stock_count: 1,
         effective_rating: "9",
@@ -1410,6 +1429,7 @@ describe("v2 Pages", () => {
     uDec.unmount();
 
     vi.mocked(api.qualityReport).mockResolvedValue({
+      inspected_files: false,
       missing_category: [
         { id: "p1", product_id: "p1", reason: "missing_category", label: "미분류 술" },
       ],
@@ -1428,6 +1448,7 @@ describe("v2 Pages", () => {
     });
     vi.mocked(api.mergeVendor).mockResolvedValue({ moved_purchases: 2 });
     vi.mocked(api.analyzeLegacyCsv).mockResolvedValue({
+      file_sha256: "b".repeat(64),
       block: {} as never,
       totals: {
         products: 5,
@@ -1555,6 +1576,7 @@ describe("v2 Pages", () => {
     uQualErr.unmount();
 
     vi.mocked(api.qualityReport).mockResolvedValue({
+      inspected_files: false,
       missing_category: [],
       missing_price: [],
       missing_vendor: [],
@@ -1601,6 +1623,7 @@ describe("v2 Pages", () => {
         product_id: "p2",
         product_name: "아드벡 10년",
         score: 0.85,
+        rating_count: 1,
         shared_flavors: ["피트"],
         in_stock_count: 1,
         effective_rating: "8",

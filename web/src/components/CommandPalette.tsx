@@ -1,9 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, GlassWater, Home, Search, Settings, Sparkles, Wine } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { api } from "@/api/client";
 import { formatCategoryPath, formatRating } from "@/format";
+import { useOffline } from "@/lib/connectivity";
+import { cachedProducts, searchSaved } from "@/lib/savedCellar";
 import { Modal } from "./ui/ModalDrawer";
 
 export function CommandPalette({
@@ -16,6 +18,8 @@ export function CommandPalette({
   onQuickAction: (action: "pour" | "intake" | "sommelier" | "scan") => void;
 }) {
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const offline = useOffline();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -24,28 +28,22 @@ export function CommandPalette({
     const timer = window.setTimeout(() => {
       setDebouncedQuery(query.trim());
       setActiveIndex(0);
-    }, 200);
+    }, 90);
     return () => window.clearTimeout(timer);
   }, [query]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        onOpenChange(!open);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onOpenChange]);
 
   const productsQuery = useQuery({
     queryKey: ["products", "cmd", debouncedQuery],
     queryFn: () => api.listProducts({ q: debouncedQuery || undefined, limit: 8 }),
-    enabled: open,
+    enabled: open && !offline,
   });
 
-  const items = productsQuery.data?.items ?? [];
+  const typing = query.trim() !== debouncedQuery;
+  const items = typing
+    ? []
+    : offline
+      ? searchSaved(cachedProducts(qc), debouncedQuery).slice(0, 8)
+      : (productsQuery.data?.items ?? []);
 
   const go = (to: string) => {
     onOpenChange(false);
@@ -132,7 +130,7 @@ export function CommandPalette({
 
         <div>
           <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            내 술장 제품
+            {offline ? "이 기기에 저장된 제품" : "내 술장 제품"}
           </p>
           <div className="max-h-52 space-y-1 overflow-y-auto">
             {items.map((item, idx) => (
@@ -159,7 +157,10 @@ export function CommandPalette({
                 </span>
               </button>
             ))}
-            {productsQuery.data?.items.length === 0 && (
+            {(typing || productsQuery.isLoading) && (
+              <output className="p-3 text-xs">검색 중…</output>
+            )}
+            {!typing && (offline ? !items.length : productsQuery.data?.items.length === 0) && (
               <p className="px-3 py-3 text-xs text-[var(--ink-muted)]">검색 결과가 없습니다.</p>
             )}
           </div>

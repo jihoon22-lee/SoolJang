@@ -1,4 +1,3 @@
-import { createSyncStoragePersister } from "@tanstack/query-sync-storage-persister";
 import { type Query, QueryClient } from "@tanstack/react-query";
 import { ApiError } from "./client";
 
@@ -19,32 +18,46 @@ export function createQueryClient(): QueryClient {
         refetchOnWindowFocus: false,
       },
       mutations: {
+        // 연결 복귀 시 취소한 쓰기가 재생되지 않도록 요청 시점에 직접 검사한다.
+        networkMode: "always",
         retry: false,
       },
     },
   });
 }
 
-export const queryPersister = createSyncStoragePersister({
-  storage: typeof window !== "undefined" ? window.localStorage : undefined,
-  key: CACHE_KEY,
-  throttleTime: 1500,
-});
-
 /** 인증·민감 설정·휘발성 검색 쿼리는 localStorage 영속 캐시에서 제외한다. */
 export function shouldPersistQuery(query: Query): boolean {
-  if (query.state.status !== "success") return false;
+  if (query.state.status !== "success" || query.state.isInvalidated) return false;
   const head = query.queryKey[0];
-  if (head === "auth") return false;
+  if (head === "auth" || head === "backup" || head === "history") return false;
   if (head === "ai") return false;
   if (head === "products" && query.queryKey[1] === "cmd") return false;
-  return true;
+  if (head === "tastings" && query.queryKey[1] === "deleted") return false;
+  return [
+    "products",
+    "bottles",
+    "categories",
+    "storage-locations",
+    "tags",
+    "tastings",
+    "stats",
+  ].includes(String(head));
 }
 
-export function clearPersistedQueryCache(): void {
+export function clearLegacyCache(): void {
   try {
     localStorage.removeItem(CACHE_KEY);
   } catch {
     // ignore storage errors
+  }
+}
+
+export function clearPersistedQueryCache() {
+  clearLegacyCache();
+  try {
+    localStorage.removeItem("sooljang.v3.offline");
+  } catch {
+    /* private mode */
   }
 }

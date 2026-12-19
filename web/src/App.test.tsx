@@ -183,6 +183,12 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
 
     expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText(/초성/), { target: { value: "글렌" } });
+    fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "Enter" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "Enter", isComposing: true });
+    expect(onOpenChange).not.toHaveBeenCalled();
+
     fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "ArrowDown" });
     fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "ArrowUp" });
     fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "Enter" });
