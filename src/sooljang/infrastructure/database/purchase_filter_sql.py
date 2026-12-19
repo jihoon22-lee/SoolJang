@@ -64,12 +64,14 @@ def matching_price_metrics_query(user_id: uuid.UUID, scope: PurchaseScope) -> Se
     prices = (
         product_price_metrics_query(user_id, by_sku=True)
         .where(*conditions)
-        .subquery("matching_sku_prices")
+        .cte("matching_sku_prices")
+        .prefix_with("MATERIALIZED")
     )
     stock = (
         product_bottle_tally_query(user_id, by_sku=True)
         .where(*conditions)
-        .subquery("matching_sku_stock")
+        .cte("matching_sku_stock")
+        .prefix_with("MATERIALIZED")
     )
     eligible = (
         select(

@@ -88,8 +88,9 @@ async def create_sku(
     package_note: str | None = None,
     sku_id: uuid.UUID | None = None,
     restore_empty: bool = False,
+    reuse_active: bool = False,
 ) -> Sku:
-    """명시적 온라인 생성만 깨끗한 미사용 tombstone을 같은 ID로 재사용할 수 있다."""
+    """명시적 등록은 중복을 거부하고, 구매 전환은 기존 활성 규격의 원본을 유지한다."""
     await lock_live_product(session, user_id=user_id, product_id=product_id)
     existing = await session.scalar(
         select(Sku)
@@ -102,6 +103,8 @@ async def create_sku(
         if existing.user_id != user_id:
             raise ConflictError("규격의 소유 관계를 확인할 수 없습니다")
         if existing.deleted_at is None:
+            if reuse_active and barcode is None and package_note is None and sku_id is None:
+                return existing
             raise ConflictError("같은 용량의 규격이 이미 있습니다. 기존 규격을 선택하세요")
         if not restore_empty or existing.barcode or existing.barcode_type or existing.package_note:
             raise ConflictError("삭제된 규격의 원본을 보존했습니다. 기존 기록을 먼저 확인하세요")

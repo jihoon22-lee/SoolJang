@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, status
+from pydantic import AwareDatetime
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from sooljang.api.deps import SessionDep, UserDep
-from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
+from sooljang.api.deps import IdempotencyKey, SessionDep, UserDep
+from sooljang.api.errors import NotFoundError, ValidationFailedError
 from sooljang.api.pagination import Cursor, SortOrder, apply_cursor, normalize_limit
 from sooljang.api.schemas.product import (
     FilteredPricesOut,
@@ -23,6 +24,9 @@ from sooljang.api.schemas.product import (
     ProductOut,
     ProductPage,
     ProductUpdate,
+    PurchaseBasisOut,
+    RecommendationFeedbackOut,
+    RecommendationVote,
     SimilarProductOut,
     SkuCreate,
     SkuOut,
@@ -30,6 +34,12 @@ from sooljang.api.schemas.product import (
     TagBrief,
 )
 from sooljang.application.barcodes import InvalidBarcodeError, normalize_optional
+from sooljang.application.collection_insights import (
+    purchase_basis,
+    rate_recommendation,
+    similar_products,
+)
+from sooljang.application.idempotency import Creation
 from sooljang.application.products import (
     ProductFilters,
     SortKey,
@@ -38,10 +48,11 @@ from sooljang.application.products import (
     category_path_map,
     ensure_category_exists,
     ensure_producer_exists,
+    ensure_unique_product_name,
     filtered_prices_from_row,
     load_product,
+    matching_product_ids,
     metrics_from_row,
-    normalized_name_of,
     producer_name_map,
     resolve_producer_id,
     resolve_tag_ids,
@@ -56,13 +67,15 @@ from sooljang.application.skus import (
     load_live_sku_for_write,
     validate_sku_volume_change,
 )
-from sooljang.application.write_locks import lock_user_writes
+from sooljang.application.write_locks import check_version, lock_user_writes
+from sooljang.clock import utc_now
 from sooljang.infrastructure.database.metrics_sql import (
     product_tasting_rating_query,
     single_product_metrics_query,
 )
 from sooljang.infrastructure.database.models import (
     Attachment,
+    AttachmentKind,
     Product,
     ProductTag,
     ProductVariety,
@@ -124,6 +137,33 @@ def _to_out(
     )
 
 
+def _product_cursor(raw: str, sort: SortKey) -> Cursor:
+    """제품 정렬 타입으로 복구한다. 시음의 날짜 전용 커서와 기존 ISO 형식을 유지한다."""
+    cursor = Cursor.decode(raw)
+    value = cursor.sort_value
+    if sort in {"created_at", "updated_at"}:
+        try:
+            stamp = datetime.fromisoformat(value)
+            if stamp.tzinfo is None:
+                raise ValueError
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailedError("제품 날짜 cursor가 올바르지 않습니다") from exc
+        return Cursor(sort_value=stamp, id=cursor.id)
+    if sort == "name":
+        valid = isinstance(value, str)
+    elif sort in {"purchased_count", "in_stock_count", "vintage"}:
+        # PostgreSQL SUM(bigint)은 정수 값도 Decimal로 반환한다.
+        integer = type(value) is int or (
+            isinstance(value, Decimal) and value == value.to_integral_value()
+        )
+        valid = value is None or integer and -(2**63) <= value < 2**63
+    else:
+        valid = value is None or isinstance(value, Decimal)
+    if not valid:
+        raise ValidationFailedError("제품 정렬 기준과 cursor가 일치하지 않습니다")
+    return cursor
+
+
 @router.get("", response_model=ProductPage, summary="제품 목록 조회")
 async def list_products(
     session: SessionDep,
@@ -147,7 +187,7 @@ async def list_products(
     price_per_100ml_max: Annotated[Decimal | None, Query(ge=0)] = None,
     purchased_on_min: Annotated[date | None, Query()] = None,
     purchased_on_max: Annotated[date | None, Query()] = None,
-    sort: Annotated[SortKey, Query()] = "name",
+    sort: Annotated[SortKey | None, Query()] = None,
     order: Annotated[SortOrder, Query()] = "asc",
     limit: Annotated[int | None, Query(ge=1, le=200)] = None,
     cursor: Annotated[str | None, Query()] = None,
@@ -175,8 +215,42 @@ async def list_products(
         purchased_on_max=purchased_on_max,
     )
 
+    # 단순 목록은 페이지를 확정한 후 해당 제품의 가격·재고만 집계한다.
+    # 별도 정렬 지시가 없는 이름 검색은 일치도 순위를 먼저 적용한다.
+    simple = filters == ProductFilters(q=q)
+    rank = simple and bool(q and q.strip()) and sort is None
+    sort = sort or "name"
+    boundary = _product_cursor(cursor, sort) if cursor else None
+    page_ids: list[uuid.UUID] | None = None
+    if simple and sort in {"name", "abv", "vintage", "created_at", "updated_at"}:
+        found = await matching_product_ids(session, user_id, q) if q else None
+        if rank and found is not None:
+            if order == "desc":
+                found.reverse()
+            if boundary is not None:
+                try:
+                    found = found[found.index(boundary.id) + 1 :]
+                except ValueError as exc:
+                    raise ValidationFailedError(
+                        "검색 결과가 변경되었습니다. 다시 조회하세요"
+                    ) from exc
+            page_ids = found[: page_size + 1]
+        else:
+            ids = select(Product.id).where(Product.user_id == user_id, Product.deleted_at.is_(None))
+            if found is not None:
+                ids = ids.where(Product.id.in_(found))
+            ids = apply_cursor(
+                ids,
+                sort_column=getattr(Product, sort),
+                id_column=Product.id,
+                cursor=boundary,
+                order=order,
+            ).limit(page_size + 1)
+            page_ids = list(await session.scalars(ids))
+        if not page_ids:
+            return ProductPage(items=[], next_cursor=None)
     statement, metrics, price_metrics, effective_rating_expr = await build_product_query(
-        session, user_id=user_id, filters=filters
+        session, user_id=user_id, filters=filters, product_ids=page_ids
     )
     sort_metrics = (
         price_metrics
@@ -185,15 +259,18 @@ async def list_products(
     )
     sort_col = sort_column_for(sort, sort_metrics, effective_rating_expr)
     statement = statement.add_columns(sort_col.label("cursor_sort_value"))
-    statement = apply_cursor(
-        statement,
-        sort_column=sort_col,
-        id_column=Product.id,
-        cursor=Cursor.decode(cursor) if cursor else None,
-        order=order,
-    ).limit(page_size + 1)
-
-    rows = (await session.execute(statement)).all()
+    if page_ids is None:
+        statement = apply_cursor(
+            statement,
+            sort_column=sort_col,
+            id_column=Product.id,
+            cursor=boundary,
+            order=order,
+        ).limit(page_size + 1)
+    rows = list((await session.execute(statement)).all())
+    if page_ids is not None:
+        positions = {pid: i for i, pid in enumerate(page_ids)}
+        rows.sort(key=lambda row: positions[row[0].id])
     category_paths = await category_path_map(session, user_id)
     producer_names = await producer_name_map(session, user_id)
 
@@ -276,9 +353,16 @@ async def get_product(product_id: uuid.UUID, session: SessionDep, user_id: UserD
     "", response_model=ProductOut, status_code=status.HTTP_201_CREATED, summary="제품 등록"
 )
 async def create_product(
-    payload: ProductCreate, session: SessionDep, user_id: UserDep
+    payload: ProductCreate,
+    session: SessionDep,
+    user_id: UserDep,
+    idempotency_key: IdempotencyKey = None,
 ) -> ProductOut:
     await lock_user_writes(session, user_id)
+    receipt = Creation(user_id, "product", idempotency_key, payload)
+    if existing := await receipt.existing(session):
+        return await get_product(existing, session, user_id)
+
     await ensure_category_exists(session, user_id=user_id, category_id=payload.category_id)
     producer_id = payload.producer_id
     if producer_id is not None:
@@ -288,18 +372,9 @@ async def create_product(
             session, user_id=user_id, name=payload.producer_name
         )
 
-    norm = normalized_name_of(payload.name)
-    duplicate = await session.scalar(
-        select(Product.id).where(
-            Product.user_id == user_id,
-            Product.normalized_name == norm,
-            Product.vintage == payload.vintage,
-            Product.abv == payload.abv,
-            Product.deleted_at.is_(None),
-        )
+    norm = await ensure_unique_product_name(
+        session, user_id=user_id, name=payload.name, vintage=payload.vintage, abv=payload.abv
     )
-    if duplicate is not None:
-        raise ConflictError("같은 이름·빈티지·도수의 제품이 이미 있습니다")
 
     product = Product(
         user_id=user_id,
@@ -350,6 +425,7 @@ async def create_product(
         )
 
     pid = product.id
+    receipt.remember(session, pid)
     await session.commit()
     session.expire(product)
     reloaded = await load_product(session, user_id=user_id, product_id=pid)
@@ -371,7 +447,19 @@ async def update_product(
 ) -> ProductOut:
     await lock_user_writes(session, user_id)
     product = await load_product(session, user_id=user_id, product_id=product_id, for_update=True)
-    data = payload.model_dump(exclude_unset=True)
+    check_version(product.updated_at, payload.if_unmodified_since)
+    data = payload.model_dump(exclude_unset=True, exclude={"if_unmodified_since"})
+    if "name" in data and data["name"] is None:
+        raise ValidationFailedError("제품 이름을 입력하세요")
+    if data.keys() & {"name", "abv", "vintage"}:
+        product.normalized_name = await ensure_unique_product_name(
+            session,
+            user_id=user_id,
+            name=data.get("name", product.name),
+            vintage=data.get("vintage", product.vintage),
+            abv=data.get("abv", product.abv),
+            excluding=product.id,
+        )
 
     if "category_id" in data:
         await ensure_category_exists(session, user_id=user_id, category_id=data["category_id"])
@@ -386,11 +474,13 @@ async def update_product(
 
     variety_names = data.pop("variety_names", None)
     tag_names = data.pop("tag_names", None)
+    if variety_names is not None or tag_names is not None:
+        # 연결 테이블만 바뀌어도 다음 편집자가 조회한 제품 버전은 달라져야 한다.
+        product.updated_at = utc_now()
 
     for key, value in data.items():
         if key == "name" and value is not None:
             product.name = value.strip()
-            product.normalized_name = normalized_name_of(product.name)
         elif key == "name_en":
             product.name_en = value.strip() if value else None
         else:
@@ -425,13 +515,16 @@ async def update_product(
 async def set_product_cover(
     product_id: uuid.UUID, payload: ProductCoverUpdate, session: SessionDep, user_id: UserDep
 ) -> ProductOut:
+    await lock_user_writes(session, user_id)
     product = await load_product(session, user_id=user_id, product_id=product_id, for_update=True)
+    check_version(product.updated_at, payload.if_unmodified_since)
     if payload.attachment_id is not None:
         att = await session.scalar(
             select(Attachment).where(
                 Attachment.id == payload.attachment_id,
                 Attachment.user_id == user_id,
                 Attachment.product_id == product_id,
+                Attachment.kind != AttachmentKind.RECEIPT,
                 Attachment.deleted_at.is_(None),
             )
         )
@@ -488,108 +581,51 @@ async def get_similar_products(
     user_id: UserDep,
     limit: Annotated[int, Query(ge=1, le=12)] = 5,
 ) -> list[SimilarProductOut]:
-    from collections import defaultdict
+    return await similar_products(session, user_id, product_id, limit)
 
-    from sooljang.domain.similarity import ProductTasteVector, rank_similar_products
-    from sooljang.infrastructure.database.metrics_sql import product_stats_rows_query
-    from sooljang.infrastructure.database.models import TastingSession
 
-    await load_product(session, user_id=user_id, product_id=product_id)
-    live_products = (
-        await session.execute(
-            select(
-                Product.id,
-                Product.name,
-                Product.category_id,
-                Product.personal_rating,
-            ).where(
-                Product.user_id == user_id,
-                Product.deleted_at.is_(None),
-            )
-        )
-    ).all()
-    stat_rows = (await session.execute(product_stats_rows_query(user_id))).all()
-    in_stock_map = {row.product_id: int(row.in_stock or 0) for row in stat_rows}
-    t_rows = (
-        await session.execute(
-            select(
-                TastingSession.product_id,
-                TastingSession.flavor_tags,
-                TastingSession.sensory_profile,
-                TastingSession.rating,
-            ).where(
-                TastingSession.user_id == user_id,
-                TastingSession.deleted_at.is_(None),
-            )
-        )
-    ).all()
+@router.get("/{product_id}/purchase-basis", summary="규격별 유료 구매 근거")
+async def get_purchase_basis(
+    product_id: uuid.UUID, session: SessionDep, user_id: UserDep
+) -> list[PurchaseBasisOut]:
+    return await purchase_basis(session, user_id, product_id)
 
-    tags_by_prod: dict[uuid.UUID, set[str]] = defaultdict(set)
-    sensory_sums: dict[uuid.UUID, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    rating_sums: dict[uuid.UUID, list[float]] = defaultdict(list)
-    for pid, tags, sensory, t_rating in t_rows:
-        for t in tags or []:
-            if isinstance(t, str) and t.strip():
-                tags_by_prod[pid].add(t.strip())
-        if isinstance(sensory, dict):
-            for axis, val in sensory.items():
-                if isinstance(val, int | float) and 1 <= val <= 5:
-                    sensory_sums[pid][axis].append(float(val))
-        if t_rating is not None:
-            rating_sums[pid].append(float(t_rating))
 
-    vectors: list[ProductTasteVector] = []
-    target_vec: ProductTasteVector | None = None
-    for pid, pname, cat_id, p_rating in live_products:
-        avg_sensory = {
-            axis: sum(vals) / len(vals) for axis, vals in sensory_sums.get(pid, {}).items() if vals
-        }
-        t_ratings = rating_sums.get(pid, [])
-        eff_rating = (
-            float(p_rating)
-            if p_rating is not None
-            else (round(sum(t_ratings) / len(t_ratings), 1) if t_ratings else None)
-        )
-        vec = ProductTasteVector(
-            product_id=pid,
-            product_name=pname,
-            category_id=cat_id,
-            sensory=avg_sensory,
-            flavor_tags=frozenset(tags_by_prod.get(pid, set())),
-            in_stock_count=in_stock_map.get(pid, 0),
-            effective_rating=eff_rating,
-        )
-        if pid == product_id:
-            target_vec = vec
-        vectors.append(vec)
-
-    if target_vec is None:
-        return []
-    matches = rank_similar_products(target_vec, vectors, limit=limit)
-    return [
-        SimilarProductOut(
-            product_id=m.product_id,
-            product_name=m.product_name,
-            score=m.score,
-            shared_flavors=list(m.shared_flavors),
-            in_stock_count=m.in_stock_count,
-            effective_rating=(
-                Decimal(str(m.effective_rating)) if m.effective_rating is not None else None
-            ),
-        )
-        for m in matches
-    ]
+@router.put("/{product_id}/similar/{candidate_id}/feedback", summary="추천 평가 및 철회")
+async def save_recommendation_feedback(
+    product_id: uuid.UUID,
+    candidate_id: uuid.UUID,
+    payload: RecommendationVote,
+    session: SessionDep,
+    user_id: UserDep,
+) -> RecommendationFeedbackOut:
+    return await rate_recommendation(session, user_id, product_id, candidate_id, payload.feedback)
 
 
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT, summary="제품 삭제")
-async def delete_product(product_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+async def delete_product(
+    product_id: uuid.UUID,
+    session: SessionDep,
+    user_id: UserDep,
+    if_unmodified_since: Annotated[AwareDatetime | None, Query()] = None,
+) -> None:
     await lock_user_writes(session, user_id)
     product = await load_product(session, user_id=user_id, product_id=product_id, for_update=True)
+    check_version(product.updated_at, if_unmodified_since)
     await soft_delete_product(session, product)
     await session.commit()
 
 
 # --- 규격(SKU) ---------------------------------------------------------------
+
+
+async def _save_sku(session: SessionDep, sku: Sku) -> SkuOut:
+    # UPDATE 뒤 DB가 채운 버전을 잠금 해제 전에 읽는다. 응답 직렬화는 I/O를 할 수 없다.
+    await session.flush()
+    await session.refresh(sku, attribute_names=["updated_at"])
+    result = SkuOut.model_validate(sku)
+    await session.commit()
+    return result
 
 
 @router.post(
@@ -614,8 +650,7 @@ async def add_sku(
         )
     except InvalidBarcodeError as error:
         raise ValidationFailedError(str(error)) from error
-    await session.commit()
-    return SkuOut.model_validate(sku)
+    return await _save_sku(session, sku)
 
 
 @skus_router.patch("/{sku_id}", response_model=SkuOut, summary="규격 수정")
@@ -624,7 +659,8 @@ async def update_sku(
 ) -> SkuOut:
     await lock_user_writes(session, user_id)
     sku = await load_live_sku_for_write(session, user_id=user_id, sku_id=sku_id)
-    data = payload.model_dump(exclude_unset=True)
+    check_version(sku.updated_at, payload.if_unmodified_since)
+    data = payload.model_dump(exclude_unset=True, exclude={"if_unmodified_since"})
     if "volume_ml" in data and data["volume_ml"] is not None:
         await validate_sku_volume_change(session, sku, data["volume_ml"])
         sku.volume_ml = data["volume_ml"]
@@ -648,12 +684,16 @@ async def update_sku(
         sku.barcode_type = barcode_type
     if "package_note" in data:
         sku.package_note = data["package_note"]
-    await session.commit()
-    return SkuOut.model_validate(sku)
+    return await _save_sku(session, sku)
 
 
 @skus_router.delete("/{sku_id}", status_code=status.HTTP_204_NO_CONTENT, summary="미사용 규격 삭제")
-async def remove_sku(sku_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+async def remove_sku(
+    sku_id: uuid.UUID,
+    session: SessionDep,
+    user_id: UserDep,
+    if_unmodified_since: Annotated[AwareDatetime | None, Query()] = None,
+) -> None:
     await lock_user_writes(session, user_id)
     # 이미 삭제된 규격(살아있는 제품 소속)을 다시 지워도 멱등하게 204 를 반환한다.
     existing_deleted = await session.scalar(
@@ -669,5 +709,6 @@ async def remove_sku(sku_id: uuid.UUID, session: SessionDep, user_id: UserDep) -
     if existing_deleted is not None:
         return
     sku = await load_live_sku_for_write(session, user_id=user_id, sku_id=sku_id)
+    check_version(sku.updated_at, if_unmodified_since)
     await delete_unused_sku(session, sku)
     await session.commit()

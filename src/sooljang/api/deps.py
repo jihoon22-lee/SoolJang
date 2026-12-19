@@ -13,7 +13,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import BackgroundTasks, Depends, Request, status
+from fastapi import BackgroundTasks, Depends, Header, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sooljang.api.errors import DomainError
@@ -58,6 +58,12 @@ def settings_dependency() -> Settings:
 
 SessionDep = Annotated[AsyncSession, Depends(db_session, scope="function")]
 SettingsDep = Annotated[Settings, Depends(settings_dependency)]
+IdempotencyKey = Annotated[
+    str | None,
+    Header(
+        alias="Idempotency-Key", pattern=r"^[a-zA-Z0-9_-]{1,128}$", description="생성 재시도 키"
+    ),
+]
 
 
 async def active_session(

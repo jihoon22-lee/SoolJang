@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 
 from sooljang.api.deps import SessionDep, UserDep
 from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
+from sooljang.application.write_locks import lock_user_writes
 from sooljang.clock import utc_now
 from sooljang.infrastructure.database.models import Product, ProductTag, Tag
 
@@ -65,6 +66,7 @@ async def create_tag(payload: TagCreate, session: SessionDep, user_id: UserDep) 
     name = payload.name.strip().lstrip("#").strip()
     if not name:
         raise ValidationFailedError("태그 이름을 입력하세요")
+    await lock_user_writes(session, user_id)
     exists = await session.scalar(
         select(Tag.id).where(
             Tag.user_id == user_id,
@@ -84,6 +86,7 @@ async def create_tag(payload: TagCreate, session: SessionDep, user_id: UserDep) 
 async def update_tag(
     tag_id: uuid.UUID, payload: TagUpdate, session: SessionDep, user_id: UserDep
 ) -> TagOut:
+    await lock_user_writes(session, user_id)
     tag = await session.scalar(
         select(Tag).where(Tag.id == tag_id, Tag.user_id == user_id, Tag.deleted_at.is_(None))
     )
@@ -104,14 +107,27 @@ async def update_tag(
         if dup is not None:
             raise ConflictError(f"이미 존재하는 태그입니다: {cleaned}")
         tag.name = cleaned
-    if payload.color is not None:
+    if "color" in payload.model_fields_set:
         tag.color = payload.color
+    count = await session.scalar(
+        select(func.count())
+        .select_from(ProductTag)
+        .join(Product, Product.id == ProductTag.product_id)
+        .where(
+            ProductTag.user_id == user_id,
+            ProductTag.tag_id == tag_id,
+            ProductTag.deleted_at.is_(None),
+            Product.user_id == user_id,
+            Product.deleted_at.is_(None),
+        )
+    )
     await session.commit()
-    return TagOut(id=tag.id, name=tag.name, color=tag.color)
+    return TagOut(id=tag.id, name=tag.name, color=tag.color, product_count=count or 0)
 
 
 @router.delete("/{tag_id}", status_code=status.HTTP_204_NO_CONTENT, summary="태그 삭제")
 async def delete_tag(tag_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+    await lock_user_writes(session, user_id)
     tag = await session.scalar(
         select(Tag).where(Tag.id == tag_id, Tag.user_id == user_id, Tag.deleted_at.is_(None))
     )
@@ -120,7 +136,11 @@ async def delete_tag(tag_id: uuid.UUID, session: SessionDep, user_id: UserDep) -
     now = utc_now()
     tag.deleted_at = now
     links = await session.scalars(
-        select(ProductTag).where(ProductTag.tag_id == tag_id, ProductTag.deleted_at.is_(None))
+        select(ProductTag).where(
+            ProductTag.tag_id == tag_id,
+            ProductTag.user_id == user_id,
+            ProductTag.deleted_at.is_(None),
+        )
     )
     for link in links:
         link.deleted_at = now

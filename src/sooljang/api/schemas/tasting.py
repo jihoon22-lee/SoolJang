@@ -7,7 +7,7 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from sooljang.domain.flavor_taxonomy import SENSORY_AXES
 from sooljang.infrastructure.database.models import BottleStatus
@@ -38,7 +38,10 @@ class BottleOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    updated_at: datetime.datetime
     purchase_id: uuid.UUID
+    sku_id: uuid.UUID
+    volume_ml: int
     label_no: int
     status: BottleStatus
     opened_on: datetime.date | None = None
@@ -54,8 +57,6 @@ class DrinkableBottleOut(BottleOut):
 
     product_id: uuid.UUID
     product_name: str
-    sku_id: uuid.UUID
-    volume_ml: int
     category_path: list[str] = Field(default_factory=list)
     cover_attachment_id: uuid.UUID | None = None
     vintage: int | None = None
@@ -68,25 +69,30 @@ class DrinkableBottleOut(BottleOut):
 
 
 class OpenBottleRequest(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     opened_on: datetime.date | None = None
     remaining_ml: int | None = Field(default=None, ge=0)
 
 
 class FinishBottleRequest(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     finished_on: datetime.date | None = None
 
 
 class HandOverRequest(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     on: datetime.date | None = None
     note: str | None = None
 
 
 class SetRemainingRequest(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     remaining_ml: int = Field(ge=0, le=100_000)
     on: datetime.date | None = None
 
 
 class BottleLocationUpdate(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     storage_location_id: uuid.UUID | None = None
 
 
@@ -115,6 +121,7 @@ class TastingCreate(BaseModel):
 
 
 class TastingUpdate(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     tasted_on: datetime.date | None = None
     poured_ml: int | None = Field(default=None, gt=0, le=100_000)
     rating: int | None = Field(default=None, ge=0, le=10)
