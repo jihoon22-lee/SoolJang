@@ -5,21 +5,44 @@ from __future__ import annotations
 import csv
 import io
 import json
-from typing import Annotated, Literal
+import uuid
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
 from sqlalchemy import select
+from sqlalchemy.orm import lazyload
 
 from sooljang.api.deps import SessionDep, UserDep
-from sooljang.application.products import category_path_map
+from sooljang.api.pagination import SortOrder
+from sooljang.application.attachments import live_attachment_conditions
+from sooljang.application.products import (
+    ProductFilters,
+    SortKey,
+    _money,
+    _rating,
+    build_product_query,
+    category_path_map,
+    sort_column_for,
+)
+from sooljang.application.tastings import tasting_conditions
 from sooljang.clock import local_today
 from sooljang.infrastructure.database.models import (
+    Attachment,
     Bottle,
+    Category,
+    Producer,
     Product,
+    ProductTag,
+    ProductVariety,
     Purchase,
+    SavedView,
     Sku,
+    StorageLocation,
+    Tag,
     TastingSession,
+    Variety,
     Vendor,
     WishlistItem,
 )
@@ -33,9 +56,97 @@ def _safe_csv_cell(value: object) -> str:
     if value is None:
         return ""
     text = str(value)
-    if text.startswith(_FORMULA_PREFIXES):
+    if text.startswith(_FORMULA_PREFIXES) or text.lstrip().startswith(_FORMULA_PREFIXES):
         return f"'{text}"
     return text
+
+
+@router.get(
+    "/cellar.csv", response_class=Response, summary="셀러 필터와 정렬을 적용한 전체 제품 CSV"
+)
+async def cellar_csv(
+    session: SessionDep,
+    user_id: UserDep,
+    q: Annotated[str | None, Query(max_length=300)] = None,
+    category_id: uuid.UUID | None = None,
+    storage_location_id: uuid.UUID | None = None,
+    tag_id: uuid.UUID | None = None,
+    in_stock: bool | None = None,
+    rating_min: Annotated[Decimal | None, Query(ge=0, le=10)] = None,
+    sort: SortKey = "updated_at",
+    order: SortOrder = "desc",
+) -> Response:
+    filters = ProductFilters(
+        q=q,
+        category_id=category_id,
+        storage_location_id=storage_location_id,
+        tag_id=tag_id,
+        in_stock=in_stock,
+        rating_min=rating_min,
+    )
+    stmt, metrics, prices, rating = await build_product_query(
+        session, user_id=user_id, filters=filters
+    )
+    sort_col = sort_column_for(
+        sort,
+        prices
+        if sort in {"avg_list_price", "avg_paid_price", "price_per_100ml", "paid_total"}
+        else metrics,
+        rating,
+    )
+    ordering = sort_col.asc() if order == "asc" else sort_col.desc()
+    rows = await session.stream(
+        stmt.with_only_columns(
+            Product.name,
+            Product.category_id,
+            Product.country,
+            Product.abv,
+            rating,
+            metrics.c.in_stock,
+            metrics.c.avg_paid_price,
+            metrics.c.price_per_100ml,
+            maintain_column_froms=True,
+        ).order_by(ordering.nulls_last(), Product.id.asc() if order == "asc" else Product.id.desc())
+    )
+    categories = await category_path_map(session, user_id)
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(
+        ["이름", "주종", "국가", "도수", "대표평점", "보유병수", "실평단가", "100ml당가격"]
+    )
+    count = 0
+    async for name, category, country, abv, effective, stock, avg, unit in rows:
+        writer.writerow(
+            [
+                _safe_csv_cell(v)
+                for v in (
+                    name,
+                    " > ".join(categories.get(category, [])),
+                    country,
+                    abv,
+                    _rating(effective),
+                    int(stock or 0),
+                    _money(avg),
+                    _money(unit),
+                )
+            ]
+        )
+        count += 1
+    return Response(
+        buf.getvalue().encode(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="sooljang-cellar.csv"',
+            "X-Row-Count": str(count),
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+def _fields(row: Any, names: str) -> dict[str, Any]:
+    """명시한 업무 필드만 포함한다. DB 내부 저장 경로·인증 정보는 제외한다."""
+    return {key: getattr(row, key) for key in ("id", "created_at", "updated_at", *names.split())}
 
 
 @router.get("/collection", summary="전체 컬렉션 내보내기 (JSON/CSV)")
@@ -49,51 +160,32 @@ async def export_collection(
     products = list(
         await session.scalars(
             select(Product)
+            .options(lazyload("*"))
             .where(Product.user_id == user_id, Product.deleted_at.is_(None))
             .order_by(Product.name.asc())
         )
     )
     skus = list(
-        await session.scalars(select(Sku).where(Sku.user_id == user_id, Sku.deleted_at.is_(None)))
+        await session.scalars(
+            select(Sku)
+            .options(lazyload("*"))
+            .where(Sku.user_id == user_id, Sku.deleted_at.is_(None))
+        )
     )
-    vendors = {
-        v.id: v.name
-        for v in await session.scalars(
+    vendor_rows = list(
+        await session.scalars(
             select(Vendor).where(Vendor.user_id == user_id, Vendor.deleted_at.is_(None))
         )
-    }
+    )
+    vendors = {v.id: v.name for v in vendor_rows}
     purchases = list(
         await session.scalars(
             select(Purchase)
+            .options(lazyload("*"))
             .where(Purchase.user_id == user_id, Purchase.deleted_at.is_(None))
             .order_by(Purchase.purchased_on.desc().nulls_last())
         )
     )
-    bottles = list(
-        await session.scalars(
-            select(Bottle).where(Bottle.user_id == user_id, Bottle.deleted_at.is_(None))
-        )
-    )
-    tastings = list(
-        await session.scalars(
-            select(TastingSession)
-            .join(Product, Product.id == TastingSession.product_id)
-            .where(
-                TastingSession.user_id == user_id,
-                TastingSession.deleted_at.is_(None),
-                Product.deleted_at.is_(None),
-            )
-            .order_by(TastingSession.tasted_on.desc())
-        )
-    )
-    wishlist = list(
-        await session.scalars(
-            select(WishlistItem)
-            .where(WishlistItem.user_id == user_id, WishlistItem.deleted_at.is_(None))
-            .order_by(WishlistItem.updated_at.desc())
-        )
-    )
-
     stamp = local_today().isoformat()
     prod_map = {p.id: p for p in products}
     sku_map = {s.id: s for s in skus}
@@ -186,103 +278,95 @@ async def export_collection(
             },
         )
 
+    async def active(model: Any, fields: str, *conditions: Any) -> list[dict[str, Any]]:
+        stmt = (
+            select(model)
+            .options(lazyload("*"))
+            .where(model.user_id == user_id, model.deleted_at.is_(None), *conditions)
+            .order_by(model.id)
+        )
+        return [_fields(row, fields) for row in await session.scalars(stmt)]
+
+    valid_skus = [item for item in skus if item.product_id in prod_map]
+    sku_ids = {item.id for item in valid_skus}
+    valid_purchases = [item for item in purchases if item.sku_id in sku_ids]
+    purchase_ids = {item.id for item in valid_purchases}
+    bottles = await active(
+        Bottle,
+        "purchase_id label_no status opened_on finished_on remaining_ml storage_location_id note",
+    )
+    tags = await active(Tag, "name color")
+    tag_ids = {row["id"] for row in tags}
+    varieties = await active(Variety, "name note")
+    variety_ids = {row["id"] for row in varieties}
+    links = await active(ProductTag, "product_id tag_id")
+    parts = await active(ProductVariety, "product_id variety_id sort_order")
     payload = {
         "exported_on": stamp,
-        "schema_version": "2.0.2",
+        "schema_version": "2.1.0",
+        "scope": "active_collection",
         "products": [
             {
-                "id": str(p.id),
-                "name": p.name,
-                "name_en": p.name_en,
+                **_fields(
+                    p,
+                    "name name_en search_aliases category_id producer_id cover_attachment_id "
+                    "country region abv vintage age_years personal_rating note import_note",
+                ),
                 "category_path": cat_paths.get(p.category_id, []) if p.category_id else [],
-                "country": p.country,
-                "region": p.region,
-                "abv": str(p.abv) if p.abv is not None else None,
-                "vintage": p.vintage,
-                "age_years": str(p.age_years) if p.age_years is not None else None,
-                "personal_rating": p.personal_rating,
-                "note": p.note,
             }
             for p in products
         ],
         "skus": [
-            {
-                "id": str(s.id),
-                "product_id": str(s.product_id),
-                "volume_ml": s.volume_ml,
-                "barcode": s.barcode,
-            }
-            for s in skus
-            if s.product_id in prod_map
+            _fields(s, "product_id volume_ml barcode barcode_type package_note") for s in valid_skus
         ],
         "purchases": [
             {
-                "id": str(pur.id),
-                "sku_id": str(pur.sku_id),
+                **_fields(
+                    pur,
+                    "sku_id vendor_id purchased_on quantity currency unit_list_price "
+                    "unit_paid_price foreign_unit_price fx_rate discount_note import_note "
+                    "import_source_id",
+                ),
                 "vendor_name": vendors.get(pur.vendor_id) if pur.vendor_id else None,
-                "purchased_on": pur.purchased_on.isoformat() if pur.purchased_on else None,
-                "quantity": pur.quantity,
-                "currency": pur.currency,
-                "unit_list_price": (
-                    str(pur.unit_list_price) if pur.unit_list_price is not None else None
-                ),
-                "unit_paid_price": (
-                    str(pur.unit_paid_price) if pur.unit_paid_price is not None else None
-                ),
-                "foreign_unit_price": (
-                    str(pur.foreign_unit_price) if pur.foreign_unit_price is not None else None
-                ),
-                "fx_rate": str(pur.fx_rate) if pur.fx_rate is not None else None,
             }
-            for pur in purchases
-            if pur.sku_id in sku_map and sku_map[pur.sku_id].product_id in prod_map
+            for pur in valid_purchases
         ],
-        "bottles": [
-            {
-                "id": str(b.id),
-                "purchase_id": str(b.purchase_id),
-                "label_no": b.label_no,
-                "status": b.status.value,
-                "opened_on": b.opened_on.isoformat() if b.opened_on else None,
-                "finished_on": b.finished_on.isoformat() if b.finished_on else None,
-                "remaining_ml": b.remaining_ml,
-            }
-            for b in bottles
+        "bottles": [b for b in bottles if b["purchase_id"] in purchase_ids],
+        "tastings": await active(
+            TastingSession,
+            "product_id bottle_id sku_id tasted_on poured_ml rating nose palate finish note "
+            "flavor_tags sensory_profile photo_attachment_id place companions",
+            *tasting_conditions(user_id),
+        ),
+        "wishlist": await active(
+            WishlistItem,
+            "name name_en category_name abv vintage age_years volume_ml target_price currency "
+            "reference_urls note archived_at converted_product_id converted_purchase_id",
+        ),
+        "categories": await active(Category, "parent_id name slug sort_order is_seeded note"),
+        "storage_locations": await active(StorageLocation, "name kind note"),
+        "vendors": [_fields(v, "name kind url note") for v in vendor_rows],
+        "producers": await active(Producer, "name name_en country region website note"),
+        "varieties": varieties,
+        "tags": tags,
+        "product_tags": [
+            row for row in links if row["product_id"] in prod_map and row["tag_id"] in tag_ids
         ],
-        "tastings": [
-            {
-                "id": str(t.id),
-                "product_id": str(t.product_id),
-                "bottle_id": str(t.bottle_id) if t.bottle_id else None,
-                "tasted_on": t.tasted_on.isoformat(),
-                "poured_ml": t.poured_ml,
-                "rating": t.rating,
-                "nose": t.nose,
-                "palate": t.palate,
-                "finish": t.finish,
-                "note": t.note,
-                "flavor_tags": list(t.flavor_tags or []),
-                "sensory_profile": t.sensory_profile,
-                "place": t.place,
-                "companions": t.companions,
-            }
-            for t in tastings
+        "product_varieties": [
+            row
+            for row in parts
+            if row["product_id"] in prod_map and row["variety_id"] in variety_ids
         ],
-        "wishlist": [
-            {
-                "id": str(w.id),
-                "name": w.name,
-                "name_en": w.name_en,
-                "target_price": str(w.target_price) if w.target_price is not None else None,
-                "currency": w.currency,
-                "note": w.note,
-                "reference_urls": list(w.reference_urls or []),
-            }
-            for w in wishlist
-        ],
+        "saved_views": await active(SavedView, "name definition"),
+        "attachments": await active(
+            Attachment,
+            "kind product_id bottle_id purchase_id tasting_session_id caption original_filename "
+            "content_type byte_size width height sha256",
+            *live_attachment_conditions(user_id),
+        ),
     }
     return Response(
-        content=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+        content=json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"),
         media_type="application/json; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="sooljang-collection-{stamp}.json"',

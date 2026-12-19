@@ -38,7 +38,7 @@ def backup_status(response: Response, settings: SettingsDep) -> BackupStatusOut:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 2048:
             return unknown
         report = BackupCheck.model_validate_json(path.read_bytes())
-    except (OSError, ValidationError):
+    except OSError, ValidationError:
         return unknown
     if report.result != "success":
         return BackupStatusOut(status="failed", report=report)
