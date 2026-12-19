@@ -52,7 +52,9 @@
 ## 3. 백업과 격리 복구
 
 `scripts/backup.sh`는 `scripts/recovery.py`의 진입점이다. 새 백업은 DB 덤프와 uploads를
-같은 디렉터리에 묶는다. **모든 쓰기를 중지한 뒤** 실행한다. 앱 정지 외에도 CLI·일괄 작업·
+같은 디렉터리에 묶는다. 수동·야간 백업 모두 `SOOLJANG_DB_NAME`, `POSTGRES_DB`,
+`sooljang` 순으로 DB 이름을 결정한다. 수동 백업은 `--database`로 명시할 수 있다.
+**모든 쓰기를 중지한 뒤** 실행한다. 앱 정지 외에도 CLI·일괄 작업·
 외부 DB 세션을 중지해야 한다. Compose 모드는 실행 중인 `api` 및 해당 DB의 다른 client
 세션을 발견하면 거절한다. `--writes-stopped`는 다른 쓰기 경로도 중지했다는 운영자의 확인이다.
 DB의 MVCC snapshot과 파일 복사는 별도이므로 한 OS 트랜잭션처럼 보장하지 않는다.
@@ -137,7 +139,7 @@ SHA-256, 썸네일·미디엄 존재를 확인한다. 검사 도중 참조 파�
 DB와 파일을 한 트랜잭션에서 읽지 않으므로 배포 직전에는 §3의 쓰기 중지 백업을 별도로 만든다.
 완료 형식과 `--verify`·`--restore`는 수동 백업과 같다.
 
-설치 전 호스트에 잠긴 의존성을 갖춘 `.venv`, Docker 접근 권한, PostgreSQL 17 실행 파일과
+설치 전 호스트에 실패 기록용 시스템 Python 3.11 이상, 잠긴 의존성을 갖춘 `.venv`, Docker 접근 권한, PostgreSQL 17 실행 파일과
 pg_trgm, 임시 DB를 복원할 디스크 공간이 필요하다. `SOOLJANG_PG_BIN` 또는
 `$HOME/.local/share/sooljang/pgenv/bin`을 사용한다. `SOOLJANG_BACKUP_DIR` 기본값은
 `$HOME/sooljang-backups/auto`다. 자동 백업 전용 디렉터리를 지정한다. 보존 기간은
@@ -203,10 +205,9 @@ gh pr merge <번호> --merge --delete-branch
   치환이 아니라 정확히 그 두 줄만 바꾼다
 - `uv.lock` — 직접 손대지 말고 `uv lock` 을 실행해 재생성한다(체크섬이 맞아야 한다)
 
-다 맞췄으면 로컬에서 `bash scripts/check_version_consistency.sh` 로 세 파일이 서로
-일치하는지 확인한다 — `release.yml` 이 태그와의 일치를, `quality.yml` 의
-`version-consistency` 잡이 PR 단위 드리프트를 각각 검증한다(스크립트는 `pyproject.toml`·
-`__init__.py`·`package.json` 만 보며, lockfile 은 `uv sync --frozen`/`npm ci` 가 강제한다).
+앱 버전이 바뀌면 `bash scripts/generate-api-types.sh`로 `web/src/api/schema.d.ts`의 생존 응답
+기본 버전도 갱신한다. 로컬과 PR에서 `bash scripts/check_version_consistency.sh`로 Python·웹의
+프로젝트 버전과 두 lockfile의 루트 버전을 대조한다. 릴리스에서는 태그의 버전도 검사한다.
 
 이것도 브랜치 → PR → CI → 머지.
 
@@ -240,7 +241,11 @@ gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
 /usr/bin/sg docker -c "docker compose pull api web"
 ```
 
-그 다음 §3에 따라 모든 쓰기를 중지하고 현재 DB+uploads를 백업한다. 복구 키·완료 묶음·
+v2.0.3에서는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755로 준비한다. 새 API 이미지의
+`docker compose run --rm --no-deps -T api python -m scripts.check_product_identities`를
+실행해 대상 DB를 읽기 전용으로 확인한다. 무효 또는 충돌이 있으면 사용자 기록을 자동 병합하지
+않고 이전을 멈춘다. 시스템 백업과 수동 백업은 잠금 경로가 다르므로 동시에 실행하지 않는다.
+전환 창에는 `docker compose stop web api`로 웹 진입도 닫고 §3의 쓰기 중지 백업을 만든다. 복구 키·완료 묶음·
 격리 복구 가능성을 확인할 수 없으면 migration과 이미지 전환을 진행하지 않는다.
 배포 창이 길면 태그 게시 전 백업에만 의존하지 않고 실제 전환 직전 새 백업을 만든다.
 
@@ -249,14 +254,19 @@ gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
 ```bash
 # 새 이미지의 migration만 일회성 실행. 기존 API는 정지 상태이며 DB는 교체하지 않는다.
 /usr/bin/sg docker -c "docker compose run --rm --no-deps api alembic upgrade head"
-# migration이 성공한 경우에만 새 API를 시작하고 readiness를 기다린다.
+# 기존 테이블·첨부·스키마 대조가 끝난 후 새 API를 시작하고 readiness를 기다린다.
 /usr/bin/sg docker -c "docker compose up -d --no-deps --wait --wait-timeout 120 api"
-/usr/bin/sg docker -c "docker compose up -d --no-deps web"
+curl --fail http://127.0.0.1:8000/api/v1/health/ready
+/usr/bin/sg docker -c "docker compose up -d --no-deps --wait --wait-timeout 120 web"
 ```
 
-웹 nginx(`docker/nginx.conf`)는 `api` 주소를 시작할 때 한 번만 찾는다(resolver 없음). 버전 전환은 두
-이미지가 함께 바뀌어 웹도 다시 만들어지지만, API 컨테이너만 다시 만들었다면
-`docker compose restart web`으로 웹도 다시 시작해 새 주소를 찾게 한다.
+웹 nginx는 Docker DNS로 API 주소를 다시 조회한다. 웹을 열기 전에 로컬 API 준비 상태와
+이전 전후 데이터 일치를 확인한다. v2.0.3은 0023에서 0024(제품 키·구매 첨부·출처·등록 이력)와
+0025(추천 피드백)를 적용한다. 운영 DB 컨테이너와 두 볼륨을 유지하고 API와 웹만 전환한다.
+0025에 v2.0.2 이미지를 연결하면 준비 검사가 실패한다. 이전 앱 복구에는 0023과 일치하는
+DB와 uploads가 모두 필요하다. 신규 이력과 피드백이 있으면 downgrade가 차단된다.
+배포 후 기존 PWA에 갱신 알림이 없다면 작성 중인 내용을 저장하고 해당 사이트의 모든 탭과
+설치 앱을 닫았다가 다시 연다. 브라우저 저장소를 일괄 삭제하면 초안도 사라진다.
 
 `uvicorn` 시작은 migration을 자동 수행하지 않는다. v1.10.0에서 `0020_bottle_revision`을
 `0021_quality_aliases`로 이전하며 기존 제품의 검색 별칭과 관심의 참고 URL을 빈 배열로
@@ -334,15 +344,8 @@ docker compose ps
 
 ### 4.8 현재 배포 기준
 
-2026-11-02 12:35 KST에 v1.13.0 / `0021_quality_aliases`를 배포했다. API와 웹은 모두 태그
-커밋 `c1524d1fe865797befd366d38607149d513088a5`이며 이후 문서 커밋과 구분한다. 저장 안전·화면 후속(웹)과
-외화 구매 수정(웹, 구매 PATCH·동기화 검증 D276)을 담았고 schema는 그대로라 migration을 실행하지 않았다.
-DB 컨테이너·DB/uploads 볼륨과 기존 모든 테이블·열을 보존했다. 태그 전 백업과 전환 직전 새 백업의
-빈 격리 복원, 운영·복원본 44개 테이블 전체 행 해시(UTC·READ ONLY) 일치, 새 API 이미지로 복원본
-조회 35개(외화 PATCH 422/200 포함), HTTPS의 정적 파일 해시·보안 헤더·서비스워커 갱신 대기→적용을
-확인했다. 정확한 image digest·시작 시각·검증 제한은
-[v1.13.0 기록](../workthrough/2026-11-02-save-safety-fx.md)의 「버전·배포」에 있다. 복귀가 필요하면 §4.5의
-v1.13.0 문단대로 보존한 v1.12.0 이미지로 돌아간다.
+v2.0.3 전환 직전 기준은 v2.0.2, 커밋 `d574323`, 스키마 `0023_v2_0_2_indexes`다.
+[직전 릴리스의 이미지와 확인 항목](../workthrough/2026-12-15-v2-0-2.md)을 참고한다.
 
 ## 5. 접속(Tailscale HTTPS)
 
