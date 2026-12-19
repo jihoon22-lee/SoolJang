@@ -130,8 +130,8 @@ class PeriodInsightsOut(BaseModel):
     poured_ml_total: int
     avg_tasting_rating: Decimal | None
     monthly_series: list[TimeSeriesPointOut]
-    unrated_in_stock_count: int
-    missing_price_purchases_count: int
+    unrated_in_stock_count: int = Field(description="전체 보유 제품 중 대표 평점 미기록 제품 수")
+    missing_price_purchases_count: int = Field(description="전체 구매 중 실구매가 미기록 건수")
 
 
 class RebuyCandidateOut(BaseModel):

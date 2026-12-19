@@ -6,24 +6,33 @@ DB 를 직접 쓰는 함수라 `tests/application/` 이 아니라 `tests/infrast
 """
 
 import uuid
+from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
+from sqlalchemy import event, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sooljang.application.categories import create_category
 from sooljang.application.stats import (
     UNCATEGORIZED_LABEL,
     get_category_rollup,
+    get_period_insights,
+    get_pivot,
     get_rankings,
+    get_rebuy_candidates,
     get_summary,
+    get_timeseries,
 )
+from sooljang.clock import utc_now
 from sooljang.infrastructure.database.models import (
     Bottle,
     BottleStatus,
     Product,
     Purchase,
     Sku,
+    TastingSession,
     Vendor,
     VendorKind,
 )
@@ -91,10 +100,7 @@ async def _add_product(
 
 
 async def test_rankings_order_by_expected_basis(session: AsyncSession, user_id: uuid.UUID) -> None:
-    """병당 가격·총 구매액은 실구매가 기준, 100ml당 가격은 정가 기준으로 정렬돼야 한다.
-
-    엑셀 실측 랭킹 블록과 대조해 확정한 기준이다(`application/stats.py` 모듈 docstring).
-    """
+    """병당 가격·총 구매액·100ml당 가격 순위는 모두 실구매가를 기준으로 한다."""
     await _add_product(
         session,
         user_id,
@@ -339,3 +345,72 @@ async def test_summary_scopes_by_user(
     summary = await get_summary(session, user_id=user_id)
     assert summary.purchased_count == 1
     assert summary.list_total == Decimal("10000.00")
+
+
+async def test_stats_only_transfer_aggregate_rows_and_ignore_deleted_or_foreign_records(
+    session: AsyncSession, user_id: uuid.UUID, other_user_id: uuid.UUID
+) -> None:
+    """같은 달·그룹의 여러 구매를 넣어도 DB에서 개별 제품·구매·시음 전부를 읽지 않는다."""
+    day = date(2026, 6, 2)
+    for i in range(14):
+        owner = other_user_id if i == 12 else user_id
+        product_id = await _add_product(
+            session,
+            owner,
+            name=f"집계 검증 {i}",
+            quantity=2,
+            unit_paid_price="100" if i < 12 else "99999",
+            bottle_statuses=[BottleStatus.FINISHED, BottleStatus.FINISHED],
+        )
+        session.add(TastingSession(user_id=owner, product_id=product_id, tasted_on=day, rating=9))
+        if i == 13:
+            await session.execute(
+                update(Product).where(Product.id == product_id).values(deleted_at=utc_now())
+            )
+    await session.flush()
+    await session.execute(update(Purchase).values(purchased_on=day))
+
+    counts: list[int] = []
+    connection = (await session.connection()).sync_connection
+
+    def record_rows(_conn: Any, cursor: Any, *_args: Any) -> None:
+        counts.append(cursor.rowcount)
+
+    event.listen(connection, "after_cursor_execute", record_rows)
+    try:
+        summary = await get_summary(session, user_id=user_id)
+        assert summary.purchased_count == 24 and summary.paid_total == Decimal("2400")
+        assert summary.avg_personal_rating == Decimal("9")
+        assert counts == [1]
+        counts.clear()
+        [category] = await get_category_rollup(session, user_id=user_id)
+        assert category.product_count == 12
+        assert counts == [1]
+        counts.clear()
+        [cell] = await get_pivot(
+            session,
+            user_id=user_id,
+            row_dimension="country",
+            column_dimension="vintage_decade",
+            metric="paid_total",
+        )
+        assert cell.row_key is None and cell.column_key is None and cell.value == summary.paid_total
+        assert counts == [1]
+        counts.clear()
+        [month] = await get_timeseries(session, user_id=user_id)
+        assert month.bottle_count == 24 and month.tasting_count == 12
+        assert counts == [1]
+        counts.clear()
+        period = await get_period_insights(session, user_id=user_id)
+        assert period["purchases_count"] == 12 and period["monthly_series"] == [month]
+        assert counts == [1, 1]
+        counts.clear()
+        rankings = await get_rankings(session, user_id=user_id, limit=1)
+        assert rankings.by_total_spend[0].value == Decimal("200")
+        assert counts == [5]
+        counts.clear()
+        candidates = await get_rebuy_candidates(session, user_id=user_id, limit=3)
+        assert len(candidates) == 3 and all(row["consumed_count"] == 2 for row in candidates)
+        assert counts == [3]
+    finally:
+        event.remove(connection, "after_cursor_execute", record_rows)
