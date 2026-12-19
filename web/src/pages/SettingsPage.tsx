@@ -1,5 +1,5 @@
 import * as Tabs from "@radix-ui/react-tabs";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,10 +12,21 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ApiError, api, type ImportAnalysis, type ProviderStatus } from "@/api/client";
+import {
+  ApiError,
+  api,
+  type ImportAnalysis,
+  type ProviderStatus,
+  type Schemas,
+  type TastingItem,
+} from "@/api/client";
 import { useAuth } from "@/components/AuthGate";
+import { BackupStatusCard } from "@/components/BackupStatusCard";
+import { HistoryModal } from "@/components/drawers/HistoryModal";
+import { OfflineAccess } from "@/components/OfflineAccess";
+import { ConfirmDialog } from "@/components/ui/ModalDrawer";
 import {
   Badge,
   Button,
@@ -391,7 +402,7 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
 }
 
 function AppearanceAndAccountTab() {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, logout } = useAuth();
   const { preference, setPreference } = useTheme();
   const toast = useToast();
 
@@ -464,6 +475,7 @@ function AppearanceAndAccountTab() {
         </div>
       </Card>
 
+      <OfflineAccess user={user} />
       <Card className="space-y-4 p-4">
         <form
           onSubmit={(e) => {
@@ -522,6 +534,9 @@ function AppearanceAndAccountTab() {
             비밀번호 변경
           </Button>
         </form>
+        <Button variant="ghost" className="md:hidden" onClick={() => void logout()}>
+          이 기기에서 로그아웃
+        </Button>
       </Card>
     </div>
   );
@@ -556,7 +571,12 @@ function MasterDataTab() {
 
   const delLoc = useMutation({
     mutationFn: (id: string) => api.deleteStorageLocation(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["storage-locations"] }),
+    onSuccess: () =>
+      Promise.all(
+        ["storage-locations", "bottles", "products", "history"].map((key) =>
+          qc.invalidateQueries({ queryKey: [key] }),
+        ),
+      ),
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : "보관 위치 삭제 실패"),
   });
 
@@ -572,7 +592,8 @@ function MasterDataTab() {
 
   const delTag = useMutation({
     mutationFn: (id: string) => api.deleteTag(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["tags"] }),
+    onSuccess: () =>
+      Promise.all(["tags", "products"].map((key) => qc.invalidateQueries({ queryKey: [key] }))),
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : "태그 삭제 실패"),
   });
 
@@ -732,31 +753,72 @@ function MasterDataTab() {
   );
 }
 
+const qualityLabels = {
+  missing_category: "주종 미지정",
+  missing_price: "가격 미기록",
+  missing_vendor: "구매처 미지정",
+  missing_volume: "규격 미등록",
+  duplicate_vendors: "중복 구매처 후보",
+  invalid_remaining: "잔량 모순",
+  duplicate_products: "중복 제품 후보",
+  missing_attachments: "첨부 파일 이상",
+} as const;
+type Section = keyof typeof qualityLabels;
+const PAGE_SIZE = 30;
+
+function correctionUrl(section: Section, item: Schemas["QualityItemOut"]) {
+  const base = `/cellar/${item.product_id ?? item.id}`;
+  if (section === "missing_price" || section === "missing_vendor" || item.purchase_id) {
+    return `${base}?tab=purchases&purchase_id=${item.purchase_id ?? item.id}`;
+  }
+  if (section === "missing_category" || section === "duplicate_products")
+    return `${base}?edit=category`;
+  if (section === "missing_volume") return `${base}?edit=sku`;
+  if (section === "invalid_remaining") return `${base}?tab=bottles&bottle_id=${item.id}`;
+  return base;
+}
+
 function MaintenanceTab() {
   const qc = useQueryClient();
   const toast = useToast();
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvPreview, setCsvPreview] = useState<ImportAnalysis | null>(null);
-  const [activeQualitySection, setActiveQualitySection] = useState<
-    "missing_category" | "missing_price" | "missing_vendor" | "duplicate_vendors" | null
-  >(null);
-
+  const selectedFile = useRef<File | null>(null);
+  const [historyId, setHistoryId] = useState<string | null>(null);
+  const [activeQualitySection, setActiveQualitySection] = useState<Section | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [deep, setDeep] = useState(false);
+  const [merge, setMerge] = useState<{
+    sourceId: string;
+    targetId: string;
+    source: string;
+    target: string;
+  } | null>(null);
   const qualityQuery = useQuery({
-    queryKey: ["quality"],
-    queryFn: () => api.qualityReport(),
+    queryKey: ["quality", offset, deep],
+    queryFn: () => api.qualityReport({ offset, limit: PAGE_SIZE, deep }),
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 
-  const deletedTastingsQuery = useQuery({
-    queryKey: ["tastings", "deleted"],
-    queryFn: () => api.listDeletedTastings(),
+  const deletedTastingsQuery = useInfiniteQuery({
+    queryKey: ["tastings", "deleted", "pages"],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.listDeletedTastings(pageParam, PAGE_SIZE),
+    getNextPageParam: (page, all) =>
+      page.length === PAGE_SIZE ? PAGE_SIZE * all.length : undefined,
   });
+  const deleted = deletedTastingsQuery.data?.pages.flat() ?? [];
 
   const restoreMutation = useMutation({
-    mutationFn: (id: string) => api.restoreTasting(id),
+    mutationFn: (t: TastingItem) => api.restoreTasting(t.id, t.updated_at),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tastings"] });
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
+      qc.invalidateQueries({ queryKey: ["history"] });
+      qc.invalidateQueries({ queryKey: ["bottles"] });
+      qc.invalidateQueries({ queryKey: ["quality"] });
       toast.success("시음 기록을 복구했습니다");
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : "복구 실패"),
@@ -766,7 +828,11 @@ function MaintenanceTab() {
     mutationFn: ({ sourceId, targetId }: { sourceId: string; targetId: string }) =>
       api.mergeVendor(sourceId, targetId),
     onSuccess: (res) => {
+      setMerge(null);
       qc.invalidateQueries({ queryKey: ["quality"] });
+      qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["bottles"] });
+      qc.invalidateQueries({ queryKey: ["history"] });
       qc.invalidateQueries({ queryKey: ["vendors"] });
       qc.invalidateQueries({ queryKey: ["purchases"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
@@ -776,23 +842,25 @@ function MaintenanceTab() {
   });
 
   const analyzeMutation = useMutation({
-    mutationFn: async () => {
-      if (!csvFile) throw new Error("CSV 파일을 선택하세요");
-      return api.analyzeLegacyCsv(csvFile);
-    },
-    onSuccess: (res) => {
+    mutationFn: (file: File) => api.analyzeLegacyCsv(file),
+    onSuccess: (res, file) => {
+      if (selectedFile.current !== file) return;
       setCsvPreview(res);
       toast.success(
         `사전 분석 완료: 제품 ${res.totals.products}종, 구매 ${res.totals.purchases}건, 병 ${res.totals.bottles}개`,
       );
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : String(err)),
+    onError: (err, file) => {
+      if (selectedFile.current === file)
+        toast.error(err instanceof ApiError ? err.detail : String(err));
+    },
   });
 
   const importMutation = useMutation({
     mutationFn: async () => {
-      if (!csvFile) throw new Error("CSV 파일을 선택하세요");
-      return api.commitLegacyCsv(csvFile);
+      if (!csvFile || csvFile !== selectedFile.current || !csvPreview?.file_sha256)
+        throw new Error("선택한 파일을 먼저 분석하세요");
+      return api.commitLegacyCsv(csvFile, csvPreview.file_sha256);
     },
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["products"] });
@@ -803,9 +871,15 @@ function MaintenanceTab() {
       qc.invalidateQueries({ queryKey: ["tags"] });
       qc.invalidateQueries({ queryKey: ["quality"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
-      toast.success(
-        `임포트 완료: 제품 ${res.products_created}건, 구매 ${res.purchases_created}건, 병 ${res.bottles_created}개`,
-      );
+      qc.invalidateQueries({ queryKey: ["storage-locations"] });
+      qc.invalidateQueries({ queryKey: ["history"] });
+      const failureCount = res.failed_rows?.length ?? 0;
+      if (failureCount) toast.error(`가져오지 못한 ${failureCount}행을 확인하세요`);
+      else
+        toast.success(
+          `제품 ${res.products_created}종, 구매 ${res.purchases_created}건, 병 ${res.bottles_created}개를 가져왔습니다`,
+        );
+      selectedFile.current = null;
       setCsvFile(null);
       setCsvPreview(null);
     },
@@ -813,13 +887,33 @@ function MaintenanceTab() {
   });
 
   const q = qualityQuery.data;
+  const count = (key: Section) => q?.totals?.[key] ?? q?.[key]?.length ?? 0;
+  const total = activeQualitySection ? count(activeQualitySection) : 0;
+  const selectedRows =
+    activeQualitySection && activeQualitySection !== "duplicate_vendors"
+      ? (q?.[activeQualitySection] ?? [])
+      : [];
+  const result = importMutation.data;
 
   return (
     <div className="space-y-4">
+      <BackupStatusCard />
       <Card className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-base font-bold">데이터 품질 점검 · 빠른 정리</h2>
-          <span className="text-[11px] text-[var(--ink-muted)]">항목 카드를 눌러 바로 수정</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setOffset(0);
+              setActiveQualitySection(null);
+              if (deep) void qualityQuery.refetch();
+              else setDeep(true);
+            }}
+            loading={qualityQuery.isFetching}
+          >
+            파일·중복 정밀 점검
+          </Button>
         </div>
         {qualityQuery.isError ? (
           <QueryErrorState
@@ -830,55 +924,42 @@ function MaintenanceTab() {
         ) : q ? (
           <>
             <div className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
-              {(
-                [
-                  {
-                    key: "missing_category",
-                    label: "주종 미지정",
-                    count: `${q.missing_category.length}건`,
-                  },
-                  {
-                    key: "missing_price",
-                    label: "가격 미기록",
-                    count: `${q.missing_price.length}건`,
-                  },
-                  {
-                    key: "missing_vendor",
-                    label: "구매처 미지정",
-                    count: `${q.missing_vendor.length}건`,
-                  },
-                  {
-                    key: "duplicate_vendors",
-                    label: "중복 구매처 후보",
-                    count: `${q.duplicate_vendors.length}그룹`,
-                  },
-                ] as const
-              ).map((tile) => (
-                <button
-                  key={tile.key}
-                  type="button"
-                  onClick={() =>
-                    setActiveQualitySection((prev) => (prev === tile.key ? null : tile.key))
-                  }
-                  className={`rounded-xl border p-3 text-center transition-colors ${
-                    activeQualitySection === tile.key
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                      : "border-transparent bg-[var(--surface-raised)] hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  <p className="text-xs text-[var(--ink-muted)]">{tile.label}</p>
-                  <p className="tabular-nums text-lg font-bold">{tile.count}</p>
-                </button>
-              ))}
+              {(Object.keys(qualityLabels) as Section[])
+                .filter(
+                  (key) =>
+                    q.inspected_files ||
+                    !["missing_attachments", "duplicate_products"].includes(key),
+                )
+                .map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={activeQualitySection === key}
+                    onClick={() => {
+                      setOffset(0);
+                      setActiveQualitySection((prev) => (prev === key ? null : key));
+                    }}
+                    className={`rounded-xl border p-3 text-center transition-colors ${
+                      activeQualitySection === key
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                        : "border-transparent bg-[var(--surface-raised)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <p className="text-xs text-[var(--ink-muted)]">{qualityLabels[key]}</p>
+                    <p className="tabular-nums text-lg font-bold">
+                      {count(key)}
+                      {key === "duplicate_vendors" ? "그룹" : "건"}
+                    </p>
+                  </button>
+                ))}
             </div>
 
             {activeQualitySection && activeQualitySection !== "duplicate_vendors" && (
               <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]/40 p-3 text-xs">
-                {q[activeQualitySection].length === 0 ? (
+                {selectedRows.length === 0 ? (
                   <p className="text-[var(--ink-muted)]">정리할 항목이 없습니다.</p>
                 ) : (
-                  q[activeQualitySection].slice(0, 30).map((item) => {
-                    const targetId = item.product_id ?? item.id;
+                  selectedRows.map((item) => {
                     return (
                       <div
                         key={item.id}
@@ -886,7 +967,7 @@ function MaintenanceTab() {
                       >
                         <span className="truncate font-medium">{item.label}</span>
                         <Link
-                          to={`/cellar/${targetId}`}
+                          to={correctionUrl(activeQualitySection, item)}
                           className="shrink-0 font-semibold text-[var(--accent)] hover:underline"
                         >
                           상세 수정 →
@@ -929,9 +1010,11 @@ function MaintenanceTab() {
                                   variant="secondary"
                                   loading={mergeVendorMutation.isPending}
                                   onClick={() =>
-                                    mergeVendorMutation.mutate({
+                                    setMerge({
                                       sourceId: dup.id ?? "",
                                       targetId: primary.id ?? "",
+                                      source: dup.name ?? "",
+                                      target: primary.name ?? "",
                                     })
                                   }
                                 >
@@ -947,32 +1030,65 @@ function MaintenanceTab() {
                 )}
               </div>
             )}
+            {activeQualitySection && (total > PAGE_SIZE || offset > 0) && (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <Button
+                  size="sm"
+                  onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+                  disabled={offset === 0}
+                >
+                  이전
+                </Button>
+                <span>
+                  {Math.min(total, offset + 1)}–{Math.min(total, offset + PAGE_SIZE)} / {total}
+                </span>
+                <Button
+                  size="sm"
+                  onClick={() => setOffset(offset + PAGE_SIZE)}
+                  disabled={offset + PAGE_SIZE >= total}
+                >
+                  다음
+                </Button>
+              </div>
+            )}
           </>
         ) : (
           <Skeleton className="h-20" />
         )}
       </Card>
 
+      <ConfirmDialog
+        open={merge !== null}
+        onOpenChange={(open) => !open && !mergeVendorMutation.isPending && setMerge(null)}
+        title="구매처를 병합할까요?"
+        description={`‘${merge?.source ?? ""}’의 모든 구매를 ‘${merge?.target ?? ""}’로 옮깁니다. 기존 구매처는 목록에서 사라지며 자동으로 되돌릴 수 없습니다.`}
+        confirmLabel="병합 실행"
+        loading={mergeVendorMutation.isPending}
+        onConfirm={() => {
+          if (merge && !mergeVendorMutation.isPending) mergeVendorMutation.mutate(merge);
+        }}
+      />
       <Card className="space-y-3 p-4">
         <div>
           <h2 className="font-display text-base font-bold">컬렉션 전체 내보내기</h2>
           <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            보유 제품·구매·병·시음·위시리스트 전체 데이터를 JSON 또는 엑셀 호환 CSV로 백업합니다.
+            JSON에는 활성 기록과 첨부 정보가 포함됩니다. CSV는 구매 요약입니다. 이미지 원본과 암호화
+            키는 별도 백업이 필요합니다.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <a
             href={api.exportCollectionUrl("json")}
             download
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] px-3.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] px-3.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)]"
           >
             <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
-            전체 JSON 백업
+            활성 기록 JSON 내보내기
           </a>
           <a
             href={api.exportCollectionUrl("csv")}
             download
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] px-3.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)]"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] px-3.5 text-xs font-medium text-[var(--ink)] hover:border-[var(--accent)]"
           >
             <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
             엑셀 호환 CSV 내보내기
@@ -982,11 +1098,17 @@ function MaintenanceTab() {
 
       <Card className="space-y-3 p-4">
         <h2 className="font-display text-base font-bold">최근 30일 삭제 시음 휴지통</h2>
-        {(deletedTastingsQuery.data?.length ?? 0) === 0 ? (
+        {deletedTastingsQuery.isError ? (
+          <QueryErrorState
+            title="휴지통 조회 실패"
+            error={deletedTastingsQuery.error}
+            onRetry={() => void deletedTastingsQuery.refetch()}
+          />
+        ) : deleted.length === 0 ? (
           <p className="text-xs text-[var(--ink-muted)]">복구 가능한 삭제 시음 기록이 없습니다.</p>
         ) : (
           <div className="space-y-2">
-            {deletedTastingsQuery.data?.map((t) => (
+            {deleted.map((t) => (
               <div
                 key={t.id}
                 className="flex items-center justify-between rounded-xl bg-[var(--surface-raised)] px-3 py-2 text-xs"
@@ -994,11 +1116,14 @@ function MaintenanceTab() {
                 <span>
                   <strong>{t.product_name}</strong> ({t.tasted_on})
                 </span>
+                <Button size="sm" variant="ghost" onClick={() => setHistoryId(t.id)}>
+                  변경 이력
+                </Button>
                 <Button
                   size="sm"
                   variant="secondary"
                   loading={restoreMutation.isPending}
-                  onClick={() => restoreMutation.mutate(t.id)}
+                  onClick={() => restoreMutation.mutate(t)}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   복구
@@ -1006,6 +1131,12 @@ function MaintenanceTab() {
               </div>
             ))}
           </div>
+        )}
+        {deletedTastingsQuery.hasNextPage && (
+          <Button onClick={() => void deletedTastingsQuery.fetchNextPage()}>휴지통 더 보기</Button>
+        )}
+        {historyId && (
+          <HistoryModal kind="tastings" id={historyId} onClose={() => setHistoryId(null)} />
         )}
       </Card>
 
@@ -1018,26 +1149,37 @@ function MaintenanceTab() {
             <input
               type="file"
               accept=".csv,text/csv"
+              disabled={importMutation.isPending}
               className="hidden"
               onChange={(e) => {
-                setCsvFile(e.target.files?.[0] ?? null);
+                const file = e.target.files?.[0] ?? null;
+                selectedFile.current = file;
+                setCsvFile(file);
                 setCsvPreview(null);
+                analyzeMutation.reset();
+                importMutation.reset();
+                e.target.value = "";
               }}
             />
           </label>
           <Button
             size="sm"
             variant="secondary"
-            disabled={!csvFile}
+            disabled={!csvFile || importMutation.isPending}
             loading={analyzeMutation.isPending}
-            onClick={() => analyzeMutation.mutate()}
+            onClick={() => {
+              if (csvFile) {
+                setCsvPreview(null);
+                analyzeMutation.mutate(csvFile);
+              }
+            }}
           >
             미리보기 분석
           </Button>
           <Button
             size="sm"
             variant="primary"
-            disabled={!csvFile}
+            disabled={!csvFile || !csvPreview?.file_sha256 || analyzeMutation.isPending}
             loading={importMutation.isPending}
             onClick={() => importMutation.mutate()}
           >
@@ -1056,6 +1198,29 @@ function MaintenanceTab() {
                 적재 실패 예상 행: {csvPreview.review.failing_rows?.join(", ")}
               </p>
             )}
+            {csvPreview.review.failures?.map(([line, reason]) => (
+              <p key={line}>
+                {line}행 · {reason}
+              </p>
+            ))}
+            <p>
+              빈 행 {csvPreview.block.skipped_blank_lines?.length ?? 0}개 · 통계 등 제외{" "}
+              {csvPreview.block.excluded_line_count ?? 0}행 · 병합 예정{" "}
+              {csvPreview.review.merge_group_count}그룹
+            </p>
+          </div>
+        )}
+        {result && (
+          <div className="space-y-1.5 text-sm" aria-live="polite">
+            <p>
+              신규 구매 {result.purchases_created}건 · 중복 제외 {result.purchases_skipped ?? 0}건 ·
+              실패 {result.failed_rows?.length ?? 0}행
+            </p>
+            {result.failed_rows?.map(([line, reason]) => (
+              <p key={line} className="text-[var(--danger)]">
+                {line}행 · {reason}
+              </p>
+            ))}
           </div>
         )}
       </Card>

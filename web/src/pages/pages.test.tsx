@@ -760,9 +760,20 @@ describe("v2 Pages", () => {
       duplicate_vendors: [],
     });
     vi.mocked(api.listDeletedTastings).mockResolvedValue([
-      { id: "dt1", product_name: "맥캘란 12년", tasted_on: "2026-10-01" },
+      {
+        id: "dt1",
+        updated_at: "2026-10-02T00:00:00Z",
+        product_name: "맥캘란 12년",
+        tasted_on: "2026-10-01",
+      },
     ] as never);
     vi.mocked(api.restoreTasting).mockResolvedValue({ id: "dt1" } as never);
+    vi.mocked(api.analyzeLegacyCsv).mockResolvedValueOnce({
+      block: {},
+      totals: { products: 3, purchases: 4, bottles: 5, source_rows: 6 },
+      review: { merge_group_count: 0 },
+      file_sha256: "a".repeat(64),
+    } as never);
     vi.mocked(api.commitLegacyCsv).mockResolvedValue({
       products_created: 3,
       purchases_created: 4,
@@ -859,13 +870,19 @@ describe("v2 Pages", () => {
     );
     expect(await screen.findByText("데이터 품질 점검 · 빠른 정리")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /복구/ }));
-    await waitFor(() => expect(api.restoreTasting).toHaveBeenCalledWith("dt1"));
+    await waitFor(() =>
+      expect(api.restoreTasting).toHaveBeenCalledWith("dt1", "2026-10-02T00:00:00Z"),
+    );
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const csv = new File(["col1,col2\na,b"], "legacy.csv", { type: "text/csv" });
     fireEvent.change(fileInput, { target: { files: [csv] } });
-    fireEvent.click(screen.getByRole("button", { name: "가져오기 실행" }));
-    await waitFor(() => expect(api.commitLegacyCsv).toHaveBeenCalled());
+    const commit = screen.getByRole("button", { name: "가져오기 실행" });
+    expect(commit).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "미리보기 분석" }));
+    await waitFor(() => expect(commit).toBeEnabled());
+    fireEvent.click(commit);
+    await waitFor(() => expect(api.commitLegacyCsv).toHaveBeenCalledWith(csv, "a".repeat(64)));
   });
 
   it("handles empty states, not-found states, calendar day filter, and error branches across pages", async () => {
@@ -1489,6 +1506,11 @@ describe("v2 Pages", () => {
     expect(await screen.findByText("미분류 술")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /중복 구매처 후보/ }));
     fireEvent.click(await screen.findByRole("button", { name: /보틀샵 강남 병합/ }));
+    expect(api.mergeVendor).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "취소" }));
+    expect(api.mergeVendor).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: /보틀샵 강남 병합/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "병합 실행" }));
     await waitFor(() => expect(api.mergeVendor).toHaveBeenCalledWith("v2", "v1"));
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
