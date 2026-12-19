@@ -34,7 +34,7 @@ def record(result: str) -> None:
             for name in ("completed_at", "verified_at", "restored_at"):
                 if isinstance(old, dict) and isinstance(old.get(name), str):
                     previous[name] = datetime.fromisoformat(old[name]).isoformat()
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             previous.clear()
     now = datetime.now(UTC).isoformat()
     if result == "success":
@@ -70,7 +70,7 @@ def notify_failure(reason: str) -> None:
                 raise ValueError
         finally:
             conn.close()
-    except ValueError, OSError, http.client.HTTPException:
+    except (ValueError, OSError, http.client.HTTPException):
         print("[backup-auto] webhook failed", file=sys.stderr)
 
 

@@ -66,6 +66,11 @@ def require_space(path: Path, required: int, reserve: int = RESERVE_BYTES) -> No
         raise RecoveryError("복구 작업용 여유 공간이 부족합니다")
 
 
+def database_name() -> str:
+    """수동 백업과 야간 백업이 같은 Compose DB를 가리키도록 한다."""
+    return os.environ.get("SOOLJANG_DB_NAME", os.environ.get("POSTGRES_DB", "sooljang"))
+
+
 def key_from_environment() -> Fernet | MultiFernet:
     try:
         primary = os.environ["SOOLJANG_SECRET_KEY"].strip()
@@ -590,7 +595,10 @@ def main() -> int:
     group.add_argument("--verify", type=Path)
     group.add_argument("--restore", type=Path)
     parser.add_argument("--local", action="store_true")
-    parser.add_argument("--database", default=os.environ.get("SOOLJANG_DB_NAME", "sooljang"))
+    parser.add_argument(
+        "--database",
+        default=database_name(),
+    )
     parser.add_argument("--target-db")
     parser.add_argument("--uploads", type=Path)
     parser.add_argument("--writes-stopped", action="store_true")

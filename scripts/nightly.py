@@ -225,7 +225,7 @@ def main() -> int:
             or directory in (Path("/"), Path.home())
         ):
             raise RecoveryError("백업 보관 설정을 확인하세요")
-        db = Database(os.environ.get("SOOLJANG_DB_NAME", os.environ.get("POSTGRES_DB", "sooljang")))
+        db = Database(recovery.database_name())
         with recovery.backup_lock(directory):
             final = snapshot(db, directory)
             backup_status.record("success")

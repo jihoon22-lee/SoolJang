@@ -22,6 +22,16 @@ sys.modules[spec.name] = recovery
 spec.loader.exec_module(recovery)
 
 
+def test_manual_and_nightly_backups_follow_compose_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SOOLJANG_DB_NAME", raising=False)
+    monkeypatch.delenv("POSTGRES_DB", raising=False)
+    assert recovery.database_name() == "sooljang"
+    monkeypatch.setenv("POSTGRES_DB", "custom_compose")
+    assert recovery.database_name() == "custom_compose"
+    monkeypatch.setenv("SOOLJANG_DB_NAME", "explicit_override")
+    assert recovery.database_name() == "explicit_override"
+
+
 class FakeDatabase(recovery.Database):
     def __init__(self, name: str = "source") -> None:
         super().__init__(name, local=True)

@@ -54,6 +54,10 @@ target-version = "py314"
 line-length = 100
 src = ["src", "tests"]
 
+[tool.ruff.per-file-target-version]
+# OnFailure는 앱 가상환경이 없는 경우에도 호스트 Python으로 실행한다.
+"scripts/backup_status.py" = "py311"
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
