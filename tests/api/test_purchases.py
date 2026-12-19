@@ -179,6 +179,36 @@ def test_same_product_records_multiple_purchases(api_client: TestClient, prefix:
     assert totals == {"200000.00", "128000.00"}
 
 
+def test_equal_purchase_dates_and_import_times_do_not_repeat_or_skip_rows_across_pages(
+    api_client: TestClient, prefix: str
+) -> None:
+    from sqlalchemy import text
+
+    from sooljang.infrastructure.database.session import get_session_factory
+
+    _, sku_id = _product_with_sku(api_client, prefix)
+    url = f"{prefix}/purchases"
+    payload = {"sku_id": sku_id, "quantity": 1, "purchased_on": "2026-06-15"}
+    ids = [_post(api_client, url, payload)["id"] for _ in range(7)]
+
+    async def same_import_time() -> None:
+        async with get_session_factory().begin() as session:
+            await session.execute(
+                text("UPDATE purchase SET created_at = now() WHERE sku_id = :sku"),
+                {"sku": sku_id},
+            )
+
+    assert api_client.portal is not None
+    api_client.portal.call(same_import_time)
+    for size in (2, 3):
+        collected = []
+        for offset in range(0, len(ids), size):
+            page = api_client.get(url, params={"offset": offset, "limit": size})
+            assert page.status_code == 200
+            collected.extend(row["id"] for row in page.json())
+        assert collected == sorted(ids, reverse=True)
+
+
 def test_bottles_are_created_per_quantity(api_client: TestClient, prefix: str) -> None:
     _, sku_id = _product_with_sku(api_client, prefix)
     purchase = _post(api_client, f"{prefix}/purchases", {"sku_id": sku_id, "quantity": 3})
