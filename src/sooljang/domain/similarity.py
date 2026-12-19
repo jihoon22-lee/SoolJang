@@ -1,10 +1,9 @@
-"""순수 도메인 취향 유사도 계산 (5축 감각 코사인 유사도 + 향미 태그 Jaccard + 주종 보너스)."""
+"""순수 도메인 취향 유사도 계산 (5축 감각 거리 + 향미 태그 Jaccard + 주종 보너스)."""
 
 from __future__ import annotations
 
-import math
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from sooljang.domain.flavor_taxonomy import SENSORY_AXES
@@ -21,6 +20,7 @@ class ProductTasteVector:
     flavor_tags: frozenset[str]
     in_stock_count: int
     effective_rating: float | None = None
+    sample_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,16 +33,14 @@ class SimilarProductMatch:
     effective_rating: float | None = None
 
 
-def _cosine_similarity(a: Mapping[str, float], b: Mapping[str, float]) -> float:
+def sensory_similarity(a: Mapping[str, float], b: Mapping[str, float]) -> float:
+    """한 축에서도 강도 차이를 보존한다. 공통 축이 적으면 근거 가중치를 낮춘다."""
     common = [k for k in _AXIS_KEYS if k in a and k in b]
     if not common:
         return 0.0
-    dot = sum(a[k] * b[k] for k in common)
-    mag_a = math.sqrt(sum(a[k] * a[k] for k in common))
-    mag_b = math.sqrt(sum(b[k] * b[k] for k in common))
-    if mag_a <= 0 or mag_b <= 0:
-        return 0.0
-    return dot / (mag_a * mag_b)
+    distance = sum(abs(a[k] - b[k]) for k in common) / (4 * len(common))
+    weight = 0.5 if len(common) == 1 else 0.75 + 0.05 * len(common)
+    return max(0.0, 1 - distance) * weight
 
 
 def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
@@ -54,7 +52,7 @@ def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
 
 def rank_similar_products(
     target: ProductTasteVector,
-    candidates: Sequence[ProductTasteVector],
+    candidates: Iterable[ProductTasteVector],
     *,
     limit: int = 5,
 ) -> list[SimilarProductMatch]:
@@ -63,14 +61,20 @@ def rank_similar_products(
     for cand in candidates:
         if cand.product_id == target.product_id:
             continue
-        sensory_sim = _cosine_similarity(target.sensory, cand.sensory)
+        sensory_sim = sensory_similarity(target.sensory, cand.sensory)
         flavor_sim = _jaccard(target.flavor_tags, cand.flavor_tags)
         same_cat = (
             1.0
             if target.category_id is not None and cand.category_id == target.category_id
             else 0.0
         )
-        score = round(0.55 * sensory_sim + 0.35 * flavor_sim + 0.10 * same_cat, 4)
+        # 동일한 데이터일 때 단 한 번의 관측이 여러 관측과 같은 신뢰도를 받지 않는다.
+        evidence = min(
+            (n for n in (target.sample_count, cand.sample_count) if n is not None),
+            default=3,
+        )
+        weight = 0.8 + 0.2 * min(evidence / 3, 1.0)
+        score = round((0.55 * sensory_sim + 0.35 * flavor_sim) * weight + 0.10 * same_cat, 4)
         if score <= 0.05:
             continue
         shared = tuple(sorted(target.flavor_tags & cand.flavor_tags)[:5])

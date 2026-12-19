@@ -3,6 +3,7 @@
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
 from typing import TypedDict
@@ -51,25 +52,32 @@ def _liters_to_ml(liters: str) -> str:
     return f"{integer}.{rest}" if rest else integer
 
 
-def _alias_pattern(alias: str) -> re.Pattern[str]:
-    needle = r"\s*".join(re.escape(part) for part in normalize_search_text(alias).split())
-    return re.compile(r"(?<![a-z가-힣])" + needle + r"(?![a-z가-힣])")
-
-
-# Compile the immutable dictionary once, not for every product/keystroke.
-_ALIAS_RULES = tuple(
-    (_alias_pattern(alias), normalize_search_text(entry["canonical"]))
-    for entry in ALIASES
-    for alias in sorted(entry["aliases"], key=len, reverse=True)
+# 긴 이름부터 한 번에 치환한다. 같은 브랜드를 매 제품마다 수백 번 스캔하지 않는다.
+_CANONICAL_ALIASES = tuple(
+    (normalize_search_text(entry["canonical"]), tuple(entry["aliases"])) for entry in ALIASES
 )
+_ALIAS_BY_KEY = {
+    normalize_search_text(alias).replace(" ", ""): canonical
+    for canonical, aliases in _CANONICAL_ALIASES
+    for alias in aliases
+}
+_PATTERNS = sorted(
+    {
+        r"\s*".join(re.escape(token) for token in normalize_search_text(alias).split())
+        for _, aliases in _CANONICAL_ALIASES
+        for alias in aliases
+    },
+    key=lambda pattern: (-len(pattern), pattern),
+)
+_ALIAS_PATTERN = re.compile(r"(?<![a-z가-힣])(?:" + "|".join(_PATTERNS) + r")(?![a-z가-힣])")
+_CHOSUNG_DIGIT = re.compile(r"(?<=[ㄱ-ㅎ])(?=\d)|(?<=\d)(?=[ㄱ-ㅎ])")
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=32768)
 def _canonical(value: str) -> str:
-    value = normalize_search_text(value)
-    for pattern, canonical in _ALIAS_RULES:
-        value = pattern.sub(canonical, value)
-    return value
+    return _ALIAS_PATTERN.sub(
+        lambda match: _ALIAS_BY_KEY[match[0].replace(" ", "")], normalize_search_text(value)
+    )
 
 
 def _chosung(value: str) -> str:
@@ -82,14 +90,13 @@ def _is_chosung_token(token: str) -> bool:
     return bool(token) and all(c in _CHOSUNG for c in token)
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=16384)
 def _chosung_candidates(name: str) -> tuple[str, ...]:
     values = [name]
     canonical = _canonical(name)
-    for entry in ALIASES:
-        key = normalize_search_text(str(entry["canonical"]))
+    for key, aliases in _CANONICAL_ALIASES:
         if key in canonical:
-            values.extend(canonical.replace(key, str(alias)) for alias in entry["aliases"])
+            values.extend(canonical.replace(key, alias) for alias in aliases)
     return tuple(_chosung(v).replace(" ", "") for v in values)
 
 
@@ -125,49 +132,83 @@ def _alias_prefix_completions(query: str) -> tuple[str, ...]:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _SearchText:
+    text: str
+    compact: str
+    numbers: frozenset[str]
+    decimals: frozenset[str]
+
+
+@lru_cache(maxsize=32768)
+def _prepared(value: str) -> _SearchText:
+    text = _canonical(value)
+    return _SearchText(
+        text,
+        text.replace(" ", ""),
+        frozenset(re.findall(r"\d+", text)),
+        frozenset(re.findall(r"\d+(?:\.\d+)?", value)),
+    )
+
+
+@lru_cache(maxsize=512)
+def _query_parts(query: str) -> tuple[tuple[str, ...], str]:
+    parts = _CHOSUNG_DIGIT.sub(" ", query).split()
+    initials = tuple(tok for tok in parts if _is_chosung_token(tok))
+    return initials, " ".join(tok for tok in parts if not _is_chosung_token(tok))
+
+
 def matches_query(name: str, query: str) -> bool:
-    """별칭·초성·토큰 순서 무관 검색을 지원하되 숫자와 판본 토큰을 버리지 않는다."""
+    """제품명·별칭·초성에 일치하면서 숫자와 판본 토큰을 모두 보존한다."""
     if not query.strip():
         return True
-    if _matches_exactly(name, query):
-        return True
-    return any(_matches_exactly(name, completed) for completed in _alias_prefix_completions(query))
+    return _matches_exactly(name, query) or any(
+        _matches_exactly(name, completed) for completed in _alias_prefix_completions(query)
+    )
 
 
 def _matches_exactly(name: str, query: str) -> bool:
-    stripped = query.strip()
-    if _is_chosung_token(stripped):
-        return any(stripped in cand for cand in _chosung_candidates(name))
-
-    raw_tokens = stripped.split()
-    chosung_tokens = [tok for tok in raw_tokens if _is_chosung_token(tok)]
-    if chosung_tokens:
+    initials, rest = _query_parts(query)
+    if initials:
         cands = _chosung_candidates(name)
-        if not all(any(tok in cand for cand in cands) for tok in chosung_tokens):
+        if not all(any(tok in cand for cand in cands) for tok in initials):
             return False
-        rest = " ".join(tok for tok in raw_tokens if not _is_chosung_token(tok))
-        return not rest or _matches_exactly(name, rest)
-
-    haystack, needle = _canonical(name), _canonical(query)
-    # 질의의 숫자는 정규화한 이름의 숫자와 통째로 맞아야 한다. 이름 원문의 소수("… 0.7L"의 "0.7")도
-    # 인정하되 소수 전체로만 본다 — "0"·"7" 조각으로 나누면 "7"이 700ml에 걸린다.
-    haystack_numbers = set(re.findall(r"\d+", haystack))
-    raw_numbers = set(re.findall(r"\d+(?:\.\d+)?", name.lower())) | haystack_numbers
+        if not rest:
+            return True
+    needle = _prepared(rest)
+    haystack = _prepared(name)
+    # 숫자는 분절된 부분 문자열로 검색하지 않는다. 원문 소수는 소수 전체도 허용한다.
     if not (
-        set(re.findall(r"\d+", needle)) <= haystack_numbers
-        # 정규화는 "0.7"을 "0 7"로 나누므로 소수는 질의 원문에서 읽는다.
-        or set(re.findall(r"\d+(?:\.\d+)?", query.lower())) <= raw_numbers
+        needle.numbers <= haystack.numbers
+        or needle.decimals <= (haystack.decimals | haystack.numbers)
     ):
         return False
-    if stripped.lower() in name.lower():
+    if rest.lower() in name.lower():
         return True
-    compact_haystack = haystack.replace(" ", "")
-    if needle.replace(" ", "") in compact_haystack:
+    if not needle.compact:
+        return False
+    if needle.compact in haystack.compact:
         return True
-    needle_tokens = needle.split()
-    if len(needle_tokens) > 1:
-        return all(tok in compact_haystack for tok in needle_tokens)
-    return False
+    tokens = needle.text.split()
+    return len(tokens) > 1 and all(token in haystack.compact for token in tokens)
+
+
+def search_rank(name: str, aliases: tuple[str, ...], query: str) -> int | None:
+    """정확한 제품명, 접두사, 별칭, 부분 일치 순으로 후보를 정렬할 때 쓴다."""
+    needle = query.strip().casefold()
+    text = name.casefold()
+    if text == needle:
+        return 0
+    direct = matches_query(name, query)
+    if direct and text.startswith(needle):
+        return 1
+    if any(alias.casefold() == needle for alias in aliases):
+        return 2
+    if direct and _prepared(name).compact.startswith(_prepared(query).compact):
+        return 2
+    if any(matches_query(alias, query) for alias in aliases):
+        return 3
+    return 4 if direct else None
 
 
 def expand_search_queries(query: str) -> list[str]:

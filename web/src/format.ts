@@ -1,3 +1,4 @@
+import flavorGroups from "../../src/sooljang/domain/flavor_groups.json";
 /**
  * 값 표시 형식 (v2.0).
  *
@@ -122,25 +123,8 @@ export type CategoryAccentKey = "whisky" | "wine" | "sake" | "beer" | "tradition
 
 export function categoryAccentOf(path: string[] | null | undefined): CategoryAccentKey {
   const joined = (path ?? []).join(" ").toLowerCase();
-  if (joined.includes("위스키") || joined.includes("whisky") || joined.includes("버번")) {
-    return "whisky";
-  }
-  if (joined.includes("와인") || joined.includes("wine") || joined.includes("샴페인")) {
-    return "wine";
-  }
-  if (joined.includes("사케") || joined.includes("청주") || joined.includes("sake")) {
-    return "sake";
-  }
-  if (joined.includes("맥주") || joined.includes("beer") || joined.includes("에일")) {
-    return "beer";
-  }
-  if (
-    joined.includes("전통주") ||
-    joined.includes("막걸리") ||
-    joined.includes("소주") ||
-    joined.includes("탁주")
-  ) {
-    return "traditional";
+  for (const [group, labels] of Object.entries(flavorGroups)) {
+    if (labels.some((label) => joined.includes(label))) return group as CategoryAccentKey;
   }
   return "spirits";
 }

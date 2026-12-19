@@ -104,3 +104,11 @@ def test_korean_alias_prefix_finds_latin_product_like_web(
     name: str, query: str, match: bool
 ) -> None:
     assert matches_query(name, query) is match
+
+
+@pytest.mark.parametrize("q", ["ㄱㄹㅇㄹㅋ12", "ㄱㄹㅇㄹㅋ 12", "12ㄱㄹㅇㄹㅋ", "ㄱㄹㅇㄹㅋ12년"])
+def test_consonants_and_attached_age_keep_whole_numbers(q: str) -> None:
+    assert matches_query("GlenAllachie 12 700ml", q)
+    assert not matches_query("GlenAllachie 120 700ml", q)
+    assert not matches_query("GlenAllachie 18 700ml", q)
+    assert not matches_query("Glenlivet 12 700ml", q)

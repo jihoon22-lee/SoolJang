@@ -162,3 +162,20 @@ const ALIAS_PREFIX_PARITY: [string, string, boolean][] = [
 it.each(ALIAS_PREFIX_PARITY)("한글 별칭 앞부분: %s / %s → %s", (name, query, match) => {
   expect(matchesQuery(name, query)).toBe(match);
 });
+
+it.each([
+  "ㄱㄹㅇㄹㅋ12",
+  "ㄱㄹㅇㄹㅋ 12",
+  "12ㄱㄹㅇㄹㅋ",
+  "ㄱㄹㅇㄹㅋ12년",
+])("숫자가 붙은 초성 %s의 판본을 지킨다", (query) => {
+  expect(matchesQuery("GlenAllachie 12 700ml", query)).toBe(true);
+  expect(matchesQuery("GlenAllachie 120 700ml", query)).toBe(false);
+  expect(matchesQuery("GlenAllachie 18 700ml", query)).toBe(false);
+});
+it("한자, 가나 이름과 Unicode 호환 표기를 구별한다", () => {
+  expect(normalizeNameForMatching("  白州 １２年  ")).toBe("白州 12年");
+  expect(normalizeNameForMatching("山崎")).not.toBe(normalizeNameForMatching("白州"));
+  expect(normalizeNameForMatching("ガ")).not.toBe(normalizeNameForMatching("カ"));
+  expect(normalizeNameForMatching("—!")).toBe("");
+});
