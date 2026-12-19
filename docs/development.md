@@ -122,6 +122,10 @@ SOOLJANG_BENCHMARK_REPORT_DIR="$reports/api" SOOLJANG_BENCHMARK_SAMPLES=70 \
   uv run --frozen pytest --no-cov tests/performance/test_collection_latency.py
 ```
 
+웹 검사에서 `SOOLJANG_TEST_REPORT_DIR`를 별도 절대 경로로 설정하면 해당 디렉터리에
+`vitest.json`, `coverage/coverage-summary.json`, `coverage/lcov.info`를 기록한다.
+테스트 과정에서 이 `coverage` 하위 디렉터리를 새로 만들 수 있으므로 생성물 전용 경로를 사용한다.
+
 복원 시험은 이 기기에 설치된 PostgreSQL 도구로 별도 인스턴스를 만든다.
 `SOOLJANG_PG_BIN`에 해당 버전의 실행 파일 디렉터리를 지정할 수 있다. 벤치마크는
 429종·1,078병과 4,290종·10,780병에서 각 API를 두 번 예열하고 동일 순서로 섞어 호출한다.
