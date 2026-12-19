@@ -231,18 +231,25 @@ gh run watch <run id> --repo jihoon22-lee/SoolJang --exit-status
 ### 4.4 이미지 준비와 쓰기 중지
 
 릴리스 CI와 마일스톤 수용이 끝난 정확한 버전 태그/이미지 digest를 사용한다. 현재 컨테이너
-ID·이미지 digest·앱/스키마 버전을 비밀 없이 기록하고 이전 이미지는 유지한다. `.env`의
-`SOOLJANG_VERSION`을 목표 버전으로 맞춘 뒤 **api/web만** pull한다. 이 단계는 실행 중인
-컨테이너나 DB를 바꾸지 않는다. GHCR 인증 실패일 때만 Docker 자격증명을 갱신한다.
+ID·이미지 digest·앱/스키마 버전을 비밀 없이 기록하고 이전 이미지는 유지한다. 교체 전
+실행 중인 API와 배포 프로세스에 필요한 설정이 일치하는지 값 출력 없이 확인한다.
+비대화형 셸에서는 일부 제공자 키가 누락될 수 있다. 기존 컨테이너에만 있는 항목은 승인된
+비밀 공급 경로를 확인하거나 배포 프로세스 메모리에서만 전달한다. 키를 인자나 임시 파일에
+쓰지 않는다. `docker compose config`의 전체 출력과 환경 덤프를 로그에 남기지 않는다.
+
+아래 예시의 `2.0.3`은 배포할 태그의 버전으로 바꾼다.
+준비 중에는 `SOOLJANG_VERSION`을 해당 명령의 환경에만 지정해 **api/web만** pull한다.
+현재 실행 중인 버전은 유지하고, DB 이전과 데이터 대조가 통과한 뒤 `.env`의 버전 한 줄만
+교체한다. 기존 권한 0600을 유지한다. GHCR 인증 실패일 때만 Docker 자격증명을 갱신한다.
 
 ```bash
 # GHCR 인증이 실제 실패했을 때만 실행한다.
-gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
-/usr/bin/sg docker -c "docker compose pull api web"
+# gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
+SOOLJANG_VERSION=2.0.3 /usr/bin/sg docker -c "docker compose pull api web"
 ```
 
 v2.0.3에서는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755로 준비한다. 새 API 이미지의
-`docker compose run --rm --no-deps -T api python -m scripts.check_product_identities`를
+`SOOLJANG_VERSION=2.0.3 docker compose run --rm --no-deps -T api python -m scripts.check_product_identities`를
 실행해 대상 DB를 읽기 전용으로 확인한다. 무효 또는 충돌이 있으면 사용자 기록을 자동 병합하지
 않고 이전을 멈춘다. 시스템 백업과 수동 백업은 잠금 경로가 다르므로 동시에 실행하지 않는다.
 전환 창에는 `docker compose stop web api`로 웹 진입도 닫고 §3의 쓰기 중지 백업을 만든다. 복구 키·완료 묶음·
@@ -253,11 +260,21 @@ v2.0.3에서는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755�
 
 ```bash
 # 새 이미지의 migration만 일회성 실행. 기존 API는 정지 상태이며 DB는 교체하지 않는다.
-/usr/bin/sg docker -c "docker compose run --rm --no-deps api alembic upgrade head"
-# 기존 테이블·첨부·스키마 대조가 끝난 후 새 API를 시작하고 readiness를 기다린다.
-/usr/bin/sg docker -c "docker compose up -d --no-deps --wait --wait-timeout 120 api"
+SOOLJANG_VERSION=2.0.3 /usr/bin/sg docker -c "docker compose run --rm --no-deps --pull never api alembic upgrade head"
+```
+
+이전이 성공하고 기존 테이블·첨부·스키마 대조까지 통과한 뒤 `.env`의 버전을 교체한다.
+미리 검증한 이미지만 사용해 API를 시작한다.
+
+```bash
+/usr/bin/sg docker -c "docker compose up -d --no-deps --no-build --pull never --wait --wait-timeout 120 api"
 curl --fail http://127.0.0.1:8000/api/v1/health/ready
-/usr/bin/sg docker -c "docker compose up -d --no-deps --wait --wait-timeout 120 web"
+```
+
+응답의 버전과 지원·실제 리비전이 모두 목표와 일치한 경우에만 웹을 시작한다.
+
+```bash
+/usr/bin/sg docker -c "docker compose up -d --no-deps --no-build --pull never --wait --wait-timeout 120 web"
 ```
 
 웹 nginx는 Docker DNS로 API 주소를 다시 조회한다. 웹을 열기 전에 로컬 API 준비 상태와
@@ -344,8 +361,11 @@ docker compose ps
 
 ### 4.8 현재 배포 기준
 
-v2.0.3 전환 직전 기준은 v2.0.2, 커밋 `d574323`, 스키마 `0023_v2_0_2_indexes`다.
-[직전 릴리스의 이미지와 확인 항목](../workthrough/2026-12-15-v2-0-2.md)을 참고한다.
+2026-12-19 23:24 KST 운영 기준은 v2.0.3(`c25fad9`), 스키마
+`0025_recommendation_feedback`이다. [배포 기록](../workthrough/2026-12-19-v2-0-3-deployment.md)에
+이미지 digest와 복원·검증 범위를 남겼다. 새 스키마로 만든 야간 묶음과 쓰기 중지 상태에서
+만든 전환 전 묶음을 구분한다. v2.0.2 이미지와 0023 백업을 함께 보존한다.
+전환 후 기록을 보존할 방법 없이 이전 백업으로 덮어쓰지 않는다.
 
 ## 5. 접속(Tailscale HTTPS)
 
