@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import os
 import stat
 import tempfile
@@ -39,17 +40,15 @@ class _SupportsChunkedRead(Protocol):
 
 async def read_upload_within_limit(file: _SupportsChunkedRead, *, max_bytes: int) -> bytes:
     """업로드를 상한까지만 스트리밍으로 읽는다."""
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = await file.read(_READ_CHUNK_BYTES)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_bytes:
-            raise UploadTooLargeError(f"업로드가 상한({max_bytes:,} bytes)을 넘었습니다")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    with io.BytesIO() as buffer:
+        while (remaining := max_bytes - buffer.tell()) >= 0:
+            chunk = await file.read(min(_READ_CHUNK_BYTES, remaining + 1))
+            if not chunk:
+                return buffer.getvalue()
+            if len(chunk) > remaining:
+                break
+            buffer.write(chunk)
+    raise UploadTooLargeError(f"업로드가 상한({max_bytes:,} bytes)을 넘었습니다")
 
 
 def sniff_image_extension(data: bytes) -> str | None:
