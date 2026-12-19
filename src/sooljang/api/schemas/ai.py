@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -120,18 +120,25 @@ class SommelierResponseOut(BaseModel):
 
 
 class ProductLookupRequest(BaseModel):
+    volume_ml: int | None = Field(default=None, gt=0, le=100_000)
     query: str = Field(min_length=1, max_length=200)
     use_web_search: bool = True
     provider: ProviderKind | None = None
 
 
 class LookupSourceOut(BaseModel):
+    matched_price: bool = False
     title: str
     url: str
     domain: str
 
 
 class ProductLookupOut(BaseModel):
+    price_evidence: Literal["unavailable", "estimated", "matched"] = "unavailable"
+    searched_at: datetime | None = None
+    search_status: Literal["disabled", "unconfigured", "empty", "error", "partial", "ok"] = (
+        "disabled"
+    )
     provider: ProviderKind
     model: str
     query: str

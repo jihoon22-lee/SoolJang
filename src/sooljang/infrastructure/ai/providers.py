@@ -58,11 +58,6 @@ RECOMMENDED_MODELS: dict[ProviderKind, tuple[str, ...]] = {
 }
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
-_SECRET_TOKEN_RE = re.compile(
-    r"(?:sk-[A-Za-z0-9_\-]{8,}|AIza[A-Za-z0-9_\-]{12,}|Bearer\s+\S+)",
-    re.IGNORECASE,
-)
-
 _OPENAI_ALLOWED_PREFIXES = ("gpt-", "o1", "o3", "o4", "chatgpt-")
 _OPENAI_EXCLUDED_SUBSTRINGS = (
     "audio",
@@ -129,24 +124,11 @@ class AiResponse:
     model: str
 
 
-def _safe_error_detail(error: BaseException) -> str:
-    """프로바이더 예외에서 키·토큰을 제거한 짧은 오류 사유만 추출한다."""
-    raw = ""
-    body = getattr(error, "body", None)
-    if isinstance(body, dict):
-        nested = body.get("error")
-        if isinstance(nested, dict) and isinstance(nested.get("message"), str):
-            raw = nested["message"]
-        elif isinstance(body.get("message"), str):
-            raw = body["message"]
-    if not raw:
-        msg = getattr(error, "message", None)
-        if isinstance(msg, str):
-            raw = msg
-    if not raw:
-        raw = str(error)
-    sanitized = _SECRET_TOKEN_RE.sub("[redacted]", " ".join(raw.split())).strip()
-    return sanitized[:160]
+# SDK 오류 본문에는 요청, 자격증명과 개인 기록이 반사될 수 있다.
+# 클라이언트에는 제공자와 정규화한 숫자 상태 코드만 전달한다.
+def _status_code(error: BaseException) -> int:
+    raw = getattr(error, "status_code", None) or getattr(error, "code", None)
+    return raw if type(raw) is int and 400 <= raw < 600 else 502
 
 
 def extract_json_object(raw_text: str) -> dict[str, Any]:
@@ -221,14 +203,13 @@ async def _call_openai(
     except OpenAITimeoutError, TimeoutError:
         raise AiProviderError("OpenAI 응답 시간이 초과되었습니다", status_code=504) from None
     except OpenAIAPIError as error:
-        code = getattr(error, "status_code", 502) or 502
+        code = _status_code(error)
         if code in {401, 403}:
             raise AiProviderError("OpenAI API 키 인증에 실패했습니다", status_code=401) from None
         if code == 429:
             raise AiProviderError("OpenAI 요청 한도를 초과했습니다", status_code=429) from None
-        detail = _safe_error_detail(error)
-        suffix = f": {detail}" if detail else ""
-        raise AiProviderError(f"OpenAI 호출 오류 (HTTP {code}){suffix}", status_code=502) from None
+
+        raise AiProviderError(f"OpenAI 호출 오류 (HTTP {code})", status_code=502) from None
     finally:
         await client.close()
 
@@ -303,21 +284,13 @@ async def _call_gemini(
             raise
         if "timeout" in type(error).__name__.lower():
             raise AiProviderError("Gemini 응답 시간이 초과되었습니다", status_code=504) from None
-        code = getattr(error, "status_code", None) or getattr(error, "code", None)
-        status = int(code) if isinstance(code, int) else 502
-        detail = _safe_error_detail(error)
-        suffix = f": {detail}" if detail else ""
+        status = _status_code(error)
+
         if status in {401, 403}:
             raise AiProviderError("Gemini API 키 인증에 실패했습니다", status_code=401) from None
         if status == 429:
-            raise AiProviderError(
-                f"Gemini 요청 한도를 초과했습니다{suffix}", status_code=429
-            ) from None
-        if code is None and not isinstance(error, genai_errors.APIError):
-            raise AiProviderError(f"Gemini 호출 오류{suffix}", status_code=502) from None
-        raise AiProviderError(
-            f"Gemini 호출 오류 (HTTP {status}){suffix}", status_code=502
-        ) from None
+            raise AiProviderError("Gemini 요청 한도를 초과했습니다", status_code=429) from None
+        raise AiProviderError(f"Gemini 호출 오류 (HTTP {status})", status_code=502) from None
     finally:
         aclose = getattr(getattr(client, "aio", None), "aclose", None)
         if callable(aclose):
@@ -363,7 +336,7 @@ async def _call_claude(
             f"{provider_label} 응답 시간이 초과되었습니다", status_code=504
         ) from None
     except AnthropicAPIError as error:
-        code = getattr(error, "status_code", 502) or 502
+        code = _status_code(error)
         if code in {401, 403}:
             raise AiProviderError(
                 f"{provider_label} API 키 인증에 실패했습니다", status_code=401
@@ -372,10 +345,9 @@ async def _call_claude(
             raise AiProviderError(
                 f"{provider_label} 요청 한도를 초과했습니다", status_code=429
             ) from None
-        detail = _safe_error_detail(error)
-        suffix = f": {detail}" if detail else ""
+
         raise AiProviderError(
-            f"{provider_label} 호출 오류 (HTTP {code}){suffix}", status_code=502
+            f"{provider_label} 호출 오류 (HTTP {code})", status_code=502
         ) from None
     finally:
         await client.close()
@@ -393,7 +365,7 @@ def _merge_ordered_models(provider: ProviderKind, live_ids: Sequence[str]) -> li
     recommended = list(RECOMMENDED_MODELS.get(provider, ()))
     live_set = {m.strip() for m in live_ids if m and m.strip()}
     if not live_set:
-        return recommended
+        return []
     ordered: list[str] = [m for m in recommended if m in live_set]
     extras = sorted(live_set - set(ordered), reverse=True)
     return ordered + extras
@@ -428,15 +400,14 @@ async def list_provider_models(
                 "OpenAI 모델 목록 조회 시간이 초과되었습니다", status_code=504
             ) from None
         except OpenAIAPIError as error:
-            code = getattr(error, "status_code", 502) or 502
+            code = _status_code(error)
             if code in {401, 403}:
                 raise AiProviderError(
                     "OpenAI API 키 인증에 실패했습니다", status_code=401
                 ) from None
-            detail = _safe_error_detail(error)
-            suffix = f": {detail}" if detail else ""
+
             raise AiProviderError(
-                f"OpenAI 모델 목록 조회 실패 (HTTP {code}){suffix}", status_code=502
+                f"OpenAI 모델 목록 조회 실패 (HTTP {code})", status_code=502
             ) from None
         finally:
             await client.close()
@@ -458,15 +429,14 @@ async def list_provider_models(
                     raw_ids.append(mid)
             return _merge_ordered_models(provider, raw_ids)
         except genai_errors.APIError as error:
-            code = getattr(error, "code", 502) or 502
+            code = _status_code(error)
             if code in {401, 403}:
                 raise AiProviderError(
                     "Gemini API 키 인증에 실패했습니다", status_code=401
                 ) from None
-            detail = _safe_error_detail(error)
-            suffix = f": {detail}" if detail else ""
+
             raise AiProviderError(
-                f"Gemini 모델 목록 조회 실패 (HTTP {code}){suffix}", status_code=502
+                f"Gemini 모델 목록 조회 실패 (HTTP {code})", status_code=502
             ) from None
         except TimeoutError:
             raise AiProviderError(
@@ -493,15 +463,14 @@ async def list_provider_models(
                 f"{label} 모델 목록 조회 시간이 초과되었습니다", status_code=504
             ) from None
         except AnthropicAPIError as error:
-            code = getattr(error, "status_code", 502) or 502
+            code = _status_code(error)
             if code in {401, 403}:
                 raise AiProviderError(
                     f"{label} API 키 인증에 실패했습니다", status_code=401
                 ) from None
-            detail = _safe_error_detail(error)
-            suffix = f": {detail}" if detail else ""
+
             raise AiProviderError(
-                f"{label} 모델 목록 조회 실패 (HTTP {code}){suffix}", status_code=502
+                f"{label} 모델 목록 조회 실패 (HTTP {code})", status_code=502
             ) from None
         finally:
             await client.close()
@@ -582,4 +551,6 @@ async def ping_ai_provider(
         max_tokens=1024,
         timeout_seconds=30.0,
     )
+    if result.data.get("ok") is not True:
+        raise AiProviderError("AI 제공자의 연결 확인 응답이 올바르지 않습니다")
     return result.model
