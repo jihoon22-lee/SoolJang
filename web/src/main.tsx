@@ -7,13 +7,14 @@ import { App } from "@/App";
 import { clearLegacyCache, createQueryClient } from "@/api/queryClient";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ToastProvider } from "@/components/ui/Toast";
+import { setPendingUpdate } from "@/lib/swUpdate";
 import { ThemeProvider } from "@/lib/theme";
 import "@/styles/index.css";
 
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
-    window.dispatchEvent(new CustomEvent("sooljang:sw-update", { detail: updateSW }));
+    setPendingUpdate((reload) => updateSW(reload));
   },
 });
 

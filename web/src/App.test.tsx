@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
 import { ApiError, api, type ProductPage } from "@/api/client";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ToastProvider } from "@/components/ui/Toast";
+import { setPendingUpdate } from "@/lib/swUpdate";
 import { ThemeProvider } from "@/lib/theme";
 
 vi.mock("@/api/client", async (orig) => {
@@ -55,6 +56,33 @@ function wrap(ui: React.ReactNode, initialEntries = ["/"]) {
 describe("AuthGate, AppShell, CommandPalette & App", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    act(() => setPendingUpdate(null));
+  });
+
+  it("keeps a service worker update received before authentication until the user accepts", async () => {
+    vi.mocked(api.setupStatus).mockResolvedValue({ needs_setup: false });
+    vi.mocked(api.me).mockResolvedValueOnce(USER);
+    const update = vi.fn().mockResolvedValue(undefined);
+    setPendingUpdate(update);
+    wrap(
+      <AuthGate>
+        <AppShell
+          quickActions={{
+            openQuickPour: vi.fn(),
+            openQuickIntake: vi.fn(),
+            openSommelier: vi.fn(),
+            openBarcodeScan: vi.fn(),
+          }}
+        />
+      </AuthGate>,
+    );
+    const button = await screen.findByRole("button", { name: "지금 새로고침" });
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(update).toHaveBeenCalledExactlyOnceWith(true);
   });
 
   it("completes initial setup flow when needs_setup is true", async () => {
@@ -145,7 +173,7 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
 
     // PWA update available banner
     const applyUpdate = vi.fn().mockResolvedValue(undefined);
-    fireEvent(window, new CustomEvent("sooljang:sw-update", { detail: applyUpdate }));
+    act(() => setPendingUpdate(applyUpdate));
     expect(await screen.findByText(/새 버전이 준비되었습니다/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "지금 새로고침" }));
     expect(applyUpdate).toHaveBeenCalledWith(true);

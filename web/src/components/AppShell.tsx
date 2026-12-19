@@ -17,6 +17,7 @@ import {
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { cn } from "@/lib/cn";
+import { usePendingUpdate } from "@/lib/swUpdate";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "./AuthGate";
 
@@ -53,9 +54,7 @@ export function AppShell({
   const [offline, setOffline] = useState(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
-  const [swUpdater, setSwUpdater] = useState<((reloadPage?: boolean) => Promise<void>) | null>(
-    null,
-  );
+  const swUpdater = usePendingUpdate();
 
   useEffect(() => {
     const onCommand = (e: KeyboardEvent) => {
@@ -67,21 +66,13 @@ export function AppShell({
     };
     const goOff = () => setOffline(true);
     const goOn = () => setOffline(false);
-    const onSwUpdate = (ev: Event) => {
-      const detail = (ev as CustomEvent).detail;
-      if (typeof detail === "function") {
-        setSwUpdater(() => detail as (reloadPage?: boolean) => Promise<void>);
-      }
-    };
     window.addEventListener("keydown", onCommand);
     window.addEventListener("offline", goOff);
     window.addEventListener("online", goOn);
-    window.addEventListener("sooljang:sw-update", onSwUpdate);
     return () => {
       window.removeEventListener("keydown", onCommand);
       window.removeEventListener("offline", goOff);
       window.removeEventListener("online", goOn);
-      window.removeEventListener("sooljang:sw-update", onSwUpdate);
     };
   }, []);
 
@@ -225,7 +216,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => void swUpdater(true)}
-            className="rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+            className="min-h-11 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
           >
             지금 새로고침
           </button>
