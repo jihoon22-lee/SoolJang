@@ -172,7 +172,9 @@ jobs:
       - name: Test with branch coverage
         id: pytest
         continue-on-error: true
-        run: uv run --frozen pytest
+        run: |
+          uv run --frozen pytest --cov-report=json:.coverage.branches.json
+          uv run --frozen python scripts/check_branch_coverage.py .coverage.branches.json
 
       - name: Audit dependencies
         id: audit
@@ -199,7 +201,7 @@ jobs:
             echo "| ruff check | $RUFF |"
             echo "| ruff format | $FORMATTING |"
             echo "| ty check | $TY |"
-            echo "| pytest (branch coverage 85%) | $PYTEST |"
+            echo "| pytest (combined and branches 85%) | $PYTEST |"
             echo "| pip-audit | $AUDIT |"
           } >> "$GITHUB_STEP_SUMMARY"
           for outcome in "$RUFF" "$FORMATTING" "$TY" "$PYTEST" "$AUDIT"; do
@@ -322,7 +324,7 @@ jobs:
             echo "|---|---|"
             echo "| biome lint/format | $BIOME |"
             echo "| tsc --noEmit | $TSC |"
-            echo "| vitest (coverage 80%) | $VITEST |"
+            echo "| vitest (branches 85%, other 80%) | $VITEST |"
             echo "| build | $BUILD |"
             echo "| npm audit | $AUDIT |"
           } >> "$GITHUB_STEP_SUMMARY"

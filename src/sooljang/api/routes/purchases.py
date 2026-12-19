@@ -7,12 +7,14 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
+from pydantic import AwareDatetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from sooljang.api.deps import SessionDep, UserDep
+from sooljang.api.deps import IdempotencyKey, SessionDep, UserDep
 from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
+from sooljang.api.schemas.history import HistoryEventOut
 from sooljang.api.schemas.product import (
     BottleOut,
     PurchaseCreate,
@@ -24,9 +26,18 @@ from sooljang.api.schemas.product import (
     VendorOut,
     VendorUpdate,
 )
-from sooljang.application.history import changes, entity_history, log_event
+from sooljang.application.attachments import split_purchase_attachments
+from sooljang.application.history import (
+    add_record,
+    changes,
+    entity_history,
+    log_event,
+    set_deletion,
+)
+from sooljang.application.idempotency import Creation
+from sooljang.application.parties import find_vendor_for_write
 from sooljang.application.skus import load_live_sku_for_write
-from sooljang.application.write_locks import lock_user_writes
+from sooljang.application.write_locks import check_version, lock_user_writes
 from sooljang.domain.purchase_fx import ForeignPrice, ForeignPriceError, reconcile_update
 from sooljang.infrastructure.database.models import (
     Bottle,
@@ -78,21 +89,19 @@ async def list_vendors(session: SessionDep, user_id: UserDep) -> list[VendorOut]
 )
 async def create_vendor(payload: VendorCreate, session: SessionDep, user_id: UserDep) -> VendorOut:
     name = payload.name.strip()
-    existing = await session.scalar(
-        select(Vendor).where(
-            Vendor.user_id == user_id, Vendor.name == name, Vendor.deleted_at.is_(None)
-        )
-    )
-    if existing is not None:
+    if not name:
+        raise ValidationFailedError("구매처 이름을 입력하세요")
+    await lock_user_writes(session, user_id)
+    vendor = await find_vendor_for_write(session, user_id, name)
+    if vendor is None:
+        vendor = Vendor(user_id=user_id, name=name)
+        session.add(vendor)
+    elif vendor.deleted_at is None:
         raise ConflictError(f"같은 이름의 구매처가 이미 있습니다: {name}")
-    vendor = Vendor(
-        user_id=user_id,
-        name=name,
-        kind=payload.kind,
-        url=payload.url,
-        note=payload.note,
-    )
-    session.add(vendor)
+    else:
+        vendor.deleted_at = None
+    for key, value in payload.model_dump(exclude={"name"}, exclude_unset=True).items():
+        setattr(vendor, key, value)
     await session.commit()
     return VendorOut.model_validate(vendor)
 
@@ -101,9 +110,16 @@ async def create_vendor(payload: VendorCreate, session: SessionDep, user_id: Use
 async def update_vendor(
     vendor_id: uuid.UUID, payload: VendorUpdate, session: SessionDep, user_id: UserDep
 ) -> VendorOut:
+    await lock_user_writes(session, user_id)
     vendor = await _owned_vendor(session, user_id, vendor_id)
     for key, value in payload.model_dump(exclude_unset=True).items():
-        setattr(vendor, key, value.strip() if key == "name" and value else value)
+        if key == "name":
+            if not value or not value.strip():
+                raise ValidationFailedError("구매처 이름을 입력하세요")
+            value = value.strip()
+        if key == "kind" and value is None:
+            raise ValidationFailedError("구매처 종류를 입력하세요")
+        setattr(vendor, key, value)
     await session.commit()
     return VendorOut.model_validate(vendor)
 
@@ -112,6 +128,7 @@ async def update_vendor(
     "/{vendor_id}", status_code=status.HTTP_204_NO_CONTENT, summary="구매처 삭제"
 )
 async def delete_vendor(vendor_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+    await lock_user_writes(session, user_id)
     vendor = await _owned_vendor(session, user_id, vendor_id)
     in_use = await session.scalar(
         select(func.count())
@@ -155,6 +172,14 @@ async def merge_vendor(
         )
     )
     for purchase in purchases:
+        log_event(
+            session,
+            user_id=user_id,
+            entity="purchase",
+            entity_id=purchase.id,
+            action="merge",
+            detail={"vendor_id": [str(source.id), str(target.id)]},
+        )
         purchase.vendor_id = target.id
     source.deleted_at = datetime.datetime.now(datetime.UTC)
     await session.commit()
@@ -174,6 +199,7 @@ def _purchase_out(
     return PurchaseOut(
         id=purchase.id,
         created_at=purchase.created_at,
+        updated_at=purchase.updated_at,
         sku_id=purchase.sku_id,
         volume_ml=volume_ml,
         vendor_id=purchase.vendor_id,
@@ -220,11 +246,14 @@ async def _to_purchase_out(session: SessionDep, purchase: Purchase) -> PurchaseO
     )
 
 
-def _bottle_out(bottle: Bottle) -> BottleOut:
+def _bottle_out(bottle: Bottle, sku: Sku) -> BottleOut:
     loc = bottle.storage_location
     return BottleOut(
         id=bottle.id,
+        updated_at=bottle.updated_at,
         purchase_id=bottle.purchase_id,
+        sku_id=sku.id,
+        volume_ml=sku.volume_ml,
         label_no=bottle.label_no,
         status=bottle.status,
         opened_on=bottle.opened_on,
@@ -265,7 +294,11 @@ async def list_purchases(
         stmt = stmt.where(Purchase.vendor_id == vendor_id)
     rows = list(
         await session.scalars(
-            stmt.order_by(Purchase.purchased_on.desc().nulls_last(), Purchase.created_at.desc())
+            stmt.order_by(
+                Purchase.purchased_on.desc().nulls_last(),
+                Purchase.created_at.desc(),
+                Purchase.id.desc(),
+            )
             .offset(offset)
             .limit(limit)
         )
@@ -299,9 +332,16 @@ async def list_purchases(
     "", response_model=PurchaseOut, status_code=status.HTTP_201_CREATED, summary="구매 건 등록"
 )
 async def create_purchase(
-    payload: PurchaseCreate, session: SessionDep, user_id: UserDep
+    payload: PurchaseCreate,
+    session: SessionDep,
+    user_id: UserDep,
+    idempotency_key: IdempotencyKey = None,
 ) -> PurchaseOut:
     await lock_user_writes(session, user_id)
+    receipt = Creation(user_id, "purchase", idempotency_key, payload)
+    if existing := await receipt.existing(session):
+        return await get_purchase(existing, session, user_id)
+
     sku = await load_live_sku_for_write(session, user_id=user_id, sku_id=payload.sku_id)
     if payload.vendor_id is not None:
         await _owned_vendor(session, user_id, payload.vendor_id)
@@ -319,19 +359,21 @@ async def create_purchase(
         foreign_unit_price=payload.foreign_unit_price,
         discount_note=payload.discount_note,
     )
-    session.add(purchase)
+    add_record(session, purchase)
     await session.flush()
 
     if payload.create_bottles:
         for label_no in range(1, payload.quantity + 1):
-            session.add(
+            add_record(
+                session,
                 Bottle(
                     user_id=user_id,
                     purchase_id=purchase.id,
                     label_no=label_no,
                     status=BottleStatus.UNOPENED,
-                )
+                ),
             )
+    receipt.remember(session, purchase.id)
     await session.commit()
     return await _to_purchase_out(session, purchase)
 
@@ -347,14 +389,84 @@ async def _load_purchase_for_write(
             Purchase.id == purchase_id,
             Purchase.user_id == user_id,
             Purchase.deleted_at.is_(None),
+            Sku.user_id == user_id,
             Sku.deleted_at.is_(None),
+            Product.user_id == user_id,
             Product.deleted_at.is_(None),
         )
         .with_for_update(of=Purchase)
+        .execution_options(populate_existing=True)
     )
     if purchase is None:
         raise NotFoundError(f"구매 건을 찾을 수 없습니다: {purchase_id}")
     return purchase
+
+
+async def _lock_purchase_bottles(session: SessionDep, purchase: Purchase) -> list[Bottle]:
+    """구매를 먼저 잠근 뒤 병 순번 순으로 잠가, 진행 중이던 개봉·이동 결과를 다시 읽는다."""
+    return list(
+        await session.scalars(
+            select(Bottle)
+            .where(
+                Bottle.user_id == purchase.user_id,
+                Bottle.purchase_id == purchase.id,
+                Bottle.deleted_at.is_(None),
+            )
+            .order_by(Bottle.label_no)
+            .with_for_update(of=Bottle)
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+async def _resize_bottles(session: SessionDep, purchase: Purchase, quantity: int) -> None:
+    """수량만 기록한 구매는 그대로 두고, 추적 중인 병은 필요한 차이만 조정한다."""
+    if quantity > purchase.quantity:
+        max_no, active = (
+            await session.execute(
+                select(
+                    func.max(Bottle.label_no),
+                    func.count().filter(Bottle.deleted_at.is_(None)),
+                ).where(Bottle.purchase_id == purchase.id, Bottle.user_id == purchase.user_id)
+            )
+        ).one()
+        if not active:
+            return
+        # 삭제된 순번은 재사용하지 않는다.
+        for idx in range(1, quantity - purchase.quantity + 1):
+            add_record(
+                session,
+                Bottle(
+                    user_id=purchase.user_id,
+                    purchase_id=purchase.id,
+                    label_no=max_no + idx,
+                    status=BottleStatus.UNOPENED,
+                ),
+                source="resize",
+            )
+        return
+
+    bottles = await _lock_purchase_bottles(session, purchase)
+    untracked = max(0, purchase.quantity - len(bottles))
+    drop_count = purchase.quantity - quantity - untracked
+    if drop_count <= 0:
+        return
+    tasted_ids = set(
+        await session.scalars(
+            select(TastingSession.bottle_id).where(
+                TastingSession.bottle_id.in_([b.id for b in bottles]),
+                TastingSession.deleted_at.is_(None),
+            )
+        )
+    )
+    removable = [
+        b for b in reversed(bottles) if b.status == BottleStatus.UNOPENED and b.id not in tasted_ids
+    ]
+    if len(removable) < drop_count:
+        raise ConflictError("시음이 없는 미개봉 병이 부족해 구매 병수를 줄일 수 없습니다")
+    now = datetime.datetime.now(datetime.UTC)
+    for bottle in removable[:drop_count]:
+        set_deletion(session, bottle, now, source="resize")
 
 
 @purchases_router.patch("/{purchase_id}", response_model=PurchaseOut, summary="구매 건 수정")
@@ -363,7 +475,8 @@ async def update_purchase(
 ) -> PurchaseOut:
     await lock_user_writes(session, user_id)
     purchase = await _load_purchase_for_write(session, user_id, purchase_id)
-    data = payload.model_dump(exclude_unset=True)
+    check_version(purchase.updated_at, payload.if_unmodified_since)
+    data = payload.model_dump(exclude_unset=True, exclude={"if_unmodified_since"})
 
     if "vendor_id" in data and data["vendor_id"] is not None:
         await _owned_vendor(session, user_id, data["vendor_id"])
@@ -406,51 +519,7 @@ async def update_purchase(
             setattr(purchase, k, data[k])
 
     if new_qty is not None and new_qty != purchase.quantity:
-        bottles = list(
-            await session.scalars(
-                select(Bottle)
-                .where(Bottle.purchase_id == purchase.id, Bottle.deleted_at.is_(None))
-                .order_by(Bottle.label_no.asc())
-            )
-        )
-        if new_qty > purchase.quantity:
-            max_no = (
-                await session.scalar(
-                    select(func.coalesce(func.max(Bottle.label_no), 0)).where(
-                        Bottle.purchase_id == purchase.id
-                    )
-                )
-                or 0
-            )
-            for idx in range(1, new_qty - purchase.quantity + 1):
-                session.add(
-                    Bottle(
-                        user_id=user_id,
-                        purchase_id=purchase.id,
-                        label_no=max_no + idx,
-                        status=BottleStatus.UNOPENED,
-                    )
-                )
-        else:
-            drop_count = purchase.quantity - new_qty
-            tasted_ids = set(
-                await session.scalars(
-                    select(TastingSession.bottle_id).where(
-                        TastingSession.bottle_id.in_([b.id for b in bottles]),
-                        TastingSession.deleted_at.is_(None),
-                    )
-                )
-            )
-            removable = [
-                b
-                for b in reversed(bottles)
-                if b.status == BottleStatus.UNOPENED and b.id not in tasted_ids
-            ]
-            if len(removable) < drop_count:
-                raise ConflictError("시음이 없는 미개봉 병이 부족해 구매 병수를 줄일 수 없습니다")
-            now = datetime.datetime.now(datetime.UTC)
-            for b in removable[:drop_count]:
-                b.deleted_at = now
+        await _resize_bottles(session, purchase, new_qty)
         purchase.quantity = new_qty
 
     after = {k: getattr(purchase, k) for k in before}
@@ -471,14 +540,16 @@ async def update_purchase(
 @purchases_router.delete(
     "/{purchase_id}", status_code=status.HTTP_204_NO_CONTENT, summary="구매 건 삭제"
 )
-async def delete_purchase(purchase_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+async def delete_purchase(
+    purchase_id: uuid.UUID,
+    session: SessionDep,
+    user_id: UserDep,
+    if_unmodified_since: Annotated[AwareDatetime | None, Query()] = None,
+) -> None:
     await lock_user_writes(session, user_id)
     purchase = await _load_purchase_for_write(session, user_id, purchase_id)
-    bottles = list(
-        await session.scalars(
-            select(Bottle).where(Bottle.purchase_id == purchase.id, Bottle.deleted_at.is_(None))
-        )
-    )
+    check_version(purchase.updated_at, if_unmodified_since)
+    bottles = await _lock_purchase_bottles(session, purchase)
     if bottles:
         tasted_bottle_count = await session.scalar(
             select(func.count(func.distinct(TastingSession.bottle_id))).where(
@@ -492,9 +563,9 @@ async def delete_purchase(purchase_id: uuid.UUID, session: SessionDep, user_id: 
                 "이 구매 건을 삭제할 수 없습니다"
             )
     now = datetime.datetime.now(datetime.UTC)
-    purchase.deleted_at = now
+    set_deletion(session, purchase, now)
     for b in bottles:
-        b.deleted_at = now
+        set_deletion(session, b, now, source="purchase")
     await session.commit()
 
 
@@ -506,6 +577,7 @@ async def split_purchase(
 ) -> list[PurchaseOut]:
     await lock_user_writes(session, user_id)
     original = await _load_purchase_for_write(session, user_id, purchase_id)
+    check_version(original.updated_at, payload.if_unmodified_since)
     if sum(part.quantity for part in payload.parts) != original.quantity:
         raise ValidationFailedError("분할 병수 합계가 원래 구매 병수와 같아야 합니다")
 
@@ -517,13 +589,7 @@ async def split_purchase(
             await _owned_vendor(session, user_id, target_vid)
         resolved_vendor_ids.append(target_vid)
 
-    bottles = list(
-        await session.scalars(
-            select(Bottle)
-            .where(Bottle.purchase_id == original.id, Bottle.deleted_at.is_(None))
-            .order_by(Bottle.label_no.asc())
-        )
-    )
+    bottles = await _lock_purchase_bottles(session, original)
     created: list[Purchase] = []
     offset = 0
     for part, target_vid in zip(payload.parts, resolved_vendor_ids, strict=True):
@@ -561,48 +627,88 @@ async def split_purchase(
             fx_rate=part_fx_rate,
             foreign_unit_price=part_foreign_price,
             discount_note=original.discount_note,
+            import_source_id=original.import_source_id,
+            import_note=original.import_note,
         )
-        session.add(child)
+        add_record(session, child, source="split")
         await session.flush()
         moved = bottles[offset : offset + part.quantity]
         for idx, bottle in enumerate(moved, start=1):
+            log_event(
+                session,
+                user_id=user_id,
+                entity="bottle",
+                entity_id=bottle.id,
+                action="split",
+                detail=changes(
+                    {"purchase_id": original.id, "label_no": bottle.label_no},
+                    {"purchase_id": child.id, "label_no": idx},
+                ),
+            )
             bottle.purchase_id = child.id
             bottle.label_no = idx
         for idx in range(len(moved) + 1, part.quantity + 1):
-            session.add(
+            add_record(
+                session,
                 Bottle(
                     user_id=user_id,
                     purchase_id=child.id,
                     label_no=idx,
                     status=BottleStatus.UNOPENED,
-                )
+                ),
+                source="split",
             )
         offset += len(moved)
         created.append(child)
 
+    await split_purchase_attachments(session, user_id, original.id, [p.id for p in created])
+    log_event(
+        session,
+        user_id=user_id,
+        entity="purchase",
+        entity_id=original.id,
+        action="split",
+        detail={"purchases": [str(p.id) for p in created]},
+    )
     original.deleted_at = datetime.datetime.now(datetime.UTC)
     await session.commit()
     return [await _to_purchase_out(session, p) for p in created]
 
 
 async def _load_purchase_readonly(
-    session: SessionDep, user_id: uuid.UUID, purchase_id: uuid.UUID
+    session: SessionDep,
+    user_id: uuid.UUID,
+    purchase_id: uuid.UUID,
+    *,
+    include_deleted: bool = False,
 ) -> Purchase:
-    purchase = await session.scalar(
+    stmt = (
         select(Purchase)
         .join(Sku, Sku.id == Purchase.sku_id)
         .join(Product, Product.id == Sku.product_id)
         .where(
             Purchase.id == purchase_id,
             Purchase.user_id == user_id,
-            Purchase.deleted_at.is_(None),
+            Sku.user_id == user_id,
             Sku.deleted_at.is_(None),
+            Product.user_id == user_id,
             Product.deleted_at.is_(None),
         )
     )
+    if not include_deleted:
+        stmt = stmt.where(Purchase.deleted_at.is_(None))
+    purchase = await session.scalar(stmt)
     if purchase is None:
         raise NotFoundError(f"구매 건을 찾을 수 없습니다: {purchase_id}")
     return purchase
+
+
+@purchases_router.get("/{purchase_id}", response_model=PurchaseOut, summary="구매 건 조회")
+async def get_purchase(
+    purchase_id: uuid.UUID, session: SessionDep, user_id: UserDep
+) -> PurchaseOut:
+    purchase = await _load_purchase_readonly(session, user_id, purchase_id)
+    return await _to_purchase_out(session, purchase)
 
 
 @purchases_router.get(
@@ -611,7 +717,7 @@ async def _load_purchase_readonly(
 async def list_purchase_bottles(
     purchase_id: uuid.UUID, session: SessionDep, user_id: UserDep
 ) -> list[BottleOut]:
-    await _load_purchase_readonly(session, user_id, purchase_id)
+    purchase = await _load_purchase_readonly(session, user_id, purchase_id)
     bottles = list(
         await session.scalars(
             select(Bottle)
@@ -624,12 +730,24 @@ async def list_purchase_bottles(
             .order_by(Bottle.label_no.asc())
         )
     )
-    return [_bottle_out(b) for b in bottles]
+    return [_bottle_out(b, purchase.sku) for b in bottles]
 
 
-@purchases_router.get("/{purchase_id}/history", summary="구매 변경 이력")
+@purchases_router.get(
+    "/{purchase_id}/history",
+    summary="구매 변경 이력",
+    response_model=list[HistoryEventOut],
+    response_model_exclude_unset=True,
+)
 async def purchase_history(
-    purchase_id: uuid.UUID, session: SessionDep, user_id: UserDep
+    purchase_id: uuid.UUID,
+    session: SessionDep,
+    user_id: UserDep,
+    response: Response,
+    detailed: bool = False,
 ) -> list[dict[str, Any]]:
-    await _load_purchase_readonly(session, user_id, purchase_id)
-    return await entity_history(session, user_id=user_id, entity="purchase", entity_id=purchase_id)
+    purchase = await _load_purchase_readonly(
+        session, user_id, purchase_id, include_deleted=detailed
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return await entity_history(session, purchase, detailed=detailed)

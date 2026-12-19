@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# 배포 버전을 세 곳(pyproject.toml · src/sooljang/__init__.py · web/package.json)에서
-# 일관되게 관리하는지 검증한다.
-#
-#   bash scripts/check_version_consistency.sh          # 세 파일 상호 일치 확인 (PR 마다)
-#   bash scripts/check_version_consistency.sh 1.1.7    # 태그 버전과 일치하는지 확인 (릴리스)
-#
-# lockfile(uv.lock · web/package-lock.json)은 여기서 검증하지 않는다 — `uv sync --frozen`
-# 과 `npm ci` 가 pyproject.toml·package.json 과의 불일치를 이미 거부하기 때문이다.
-#
-# Python 3.11+ 표준 라이브러리(tomllib·json)만 쓴다. CI 러너와 로컬 어디서든 추가
-# 의존성 없이 동일하게 동작해야 한다.
-
-set -uo pipefail
+# Python, 웹 패키지와 두 lockfile의 프로젝트 버전을 대조한다.
+# PR에서는 인자 없이 호출하고 릴리스에서는 v 접두어를 제외한 태그를 전달한다.
+# Python 3.11+ 표준 라이브러리만 사용한다.
+set -euo pipefail
 
 repository_root="$(git rev-parse --show-toplevel)"
 cd "$repository_root" || exit 2
@@ -21,6 +12,10 @@ expected="${1:-}"
 py_version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
 init_version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/sooljang/__init__.py)"
 pkg_version="$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')"
+
+uv_version="$(python3 -c 'import tomllib; data = tomllib.load(open("uv.lock", "rb")); [project] = [entry for entry in data["package"] if entry["name"] == "sooljang"]; print(project["version"])')"
+npm_version="$(python3 -c 'import json; print(json.load(open("web/package-lock.json"))["version"])')"
+npm_root_version="$(python3 -c 'import json; print(json.load(open("web/package-lock.json"))["packages"][""]["version"])')"
 
 failures=0
 
@@ -40,6 +35,9 @@ else
 fi
 
 check "web/package.json" "$pkg_version"
+check "uv.lock (sooljang)" "$uv_version"
+check "web/package-lock.json" "$npm_version"
+check "web/package-lock.json (root)" "$npm_root_version"
 
 if [[ -n "$expected" ]]; then
     if [[ "$py_version" != "$expected" ]]; then

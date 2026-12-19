@@ -28,17 +28,14 @@ import {
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { formatAbv, formatCategoryPath, formatMoney, formatRating } from "@/format";
-
-function escapeCsvCell(value: unknown): string {
-  const raw = String(value ?? "");
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  return `"${safe.replaceAll('"', '""')}"`;
-}
+import { useOffline } from "@/lib/connectivity";
+import { cachedProducts, searchSaved } from "@/lib/savedCellar";
 
 export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
   const toast = useToast();
+  const offline = useOffline();
 
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [showFilters, setShowFilters] = useState(false);
@@ -68,15 +65,15 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
   };
 
   useEffect(() => {
-    if (searchInput === q) return;
+    if (offline || searchInput === q) return;
     const timer = window.setTimeout(() => {
       const next = new URLSearchParams(searchParams);
       if (!searchInput.trim()) next.delete("q");
       else next.set("q", searchInput);
       setSearchParams(next, { replace: true });
-    }, 250);
+    }, 95);
     return () => window.clearTimeout(timer);
-  }, [searchInput, q, searchParams, setSearchParams]);
+  }, [offline, searchInput, q, searchParams, setSearchParams]);
 
   const queryParams = useMemo(() => {
     const p: Record<string, unknown> = { limit: 60, sort, order };
@@ -146,36 +143,59 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const exportCsv = () => {
-    const headers = [
-      "이름",
-      "주종",
-      "국가",
-      "도수",
-      "대표평점",
-      "보유병수",
-      "실평단가",
-      "100ml당가격",
-    ];
-    const rows = items.map((p) => [
-      p.name,
-      formatCategoryPath(p.category_path),
-      p.country ?? "",
-      p.abv ?? "",
-      p.effective_rating ?? "",
-      String(p.metrics?.in_stock_count ?? 0),
-      p.metrics?.avg_paid_price ?? "",
-      p.metrics?.price_per_100ml ?? "",
-    ]);
-    const csv = [headers, ...rows].map((r) => r.map((v) => escapeCsvCell(v)).join(",")).join("\n");
-    const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "sooljang-cellar.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const exportCsv = useMutation({
+    mutationFn: async () => {
+      const { limit: _limit, ...filters } = queryParams;
+      return api.exportCellar(filters);
+    },
+    onSuccess: ({ blob, rows }) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "sooljang-cellar.csv";
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(`필터에 맞는 전체 ${rows}종을 CSV로 내보냈습니다`);
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.detail : "셀러 전체 내보내기 실패"),
+  });
+
+  if (offline) {
+    const saved = cachedProducts(qc);
+    const found = searchSaved(saved, searchInput);
+    return (
+      <div className="space-y-4">
+        <h1 className="font-display text-2xl font-bold">내 셀러</h1>
+        <p className="text-sm text-[var(--ink-muted)]">
+          이 기기에 저장된 {saved.length}종 중 {found.length}종 표시 · 필터와 전체 내보내기는
+          온라인에서 사용할 수 있습니다.
+        </p>
+        <Input
+          aria-label="저장한 제품 검색"
+          type="search"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder="저장한 제품명, 별칭, 초성 검색"
+        />
+        {found.length > 0 ? (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {found.map((item) => (
+              <ProductGridCard key={item.id} product={item} />
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            title={
+              saved.length
+                ? "저장한 목록에서 일치하는 제품이 없습니다"
+                : "이 기기에 저장한 제품이 없습니다"
+            }
+            description="연결이 복구되면 전체 셀러에서 검색할 수 있습니다."
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -183,16 +203,24 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold">내 셀러</h1>
-          <p className="text-xs text-[var(--ink-muted)]">총 {items.length}종의 술이 표시됩니다</p>
+          <p className="text-xs text-[var(--ink-muted)]">
+            {items.length}종 표시{productsQuery.hasNextPage ? " · 더 불러올 수 있습니다" : ""}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" size="sm" onClick={quickActions.openBarcodeScan}>
             <ScanBarcode className="h-4 w-4" />
             매장 스캔
           </Button>
-          <Button variant="secondary" size="sm" onClick={exportCsv} disabled={items.length === 0}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => exportCsv.mutate()}
+            loading={exportCsv.isPending}
+            disabled={items.length === 0 || searchInput.trim() !== q.trim()}
+          >
             <Download className="h-4 w-4" />
-            CSV
+            전체 CSV
           </Button>
           <Button variant="primary" size="sm" onClick={quickActions.openQuickIntake}>
             <Plus className="h-4 w-4" />술 등록
@@ -548,26 +576,28 @@ function ProductGridCard({
   onToggleSelect,
 }: {
   product: ProductItem;
-  selected: boolean;
-  onToggleSelect: () => void;
+  selected?: boolean;
+  onToggleSelect?: () => void;
 }) {
   return (
     <Card className="group relative flex flex-col gap-3 p-3.5 transition-colors hover:border-[var(--accent)]/60">
       <div className="relative">
-        <Link to={`/cellar/${product.id}`} className="block">
+        <Link to={`/cellar/${product.id}`} aria-label={`${product.name} 상세`} className="block">
           <BottleVisual
             attachmentId={product.cover_attachment_id}
             categoryPath={product.category_path}
             alt={product.name}
           />
         </Link>
-        <input
-          type="checkbox"
-          aria-label={`${product.name} 선택`}
-          checked={selected}
-          onChange={onToggleSelect}
-          className="absolute top-2.5 left-2.5 h-4 w-4 rounded accent-[var(--accent)]"
-        />
+        {onToggleSelect && (
+          <input
+            type="checkbox"
+            aria-label={`${product.name} 선택`}
+            checked={selected}
+            onChange={onToggleSelect}
+            className="absolute top-2.5 left-2.5 h-4 w-4 rounded accent-[var(--accent)]"
+          />
+        )}
         {product.effective_rating && (
           <span className="tabular-nums absolute top-2.5 right-2.5 rounded-full bg-black/70 px-2.5 py-0.5 text-xs font-bold text-[#f2ece1] backdrop-blur-sm">
             ★ {product.effective_rating}

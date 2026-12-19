@@ -4,6 +4,8 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vitest/config";
 
+const reportDir = process.env.SOOLJANG_TEST_REPORT_DIR;
+
 export default defineConfig({
   plugins: [
     tailwindcss(),
@@ -16,6 +18,16 @@ export default defineConfig({
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],
         globPatterns: ["**/*.{js,css,html,svg,png,ico}"],
+        // 네이티브 바코드 API가 없는 기기에서 스캔을 처음 쓸 때에만 대체 엔진을 받는다.
+        globIgnores: ["**/vendor-barcode-*.js"],
+        runtimeCaching: [
+          {
+            urlPattern: ({ sameOrigin, url }) =>
+              sameOrigin && /^\/assets\/vendor-barcode-[\w-]+\.js$/.test(url.pathname),
+            handler: "CacheFirst",
+            options: { cacheName: "sooljang-barcode", expiration: { maxEntries: 2 } },
+          },
+        ],
       },
       manifest: {
         name: "술장 (SoolJang)",
@@ -49,6 +61,8 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
+          // ReactDOM 공용 모듈이 지연 로드하는 Dialog 청크로 묶이지 않게 분리한다.
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "vendor-react";
           if (id.includes("recharts") || id.includes("d3-") || id.includes("victory-vendor")) {
             return "vendor-charts";
           }
@@ -87,9 +101,14 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./vitest.setup.ts"],
     maxWorkers: "33%",
+    ...(reportDir && {
+      reporters: ["default", "json"] as const,
+      outputFile: { json: `${reportDir}/vitest.json` },
+    }),
     coverage: {
       provider: "v8",
-      reporter: ["text", "lcov"],
+      reporter: ["text", "lcov", "json-summary"],
+      ...(reportDir && { reportsDirectory: `${reportDir}/coverage` }),
       include: ["src/**/*.{ts,tsx}"],
       exclude: [
         "src/**/*.test.{ts,tsx}",
@@ -99,7 +118,7 @@ export default defineConfig({
       ],
       thresholds: {
         lines: 80,
-        branches: 80,
+        branches: 85,
         functions: 80,
         statements: 80,
       },

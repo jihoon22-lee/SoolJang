@@ -43,6 +43,8 @@ vi.mock("@/api/client", async (orig) => {
       setupStatus: vi.fn(),
       me: vi.fn(),
       health: vi.fn(),
+      exportCellar: vi.fn(),
+      backupStatus: vi.fn(async () => ({ status: "unknown", report: null })),
       updateProfile: vi.fn(),
       changePassword: vi.fn(),
       statsSummary: vi.fn(),
@@ -64,6 +66,7 @@ vi.mock("@/api/client", async (orig) => {
       listProducts: vi.fn(),
       getProduct: vi.fn(),
       similarProducts: vi.fn(),
+      purchaseBasis: vi.fn(),
       updateProduct: vi.fn(),
       deleteProduct: vi.fn(),
       bulkUpdateProducts: vi.fn(),
@@ -110,6 +113,7 @@ vi.mock("@/api/client", async (orig) => {
 });
 
 const SAMPLE_PRODUCT = {
+  updated_at: "2026-10-01T00:00:00Z",
   id: "p1",
   name: "글렌알라키 15년",
   name_en: "GlenAllachie 15",
@@ -206,6 +210,7 @@ describe("v2 Pages", () => {
     });
     vi.mocked(api.listDrinkSoonBottles).mockResolvedValue([]);
     vi.mocked(api.similarProducts).mockResolvedValue([]);
+    vi.mocked(api.purchaseBasis).mockResolvedValue([]);
     vi.mocked(api.statsRebuyCandidates).mockResolvedValue([]);
     vi.mocked(api.statsPivot).mockResolvedValue([]);
   });
@@ -273,6 +278,10 @@ describe("v2 Pages", () => {
       next_cursor: null,
     });
     vi.mocked(api.bulkUpdateProducts).mockResolvedValue({ updated: 1 });
+    vi.mocked(api.exportCellar).mockResolvedValue({ blob: new Blob(["csv"]), rows: 101 });
+    const download = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:csv");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 
@@ -281,7 +290,10 @@ describe("v2 Pages", () => {
 
     // CSV export while item is loaded
     fireEvent.click(screen.getByRole("button", { name: /CSV/ }));
-    expect(URL.createObjectURL).toHaveBeenCalled();
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    expect(download).toHaveBeenCalledOnce();
+    download.mockRestore();
+    expect(api.exportCellar).toHaveBeenCalledWith({ sort: "updated_at", order: "desc" });
 
     // Select & bulk update
     fireEvent.click(screen.getByLabelText("글렌알라키 15년 선택"));
@@ -345,6 +357,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.listPurchases).mockResolvedValue([
       {
         id: "pu1",
+        updated_at: "2026-10-01T00:00:00Z",
         sku_id: "s1",
         vendor_name: "보틀샵",
         volume_ml: 700,
@@ -410,7 +423,9 @@ describe("v2 Pages", () => {
 
     // Gallery actions
     fireEvent.click(screen.getByRole("button", { name: "대표로 지정" }));
-    await waitFor(() => expect(api.setProductCover).toHaveBeenCalledWith("p1", "att-2"));
+    await waitFor(() =>
+      expect(api.setProductCover).toHaveBeenCalledWith("p1", "att-2", "2026-10-01T00:00:00Z"),
+    );
     const delAttBtns = screen.getAllByLabelText("사진 삭제");
     if (delAttBtns[0]) fireEvent.click(delAttBtns[0]);
     expect(await screen.findByText("이 사진을 삭제할까요?")).toBeInTheDocument();
@@ -456,7 +471,9 @@ describe("v2 Pages", () => {
     const delBtns = screen.getAllByRole("button", { name: /^삭제$/ });
     const confirmDel = delBtns[delBtns.length - 1];
     if (confirmDel) fireEvent.click(confirmDel);
-    await waitFor(() => expect(api.deleteProduct).toHaveBeenCalledWith("p1"));
+    await waitFor(() =>
+      expect(api.deleteProduct).toHaveBeenCalledWith("p1", "2026-10-01T00:00:00Z"),
+    );
 
     unmount();
 
@@ -494,7 +511,9 @@ describe("v2 Pages", () => {
     expect(await screen.findByText("이 구매 기록을 삭제할까요?")).toBeInTheDocument();
     const confirmPuBtns = screen.getAllByRole("button", { name: /^삭제$/ });
     fireEvent.click(confirmPuBtns[confirmPuBtns.length - 1] as HTMLButtonElement);
-    await waitFor(() => expect(api.deletePurchase).toHaveBeenCalledWith("pu1"));
+    await waitFor(() =>
+      expect(api.deletePurchase).toHaveBeenCalledWith("pu1", "2026-10-01T00:00:00Z"),
+    );
   }, 15_000);
 
   it("TastingLogPage navigates months, filters by day, and deletes tasting", async () => {
@@ -505,6 +524,7 @@ describe("v2 Pages", () => {
       items: [
         {
           id: "t1",
+          updated_at: "2026-11-15T00:00:00Z",
           bottle_id: null,
           product_id: "p1",
           product_name: "글렌알라키 15년",
@@ -531,7 +551,9 @@ describe("v2 Pages", () => {
     fireEvent.click(screen.getByLabelText("시음 삭제"));
     expect(await screen.findByText("이 시음 기록을 삭제할까요?")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^삭제$/ }));
-    await waitFor(() => expect(api.deleteTasting).toHaveBeenCalledWith("t1"));
+    await waitFor(() =>
+      expect(api.deleteTasting).toHaveBeenCalledWith("t1", "2026-11-15T00:00:00Z"),
+    );
   });
 
   it("InsightsWishPage renders insights periods & wishlist AI/convert/delete flows", async () => {
@@ -730,6 +752,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.createCategory).mockResolvedValue({ id: "c2", name: "진" } as never);
     vi.mocked(api.createVendor).mockResolvedValue({ id: "v2", name: "면세점" } as never);
     vi.mocked(api.qualityReport).mockResolvedValue({
+      inspected_files: false,
       missing_category: [],
       missing_price: [],
       missing_vendor: [],
@@ -737,9 +760,20 @@ describe("v2 Pages", () => {
       duplicate_vendors: [],
     });
     vi.mocked(api.listDeletedTastings).mockResolvedValue([
-      { id: "dt1", product_name: "맥캘란 12년", tasted_on: "2026-10-01" },
+      {
+        id: "dt1",
+        updated_at: "2026-10-02T00:00:00Z",
+        product_name: "맥캘란 12년",
+        tasted_on: "2026-10-01",
+      },
     ] as never);
     vi.mocked(api.restoreTasting).mockResolvedValue({ id: "dt1" } as never);
+    vi.mocked(api.analyzeLegacyCsv).mockResolvedValueOnce({
+      block: {},
+      totals: { products: 3, purchases: 4, bottles: 5, source_rows: 6 },
+      review: { merge_group_count: 0 },
+      file_sha256: "a".repeat(64),
+    } as never);
     vi.mocked(api.commitLegacyCsv).mockResolvedValue({
       products_created: 3,
       purchases_created: 4,
@@ -836,13 +870,19 @@ describe("v2 Pages", () => {
     );
     expect(await screen.findByText("데이터 품질 점검 · 빠른 정리")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /복구/ }));
-    await waitFor(() => expect(api.restoreTasting).toHaveBeenCalledWith("dt1"));
+    await waitFor(() =>
+      expect(api.restoreTasting).toHaveBeenCalledWith("dt1", "2026-10-02T00:00:00Z"),
+    );
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const csv = new File(["col1,col2\na,b"], "legacy.csv", { type: "text/csv" });
     fireEvent.change(fileInput, { target: { files: [csv] } });
-    fireEvent.click(screen.getByRole("button", { name: "가져오기 실행" }));
-    await waitFor(() => expect(api.commitLegacyCsv).toHaveBeenCalled());
+    const commit = screen.getByRole("button", { name: "가져오기 실행" });
+    expect(commit).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "미리보기 분석" }));
+    await waitFor(() => expect(commit).toBeEnabled());
+    fireEvent.click(commit);
+    await waitFor(() => expect(api.commitLegacyCsv).toHaveBeenCalledWith(csv, "a".repeat(64)));
   });
 
   it("handles empty states, not-found states, calendar day filter, and error branches across pages", async () => {
@@ -1066,6 +1106,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.listBottles).mockResolvedValue([]);
     vi.mocked(api.addSku).mockResolvedValue({
       id: "sku-added",
+      updated_at: "2026-10-02T00:00:00Z",
       volume_ml: 700,
       barcode: null,
       barcode_type: null,
@@ -1183,6 +1224,8 @@ describe("v2 Pages", () => {
         label_no: 1,
         status: "open",
         remaining_ml: 500,
+        volume_ml: 700,
+        updated_at: "2026-10-10T00:00:00Z",
         opened_on: "2026-10-01",
         storage_location_id: null,
       },
@@ -1201,6 +1244,7 @@ describe("v2 Pages", () => {
       },
       {
         id: "pu1",
+        updated_at: "2026-10-01T00:00:00Z",
         sku_id: "s1",
         vendor_name: "보틀샵",
         volume_ml: 700,
@@ -1216,6 +1260,7 @@ describe("v2 Pages", () => {
         product_id: "p-sim",
         product_name: "글렌드로낙 15년",
         score: 0.91,
+        rating_count: 2,
         shared_flavors: ["셰리", "꿀"],
         in_stock_count: 1,
         effective_rating: "9",
@@ -1239,6 +1284,8 @@ describe("v2 Pages", () => {
     const slider = screen.getByLabelText("병 1 잔량 조절");
     fireEvent.change(slider, { target: { value: "400" } });
     fireEvent.mouseUp(slider);
+    await waitFor(() => expect(api.setRemaining).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(slider).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "50%" }));
     await waitFor(() =>
       expect(api.setRemaining).toHaveBeenCalledWith(
@@ -1258,6 +1305,7 @@ describe("v2 Pages", () => {
     await waitFor(() =>
       expect(api.createPurchase).toHaveBeenCalledWith(
         expect.objectContaining({ currency: "USD", unit_paid_price: "140000" }),
+        expect.any(String),
       ),
     );
     uDetail.unmount();
@@ -1410,6 +1458,7 @@ describe("v2 Pages", () => {
     uDec.unmount();
 
     vi.mocked(api.qualityReport).mockResolvedValue({
+      inspected_files: false,
       missing_category: [
         { id: "p1", product_id: "p1", reason: "missing_category", label: "미분류 술" },
       ],
@@ -1428,6 +1477,7 @@ describe("v2 Pages", () => {
     });
     vi.mocked(api.mergeVendor).mockResolvedValue({ moved_purchases: 2 });
     vi.mocked(api.analyzeLegacyCsv).mockResolvedValue({
+      file_sha256: "b".repeat(64),
       block: {} as never,
       totals: {
         products: 5,
@@ -1456,6 +1506,11 @@ describe("v2 Pages", () => {
     expect(await screen.findByText("미분류 술")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /중복 구매처 후보/ }));
     fireEvent.click(await screen.findByRole("button", { name: /보틀샵 강남 병합/ }));
+    expect(api.mergeVendor).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "취소" }));
+    expect(api.mergeVendor).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: /보틀샵 강남 병합/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "병합 실행" }));
     await waitFor(() => expect(api.mergeVendor).toHaveBeenCalledWith("v2", "v1"));
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -1555,6 +1610,7 @@ describe("v2 Pages", () => {
     uQualErr.unmount();
 
     vi.mocked(api.qualityReport).mockResolvedValue({
+      inspected_files: false,
       missing_category: [],
       missing_price: [],
       missing_vendor: [],
@@ -1601,6 +1657,7 @@ describe("v2 Pages", () => {
         product_id: "p2",
         product_name: "아드벡 10년",
         score: 0.85,
+        rating_count: 1,
         shared_flavors: ["피트"],
         in_stock_count: 1,
         effective_rating: "8",

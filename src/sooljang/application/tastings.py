@@ -10,9 +10,9 @@ from typing import Any
 
 from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import contains_eager, selectinload
 
-from sooljang.application.history import changes, log_event
+from sooljang.application.history import add_record, changes, log_event
 from sooljang.clock import local_today
 from sooljang.domain.metrics import quantize_rating
 from sooljang.infrastructure.database.models import (
@@ -81,24 +81,35 @@ def _log_transition(
     )
 
 
-def live_bottles_query(user_id: uuid.UUID) -> Select[tuple[Bottle]]:
-    return (
+def live_bottles_query(
+    user_id: uuid.UUID, *, include_deleted: bool = False
+) -> Select[tuple[Bottle]]:
+    stmt = (
         select(Bottle)
         .join(Purchase, Purchase.id == Bottle.purchase_id)
         .join(Sku, Sku.id == Purchase.sku_id)
         .join(Product, Product.id == Sku.product_id)
-        .options(selectinload(Bottle.storage_location))
+        .options(
+            selectinload(Bottle.storage_location),
+            # 기존 JOIN에서 실제 병의 규격을 함께 읽어 목록에서 규격별 추가 조회를 피한다.
+            contains_eager(Bottle.purchase)
+            .load_only(Purchase.id, Purchase.sku_id)
+            .contains_eager(Purchase.sku)
+            .load_only(Sku.id, Sku.product_id, Sku.volume_ml),
+            contains_eager(Bottle.purchase).lazyload(Purchase.vendor),
+        )
         .where(
             Bottle.user_id == user_id,
-            Bottle.deleted_at.is_(None),
             Purchase.user_id == user_id,
-            Purchase.deleted_at.is_(None),
             Sku.user_id == user_id,
             Sku.deleted_at.is_(None),
             Product.user_id == user_id,
             Product.deleted_at.is_(None),
         )
     )
+    if not include_deleted:
+        stmt = stmt.where(Bottle.deleted_at.is_(None), Purchase.deleted_at.is_(None))
+    return stmt
 
 
 async def load_bottle_for_write(
@@ -112,11 +123,29 @@ async def load_bottle_for_write(
     )
 
 
-async def _bottle_volume_ml(session: AsyncSession, bottle: Bottle) -> int | None:
-    sku_id = await session.scalar(select(Purchase.sku_id).where(Purchase.id == bottle.purchase_id))
-    if sku_id is None:
-        return None
-    return await session.scalar(select(Sku.volume_ml).where(Sku.id == sku_id))
+async def _bottle_volume_ml(session: AsyncSession, bottle: Bottle) -> int:
+    # 온라인 경로는 live_bottles_query에서 읽은 구매와 규격을 그대로 사용한다.
+    purchase = await session.get(Purchase, bottle.purchase_id)
+    sku = await session.get(Sku, purchase.sku_id) if purchase is not None else None
+    if sku is None:
+        raise BottleInputError("병의 구매 규격을 확인할 수 없습니다")
+    return sku.volume_ml
+
+
+async def _latest_tasting_date(session: AsyncSession, bottle: Bottle) -> datetime.date | None:
+    return await session.scalar(
+        select(func.max(TastingSession.tasted_on)).where(
+            TastingSession.user_id == bottle.user_id,
+            TastingSession.bottle_id == bottle.id,
+            TastingSession.deleted_at.is_(None),
+        )
+    )
+
+
+async def _check_end_date(session: AsyncSession, bottle: Bottle, when: datetime.date) -> None:
+    latest = await _latest_tasting_date(session, bottle)
+    if latest is not None and when < latest:
+        raise BottleInputError("소진·증여·판매일이 마지막 시음일보다 앞설 수 없습니다")
 
 
 async def open_bottle(
@@ -134,7 +163,7 @@ async def open_bottle(
     if remaining_ml is not None:
         if remaining_ml <= 0:
             raise BottleInputError("개봉 잔량은 0보다 커야 합니다. 비었다면 소진으로 기록하세요")
-        if volume is not None and remaining_ml > volume:
+        if remaining_ml > volume:
             raise BottleInputError(f"잔량이 병 용량({volume}ml)보다 클 수 없습니다")
 
     before = _state(bottle)
@@ -162,6 +191,7 @@ async def finish_bottle(
     opened_on = bottle.opened_on if bottle.opened_on is not None else when
     if when < opened_on:
         raise BottleInputError("소진일이 개봉일보다 앞설 수 없습니다")
+    await _check_end_date(session, bottle, when)
     bottle.opened_on = opened_on
     bottle.status = BottleStatus.FINISHED
     bottle.finished_on = when
@@ -189,6 +219,7 @@ async def hand_over_bottle(
     when = on or local_today()
     if bottle.opened_on is not None and when < bottle.opened_on:
         raise BottleInputError("증여·판매일이 개봉일보다 앞설 수 없습니다")
+    await _check_end_date(session, bottle, when)
 
     before = _state(bottle)
     bottle.status = status
@@ -229,7 +260,7 @@ async def set_remaining(
     if remaining_ml < 0:
         raise BottleInputError("잔량은 0 이상이어야 합니다")
     volume = await _bottle_volume_ml(session, bottle)
-    if volume is not None and remaining_ml > volume:
+    if remaining_ml > volume:
         raise BottleInputError(f"잔량이 병 용량({volume}ml)보다 클 수 없습니다")
     if remaining_ml == 0:
         return await finish_bottle(session, bottle, finished_on=on)
@@ -288,20 +319,34 @@ async def record_tasting(
             raise BottleTransitionError(
                 f"내보낸 병은 시음을 기록할 수 없습니다 (현재 상태: {bottle.status})"
             )
+        if bottle.finished_on is not None and data.tasted_on > bottle.finished_on:
+            raise BottleInputError("시음일이 소진일보다 늦습니다. 병 상태를 먼저 확인하세요")
+        if data.poured_ml is not None:
+            # 소진 뒤 입력한 과거 시음도 실제 구매 규격의 한 병을 초과할 수 없다.
+            capacity = await _bottle_volume_ml(session, bottle)
+            if data.poured_ml > capacity:
+                raise BottleInputError(f"따른 양이 병 용량({capacity}ml)보다 클 수 없습니다")
+            if (
+                bottle.status == BottleStatus.OPEN
+                and bottle.remaining_ml is not None
+                and data.poured_ml > bottle.remaining_ml
+            ):
+                raise InsufficientRemainingError(bottle.remaining_ml, data.poured_ml)
         if bottle.status == BottleStatus.UNOPENED:
             await open_bottle(session, bottle, opened_on=data.tasted_on, log=False)
         if bottle.opened_on is None or data.tasted_on < bottle.opened_on:
             bottle.opened_on = data.tasted_on
-        if data.poured_ml is not None and bottle.status != BottleStatus.FINISHED:
-            remaining = bottle.remaining_ml
-            if remaining is None:
-                remaining = await _bottle_volume_ml(session, bottle) or 0
-            if data.poured_ml > remaining:
-                raise InsufficientRemainingError(remaining, data.poured_ml)
-            bottle.remaining_ml = remaining - data.poured_ml
+        # 잔량이 미기록인 병이나 이미 소진된 병은 과거 시음 입력으로 잔량을 추정하지 않는다.
+        if (
+            data.poured_ml is not None
+            and bottle.status != BottleStatus.FINISHED
+            and bottle.remaining_ml is not None
+        ):
+            bottle.remaining_ml -= data.poured_ml
             if bottle.remaining_ml == 0 and finish_if_empty:
+                latest = await _latest_tasting_date(session, bottle)
                 bottle.status = BottleStatus.FINISHED
-                bottle.finished_on = data.tasted_on
+                bottle.finished_on = max(data.tasted_on, latest or data.tasted_on)
 
     clean_tags = list(dict.fromkeys(t.strip() for t in data.flavor_tags if t.strip()))[:20]
     record = TastingSession(
@@ -321,7 +366,7 @@ async def record_tasting(
         place=data.place,
         companions=data.companions,
     )
-    session.add(record)
+    add_record(session, record)
     if bottle is not None and bottle_before is not None:
         _log_transition(
             session,
@@ -333,6 +378,40 @@ async def record_tasting(
         )
     await session.flush()
     return record
+
+
+def linked_tastings_query(user_id: uuid.UUID) -> Select[tuple[TastingSession]]:
+    """휴지통과 복구가 같은 생존 조건을 쓴다. 병 없는 바 시음과 규격만 있는 시음도 유효하다."""
+    return (
+        select(TastingSession)
+        .join(Product, Product.id == TastingSession.product_id)
+        .outerjoin(Sku, Sku.id == TastingSession.sku_id)
+        .outerjoin(Bottle, Bottle.id == TastingSession.bottle_id)
+        .outerjoin(Purchase, Purchase.id == Bottle.purchase_id)
+        .where(
+            TastingSession.user_id == user_id,
+            Product.user_id == user_id,
+            Product.deleted_at.is_(None),
+            or_(
+                TastingSession.sku_id.is_(None),
+                and_(
+                    Sku.user_id == user_id,
+                    Sku.product_id == Product.id,
+                    Sku.deleted_at.is_(None),
+                ),
+            ),
+            or_(
+                TastingSession.bottle_id.is_(None),
+                and_(
+                    Bottle.user_id == user_id,
+                    Bottle.deleted_at.is_(None),
+                    Purchase.user_id == user_id,
+                    Purchase.deleted_at.is_(None),
+                    Purchase.sku_id == Sku.id,
+                ),
+            ),
+        )
+    )
 
 
 @dataclass(frozen=True)

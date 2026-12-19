@@ -28,6 +28,7 @@ vi.mock("@/api/client", async (orig) => {
       createPurchase: vi.fn(),
       createVendor: vi.fn(),
       getProduct: vi.fn(),
+      purchaseBasis: vi.fn(),
       addSku: vi.fn(),
       uploadAttachment: vi.fn(),
       aiExtractIntake: vi.fn(),
@@ -53,6 +54,7 @@ function wrap(ui: React.ReactNode) {
 describe("v2 Drawers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.purchaseBasis).mockResolvedValue([]);
     localStorage.clear();
   });
 
@@ -331,7 +333,12 @@ describe("v2 Drawers", () => {
       normalized: "5060568320014",
       barcode_type: "ean13",
       source: "local",
-      local_match: { product_id: "p1", sku_id: "s1", product_name: "글렌알라키 15년" },
+      local_match: {
+        product_id: "p1",
+        sku_id: "s1",
+        volume_ml: 700,
+        product_name: "글렌알라키 15년",
+      },
     } as never);
     vi.mocked(api.getProduct).mockResolvedValueOnce({
       id: "p1",
@@ -362,19 +369,43 @@ describe("v2 Drawers", () => {
     expect(await screen.findByText(/카메라를 시작할 수 없습니다/)).toBeInTheDocument();
   });
 
-  it("StoreScanDrawer evaluates store buy verdicts against local avg price and AI range", async () => {
+  it("StoreScanDrawer compares the same SKU paid median and supported web prices", async () => {
+    vi.mocked(api.purchaseBasis).mockResolvedValueOnce([
+      {
+        sku_id: "s1",
+        volume_ml: 700,
+        sample_count: 1,
+        median_price: "100000",
+        free_count: 0,
+        missing_count: 0,
+        min_price: "100000",
+        min_date: null,
+        min_vendor: null,
+        recent_price: "100000",
+        recent_date: null,
+        recent_vendor: null,
+      },
+    ]);
     vi.mocked(api.lookupBarcode).mockResolvedValueOnce({
       barcode: "5060568320014",
       normalized: "5060568320014",
       barcode_type: "ean13",
       source: "local",
-      local_match: { product_id: "p1", sku_id: "s1", product_name: "글렌알라키 15년" },
+      local_match: {
+        product_id: "p1",
+        sku_id: "s1",
+        volume_ml: 700,
+        product_name: "글렌알라키 15년",
+      },
     } as never);
     vi.mocked(api.getProduct).mockResolvedValueOnce({
       id: "p1",
       name: "글렌알라키 15년",
       effective_rating: "9",
       metrics: { in_stock_count: 1, avg_paid_price: "100000" },
+      sku_summaries: [
+        { sku_id: "s1", volume_ml: 700, metrics: { in_stock_count: 1, avg_paid_price: "100000" } },
+      ],
     } as never);
 
     wrap(<StoreScanDrawer open onOpenChange={vi.fn()} onRegisterPrefill={vi.fn()} />);
@@ -386,13 +417,13 @@ describe("v2 Drawers", () => {
 
     const priceInput = screen.getByLabelText(/매장 판매가/);
     fireEvent.change(priceInput, { target: { value: "85000" } });
-    expect(screen.getByText(/내 평단가보다 15% 저렴/)).toBeInTheDocument();
+    expect(await screen.findByText(/같은 규격 중앙값보다 15% 저렴/)).toBeInTheDocument();
 
     fireEvent.change(priceInput, { target: { value: "102000" } });
-    expect(screen.getByText(/평단가 수준/)).toBeInTheDocument();
+    expect(screen.getByText(/중앙값 수준/)).toBeInTheDocument();
 
     fireEvent.change(priceInput, { target: { value: "130000" } });
-    expect(screen.getByText(/내 평단가보다 30% 비쌈/)).toBeInTheDocument();
+    expect(screen.getByText(/같은 규격 중앙값보다 30% 비쌈/)).toBeInTheDocument();
 
     // AI range verdict branches + sources + web search badge
     vi.mocked(api.lookupBarcode).mockResolvedValueOnce({
@@ -405,11 +436,20 @@ describe("v2 Drawers", () => {
       query: "9999999999999",
       name_ko: "미등록 위스키",
       summary: "시세 요약",
+      volume_ml: 700,
+      price_evidence: "matched",
+      search_status: "ok",
+      searched_at: "2026-12-01T00:00:00Z",
       market_price_min_krw: 100000,
       market_price_max_krw: 150000,
       used_web_search: true,
       sources: [
-        { title: "공식몰", url: "https://shop.example.com/item", domain: "shop.example.com" },
+        {
+          title: "공식몰",
+          url: "https://shop.example.com/item",
+          domain: "shop.example.com",
+          matched_price: true,
+        },
         { title: "잘못된링크", url: "javascript:alert(1)", domain: "bad" },
       ],
       provider: "openai",
@@ -420,15 +460,16 @@ describe("v2 Drawers", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "조회" }));
     expect(await screen.findByText(/미등록 바코드/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("매장 규격 (ml)"), { target: { value: "700" } });
     fireEvent.click(screen.getByRole("button", { name: /AI 시세·정보 조회/ }));
     expect(await screen.findByText("웹 검색 근거 포함")).toBeInTheDocument();
     expect(screen.getByText("공식몰")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/매장 판매가/), { target: { value: "80000" } });
-    expect(screen.getByText(/AI 시세 하단 이하/)).toBeInTheDocument();
+    expect(screen.getByText(/확인 가격 하단 미만/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/매장 판매가/), { target: { value: "120000" } });
-    expect(screen.getByText(/적정 시세 범위/)).toBeInTheDocument();
+    expect(screen.getByText(/확인 가격 범위 안/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/매장 판매가/), { target: { value: "180000" } });
-    expect(screen.getByText(/AI 시세 상단 초과/)).toBeInTheDocument();
+    expect(screen.getByText(/확인 가격 상단 초과/)).toBeInTheDocument();
   });
 
   it("QuickIntakeDrawer supports FX purchase, receipt upload, and EditTastingModal saves edits", async () => {
@@ -465,6 +506,7 @@ describe("v2 Drawers", () => {
           foreign_unit_price: "15000",
           unit_paid_price: "138000",
         }),
+        expect.stringMatching(/^[0-9a-f]+-purchase$/),
       ),
     );
     expect(await screen.findByText(/영수증 사진 업로드에 실패했습니다/)).toBeInTheDocument();
@@ -535,6 +577,7 @@ describe("v2 Drawers", () => {
         onClose={vi.fn()}
       />,
     );
+    fireEvent.change(screen.getByLabelText("시음 메모"), { target: { value: "수정" } });
     fireEvent.click(screen.getByRole("button", { name: "수정 저장" }));
     expect(await screen.findByText("시음 수정에 실패했습니다")).toBeInTheDocument();
     uEditErr.unmount();

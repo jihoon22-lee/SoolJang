@@ -6,6 +6,7 @@
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
@@ -219,6 +220,20 @@ def normalize_name_for_matching(name: str) -> str:
     않게 하는 것이 목적이다. 구두점을 지운 뒤 공백을 다시 축약해야 `A - B` 가
     `A  B`(공백 2개)로 남지 않는다.
     """
-    lowered = name.strip().lower()
-    without_punctuation = re.sub(r"[^0-9a-z가-힣\s\u3000]+", " ", lowered)
-    return re.sub(r"[\s\u3000]+", " ", without_punctuation).strip()
+    # 한자·가나·악센트 문자를 지우면 서로 다른 제품이 같은 빈 키로 합쳐진다.
+    folded = unicodedata.normalize("NFKC", name).casefold()
+    if not any(ch.isalnum() for ch in folded):
+        return ""
+    separated = "".join(
+        ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " " for ch in folded
+    )
+    return " ".join(separated.split())
+
+
+def product_name_key_error(normalized_name: str) -> str | None:
+    """온라인 등록과 CSV 미리보기의 이름 식별 가능 조건을 통일한다."""
+    if not normalized_name:
+        return "제품 이름에는 문자나 숫자가 필요합니다"
+    if len(normalized_name) > 300:
+        return "정규화한 제품 이름은 300자를 넘을 수 없습니다"
+    return None

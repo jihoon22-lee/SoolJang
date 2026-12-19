@@ -1,6 +1,7 @@
 """완료된 DB·uploads 복구 묶음만 게시하고 빈 격리 대상에 복원한다.
 
-CLI는 scripts/backup.sh. DB와 파일의 원자성을 주장하지 않으며 쓰기 중지를 필수로 한다.
+수동 백업은 모든 쓰기를 중지한 뒤 실행한다. 야간 경로는 별도 격리 서버에서 덤프를
+복원하고 참조를 대조한 후에만 동일한 형식으로 게시한다.
 키는 환경으로만 입력하고 manifest에는 암호화된 복구 확인 문장만 보관한다.
 """
 
@@ -18,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,6 +64,11 @@ def inventory(directory: Path) -> dict[str, dict[str, str | int]]:
 def require_space(path: Path, required: int, reserve: int = RESERVE_BYTES) -> None:
     if reserve < 0 or shutil.disk_usage(path).free < required + reserve:
         raise RecoveryError("복구 작업용 여유 공간이 부족합니다")
+
+
+def database_name() -> str:
+    """수동 백업과 야간 백업이 같은 Compose DB를 가리키도록 한다."""
+    return os.environ.get("SOOLJANG_DB_NAME", os.environ.get("POSTGRES_DB", "sooljang"))
 
 
 def key_from_environment() -> Fernet | MultiFernet:
@@ -110,6 +118,7 @@ class Database:
     name: str
     local: bool = False
     timeout: int = 600
+    client_env: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,62}", self.name):
@@ -134,11 +143,16 @@ class Database:
             command = [str(Path(os.environ.get("SOOLJANG_PG_BIN", "")) / program), *arguments]
         else:
             if program in {"psql", "pg_dump", "pg_restore"} and "-d" in arguments:
-                arguments = ["-U", os.environ.get("SOOLJANG_DB_USER", "sooljang"), *arguments]
+                arguments = [
+                    "-U",
+                    os.environ.get("SOOLJANG_DB_USER", os.environ.get("POSTGRES_USER", "sooljang")),
+                    *arguments,
+                ]
             command = self.compose(["exec", "-T", "db", program, *arguments])
         try:
             completed = subprocess.run(
                 command,
+                env=self.client_env,
                 stdin=source,
                 stdout=destination or subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -318,12 +332,30 @@ def prune_backups(directory: Path, keep: int, database: Database) -> None:
         if not BUNDLE_PATTERN.fullmatch(path.name) or path.is_symlink() or not path.is_dir():
             continue
         try:
-            verify_bundle(path, database)
+            if verify_bundle(path, database).get("mode") == "nightly":
+                continue
         except RecoveryError:
             continue
         valid.append(path)
     for path in valid[keep:]:
         shutil.rmtree(path)
+
+
+@contextmanager
+def backup_lock(directory: Path) -> Iterator[None]:
+    if directory.is_symlink():
+        raise RecoveryError("백업 경로에 symlink를 사용할 수 없습니다")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
+    lock_descriptor = os.open(
+        directory / ".backup.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+    )
+    with os.fdopen(lock_descriptor, "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RecoveryError("다른 백업 작업이 실행 중입니다") from exc
+        yield
 
 
 def create_backup(
@@ -346,18 +378,7 @@ def create_backup(
         raise RecoveryError("앱 버전 형식이 유효하지 않습니다")
     database.require_quiesced(writes_stopped)
     fernet = key_from_environment()
-    if directory.is_symlink():
-        raise RecoveryError("백업 경로에 symlink를 사용할 수 없습니다")
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    directory.chmod(0o700)
-    lock_descriptor = os.open(
-        directory / ".backup.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
-    )
-    with os.fdopen(lock_descriptor, "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RecoveryError("다른 백업 작업이 실행 중입니다") from exc
+    with backup_lock(directory):
         return _create_backup(
             database,
             directory,
@@ -367,6 +388,101 @@ def create_backup(
             reserve=reserve,
             app_version=app_version,
         )
+
+
+def copy_uploads(
+    database: Database,
+    directory: Path,
+    staging: Path,
+    uploads: Path | None,
+    database_bytes: int,
+    reserve: int,
+) -> dict[str, dict[str, str | int]]:
+    if uploads is None:
+        if database.local:
+            raise RecoveryError("local 백업은 --uploads 경로가 필요합니다")
+        try:
+            subprocess.run(
+                database.compose(["cp", "api:/app/uploads/.", str(staging / "uploads")]),
+                check=True,
+                capture_output=True,
+                timeout=database.timeout,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RecoveryError("API에서 uploads를 복사하지 못했습니다") from exc
+        files = inventory(staging / "uploads")
+    else:
+        if uploads.is_symlink():
+            raise RecoveryError("원본 uploads 경로에 symlink를 사용할 수 없습니다")
+        uploads = uploads.resolve(strict=True)
+        if directory.resolve().is_relative_to(uploads):
+            raise RecoveryError("백업 디렉터리를 uploads 내부에 둘 수 없습니다")
+        files = inventory(uploads)
+        require_space(
+            directory,
+            database_bytes + sum(int(row["bytes"]) for row in files.values()) * 2,
+            reserve,
+        )
+        shutil.copytree(uploads, staging / "uploads", symlinks=True)
+    return files
+
+
+def dump_database(database: Database, staging: Path) -> None:
+    with (staging / "database.dump").open("xb") as dump:
+        database.run("pg_dump", ["-d", database.name, "-Fc", "--compress=gzip:6"], destination=dump)
+        dump.flush()
+        os.fsync(dump.fileno())
+
+
+def publish_bundle(
+    database: Database,
+    final: Path,
+    staging: Path,
+    state: dict[str, Any],
+    files: dict[str, dict[str, str | int]],
+    fernet: Fernet | MultiFernet,
+    database_bytes: int,
+    started: str,
+    app_version: str,
+    *,
+    nightly: bool,
+) -> Path:
+    directory = final.parent
+    manifest = {
+        "format_version": FORMAT_VERSION,
+        "app_version": app_version,
+        "backup_tool_version": __version__,
+        "database_name": database.name,
+        "started_at": started,
+        "completed_at": datetime.now(UTC).isoformat(),
+        "consistency": (
+            "pg_dump snapshot restored in isolated PostgreSQL, attachment bytes verified"
+            if nightly
+            else "all-writers-stopped; pg_dump snapshot and file copy are separate"
+        ),
+        "key_check": fernet.encrypt(KEY_PROBE).decode(),
+        "state": state,
+        "mode": "nightly" if nightly else "manual",
+        "database": {
+            "sha256": digest(staging / "database.dump"),
+            "bytes": (staging / "database.dump").stat().st_size,
+            "storage_bytes": database_bytes,
+        },
+        "uploads": files,
+    }
+    (staging / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+    (staging / "COMPLETE").write_text(digest(staging / "manifest.json") + "\n")
+    secure_tree(staging)
+    verify_bundle(staging, database)
+    sync_tree(staging)
+    # COMPLETE는 임시 폴더 안에서 검증되며 최종 이름은 검증 뒤 한 번에 게시한다.
+    staging.rename(final)
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    return final
 
 
 def _create_backup(
@@ -389,79 +505,47 @@ def _create_backup(
         before = database.state(fernet)
         if not before["schema_revisions"]:
             raise RecoveryError("스키마 리비전이 없는 DB는 완전한 앱 백업으로 게시할 수 없습니다")
-        if uploads is None:
-            if database.local:
-                raise RecoveryError("local 백업은 --uploads 경로가 필요합니다")
-            try:
-                subprocess.run(
-                    database.compose(["cp", "api:/app/uploads/.", str(staging / "uploads")]),
-                    check=True,
-                    capture_output=True,
-                    timeout=database.timeout,
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                raise RecoveryError("중지된 API에서 uploads를 복사하지 못했습니다") from exc
-            files = inventory(staging / "uploads")
-        else:
-            if uploads.is_symlink():
-                raise RecoveryError("원본 uploads 경로에 symlink를 사용할 수 없습니다")
-            uploads = uploads.resolve(strict=True)
-            if directory.resolve().is_relative_to(uploads):
-                raise RecoveryError("백업 디렉터리를 uploads 내부에 둘 수 없습니다")
-            files = inventory(uploads)
-            require_space(
-                directory,
-                database_bytes + sum(int(row["bytes"]) for row in files.values()) * 2,
-                reserve,
-            )
-            shutil.copytree(uploads, staging / "uploads", symlinks=True)
+        files = copy_uploads(database, directory, staging, uploads, database_bytes, reserve)
         validate_attachments(before, files)
-        with (staging / "database.dump").open("xb") as dump:
-            database.run(
-                "pg_dump", ["-d", database.name, "-Fc", "--compress=gzip:6"], destination=dump
-            )
-            dump.flush()
-            os.fsync(dump.fileno())
+        dump_database(database, staging)
         after = database.state(fernet)
         if after != before or files != inventory(staging / "uploads"):
             raise RecoveryError("백업 중 DB 또는 uploads가 변경되었습니다")
         if uploads is not None and files != inventory(uploads):
             raise RecoveryError("백업 중 원본 uploads가 변경되었습니다")
-        manifest = {
-            "format_version": FORMAT_VERSION,
-            "app_version": app_version,
-            "backup_tool_version": __version__,
-            "database_name": database.name,
-            "started_at": started,
-            "completed_at": datetime.now(UTC).isoformat(),
-            "consistency": "all-writers-stopped; pg_dump snapshot and file copy are separate",
-            "key_check": fernet.encrypt(KEY_PROBE).decode(),
-            "state": before,
-            "database": {
-                "sha256": digest(staging / "database.dump"),
-                "bytes": (staging / "database.dump").stat().st_size,
-                "storage_bytes": database_bytes,
-            },
-            "uploads": files,
-        }
-        (staging / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
-        (staging / "COMPLETE").write_text(digest(staging / "manifest.json") + "\n")
-        secure_tree(staging)
-        verify_bundle(staging, database)
-        sync_tree(staging)
-        # COMPLETE는 임시 폴더 안에서 검증되며 최종 이름은 검증 뒤 한 번에 게시한다.
-        final = directory / name
-        staging.rename(final)
-        descriptor = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        final = publish_bundle(
+            database,
+            directory / name,
+            staging,
+            before,
+            files,
+            fernet,
+            database_bytes,
+            started,
+            app_version,
+            nightly=False,
+        )
         prune_backups(directory, keep, database)
         return final
     finally:
         if staging.exists():
             shutil.rmtree(staging)
+
+
+def restore_dump(bundle: Path, database: Database) -> None:
+    with (bundle / "database.dump").open("rb") as dump:
+        database.run(
+            "pg_restore",
+            [
+                "-d",
+                database.name,
+                "--exit-on-error",
+                "--single-transaction",
+                "--no-owner",
+                "--no-privileges",
+            ],
+            source=dump,
+        )
 
 
 def restore_backup(
@@ -488,19 +572,7 @@ def restore_backup(
         shutil.copytree(bundle / "uploads", staging / "uploads", symlinks=True)
         if inventory(staging / "uploads") != manifest["uploads"]:
             raise RecoveryError("복구용 uploads 복사 검증에 실패했습니다")
-        with (bundle / "database.dump").open("rb") as dump:
-            database.run(
-                "pg_restore",
-                [
-                    "-d",
-                    database.name,
-                    "--exit-on-error",
-                    "--single-transaction",
-                    "--no-owner",
-                    "--no-privileges",
-                ],
-                source=dump,
-            )
+        restore_dump(bundle, database)
         state = database.state(key_from_environment())
         if state != manifest["state"]:
             raise RecoveryError(
@@ -523,7 +595,10 @@ def main() -> int:
     group.add_argument("--verify", type=Path)
     group.add_argument("--restore", type=Path)
     parser.add_argument("--local", action="store_true")
-    parser.add_argument("--database", default=os.environ.get("SOOLJANG_DB_NAME", "sooljang"))
+    parser.add_argument(
+        "--database",
+        default=database_name(),
+    )
     parser.add_argument("--target-db")
     parser.add_argument("--uploads", type=Path)
     parser.add_argument("--writes-stopped", action="store_true")

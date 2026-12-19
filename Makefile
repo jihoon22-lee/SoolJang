@@ -97,8 +97,9 @@ typecheck: ## 정적 타입 검사
 	npm --prefix web run typecheck
 
 .PHONY: test
-test: ## 테스트 실행 (브랜치 커버리지 85% / 80% 강제)
-	SOOLJANG_DATABASE_URL=$(TEST_DB_URL) uv run pytest
+test: ## 테스트 실행 (Python·웹 브랜치 커버리지 각각 85% 강제)
+	SOOLJANG_DATABASE_URL=$(TEST_DB_URL) uv run --frozen pytest --cov-report=json:.coverage.branches.json
+	uv run --frozen python scripts/check_branch_coverage.py .coverage.branches.json
 	npm --prefix web run test:coverage
 
 .PHONY: migration-check

@@ -20,6 +20,7 @@ from sooljang.api.routes import (
     ai,
     attachments,
     auth,
+    backup,
     barcodes,
     categories,
     exports,
@@ -128,6 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     protected = Depends(active_session)
     for router in (
         categories.router,
+        backup.router,
         products.router,
         products.skus_router,
         purchases.vendors_router,

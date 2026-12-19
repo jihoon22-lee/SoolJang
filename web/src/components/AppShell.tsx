@@ -14,13 +14,17 @@ import {
   WifiOff,
   Wine,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { cn } from "@/lib/cn";
+import { usePendingUpdate } from "@/lib/swUpdate";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "./AuthGate";
-import { CommandPalette } from "./CommandPalette";
-import { Modal } from "./ui/ModalDrawer";
+
+const CommandPalette = lazy(() =>
+  import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+const Modal = lazy(() => import("./ui/ModalDrawer").then((m) => ({ default: m.Modal })));
 
 export interface ShellQuickActions {
   openQuickPour: () => void;
@@ -50,26 +54,25 @@ export function AppShell({
   const [offline, setOffline] = useState(() =>
     typeof navigator !== "undefined" ? !navigator.onLine : false,
   );
-  const [swUpdater, setSwUpdater] = useState<((reloadPage?: boolean) => Promise<void>) | null>(
-    null,
-  );
+  const swUpdater = usePendingUpdate();
 
   useEffect(() => {
-    const goOff = () => setOffline(true);
-    const goOn = () => setOffline(false);
-    const onSwUpdate = (ev: Event) => {
-      const detail = (ev as CustomEvent).detail;
-      if (typeof detail === "function") {
-        setSwUpdater(() => detail as (reloadPage?: boolean) => Promise<void>);
+    const onCommand = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.isComposing && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setHubOpen(false);
+        setCmdOpen((prev) => !prev);
       }
     };
+    const goOff = () => setOffline(true);
+    const goOn = () => setOffline(false);
+    window.addEventListener("keydown", onCommand);
     window.addEventListener("offline", goOff);
     window.addEventListener("online", goOn);
-    window.addEventListener("sooljang:sw-update", onSwUpdate);
     return () => {
+      window.removeEventListener("keydown", onCommand);
       window.removeEventListener("offline", goOff);
       window.removeEventListener("online", goOn);
-      window.removeEventListener("sooljang:sw-update", onSwUpdate);
     };
   }, []);
 
@@ -213,7 +216,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => void swUpdater(true)}
-            className="rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+            className="min-h-11 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
           >
             지금 새로고침
           </button>
@@ -284,62 +287,68 @@ export function AppShell({
       </nav>
 
       {/* + Quick-Log Hub Modal */}
-      <Modal
-        open={hubOpen}
-        onOpenChange={setHubOpen}
-        title="무엇을 기록할까요?"
-        description="자주 쓰는 작업을 한 번에 실행합니다."
-        size="sm"
-      >
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => dispatchAction("pour")}
-            className="flex flex-col items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-4 text-left transition-colors hover:border-[var(--accent)]"
+      <Suspense fallback={null}>
+        {hubOpen && (
+          <Modal
+            open={hubOpen}
+            onOpenChange={setHubOpen}
+            title="무엇을 기록할까요?"
+            description="자주 쓰는 작업을 한 번에 실행합니다."
+            size="sm"
           >
-            <GlassWater className="h-5 w-5 text-[var(--accent)]" />
-            <div>
-              <p className="text-sm font-semibold">한 잔 기록</p>
-              <p className="mt-0.5 text-xs text-[var(--ink-muted)]">열린 병 또는 바 한 잔</p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => dispatchAction("pour")}
+                className="flex flex-col items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-4 text-left transition-colors hover:border-[var(--accent)]"
+              >
+                <GlassWater className="h-5 w-5 text-[var(--accent)]" />
+                <div>
+                  <p className="text-sm font-semibold">한 잔 기록</p>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">열린 병 또는 바 한 잔</p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => dispatchAction("intake")}
+                className="flex flex-col items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-4 text-left transition-colors hover:border-[var(--accent)]"
+              >
+                <Camera className="h-5 w-5 text-[var(--accent)]" />
+                <div>
+                  <p className="text-sm font-semibold">산 술 등록</p>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">라벨·영수증 AI OCR 지원</p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => dispatchAction("scan")}
+                className="flex flex-col items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-4 text-left transition-colors hover:border-[var(--accent)]"
+              >
+                <ScanBarcode className="h-5 w-5 text-[var(--accent)]" />
+                <div>
+                  <p className="text-sm font-semibold">매장 바코드 스캔</p>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">보유·구매가·시세 확인</p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => dispatchAction("sommelier")}
+                className="flex flex-col items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-4 text-left transition-colors hover:border-[var(--accent)]"
+              >
+                <Sparkles className="h-5 w-5 text-[var(--accent)]" />
+                <div>
+                  <p className="text-sm font-semibold">AI 소믈리에</p>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">오늘 뭐 마실까 추천</p>
+                </div>
+              </button>
             </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => dispatchAction("intake")}
-            className="flex flex-col items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-4 text-left transition-colors hover:border-[var(--accent)]"
-          >
-            <Camera className="h-5 w-5 text-[var(--accent)]" />
-            <div>
-              <p className="text-sm font-semibold">산 술 등록</p>
-              <p className="mt-0.5 text-xs text-[var(--ink-muted)]">라벨·영수증 AI OCR 지원</p>
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => dispatchAction("scan")}
-            className="flex flex-col items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-4 text-left transition-colors hover:border-[var(--accent)]"
-          >
-            <ScanBarcode className="h-5 w-5 text-[var(--accent)]" />
-            <div>
-              <p className="text-sm font-semibold">매장 바코드 스캔</p>
-              <p className="mt-0.5 text-xs text-[var(--ink-muted)]">보유·구매가·시세 확인</p>
-            </div>
-          </button>
-          <button
-            type="button"
-            onClick={() => dispatchAction("sommelier")}
-            className="flex flex-col items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] p-4 text-left transition-colors hover:border-[var(--accent)]"
-          >
-            <Sparkles className="h-5 w-5 text-[var(--accent)]" />
-            <div>
-              <p className="text-sm font-semibold">AI 소믈리에</p>
-              <p className="mt-0.5 text-xs text-[var(--ink-muted)]">오늘 뭐 마실까 추천</p>
-            </div>
-          </button>
-        </div>
-      </Modal>
+          </Modal>
+        )}
 
-      <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} onQuickAction={dispatchAction} />
+        {cmdOpen && (
+          <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} onQuickAction={dispatchAction} />
+        )}
+      </Suspense>
     </div>
   );
 }

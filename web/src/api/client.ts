@@ -24,6 +24,7 @@ export type VendorItem = Schemas["VendorOut"];
 
 export type ProductItem = Schemas["ProductOut"];
 export type ProductPage = Schemas["ProductPage"];
+export type PurchaseBasis = Schemas["PurchaseBasisOut"];
 export type SimilarProductItem = Schemas["SimilarProductOut"];
 export type ProductMetrics = Schemas["ProductMetricsOut"];
 export type SkuItem = Schemas["SkuOut"];
@@ -31,6 +32,8 @@ export type PurchaseItem = Schemas["PurchaseOut"];
 export type BottleItem = Schemas["sooljang__api__schemas__tasting__BottleOut"];
 export type DrinkableBottleItem = Schemas["DrinkableBottleOut"];
 export type TastingItem = Schemas["TastingOut"];
+export type HistoryKind = "purchases" | "bottles" | "tastings";
+export type HistoryItem = Schemas["HistoryEventOut"];
 export type TastingPage = Schemas["TastingPageOut"];
 export type TastingSummary = Schemas["TastingSummaryOut"];
 export type TastingCalendarDay = Schemas["TastingCalendarDay"];
@@ -98,6 +101,12 @@ export class ApiError extends Error {
 const API_BASE = "/api/v1";
 const CSRF_COOKIE_NAME = "sooljang_csrf";
 
+let readingSnapshot = false;
+
+export function setReadOnlySnapshot(locked: boolean) {
+  readingSnapshot = locked;
+}
+
 let memoryCsrfToken: string | null = null;
 let unauthorizedListener: (() => void) | null = null;
 
@@ -151,6 +160,7 @@ async function request<T>(
     params?: Record<string, unknown>;
     signal?: AbortSignal;
     suppressUnauthorized?: boolean;
+    idempotencyKey?: string | undefined;
   },
 ): Promise<T> {
   const url = `${API_BASE}${path}${buildQuery(options?.params)}`;
@@ -166,6 +176,13 @@ async function request<T>(
   }
 
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    if (readingSnapshot || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      throw new ApiError({
+        status: 0,
+        detail: "오프라인입니다. 연결을 복구한 뒤 직접 다시 저장해 주세요.",
+      });
+    }
+    if (options?.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
     const csrf = readCsrfToken();
     if (csrf) headers.set("X-CSRF-Token", csrf);
   }
@@ -186,6 +203,14 @@ async function request<T>(
   const contentType = res.headers.get("content-type") ?? "";
   const isJson = contentType.includes("json");
   const payload = isJson ? await res.json().catch(() => null) : await res.text().catch(() => "");
+
+  if (res.ok && (!isJson || payload === null)) {
+    // 프록시의 200 HTML 또는 본문 중단을 쓰기 완료로 처리하면 재시도 키가 사라진다.
+    throw new ApiError({
+      status: 0,
+      detail: "응답 내용을 확인하지 못했습니다. 같은 요청으로 다시 확인하세요.",
+    });
+  }
 
   if (!res.ok) {
     if (res.status === 401 && !options?.suppressUnauthorized && unauthorizedListener) {
@@ -241,31 +266,48 @@ export const api = {
   listProducts: (params?: Record<string, unknown>) =>
     request<ProductPage>("GET", "/products", params ? { params } : undefined),
   getProduct: (id: string) => request<ProductItem>("GET", `/products/${id}`),
-  createProduct: (body: Schemas["ProductCreate"]) =>
-    request<ProductItem>("POST", "/products", { body }),
+  createProduct: (body: Schemas["ProductCreate"], idempotencyKey?: string) =>
+    request<ProductItem>("POST", "/products", { body, idempotencyKey }),
   updateProduct: (id: string, body: Schemas["ProductUpdate"]) =>
     request<ProductItem>("PATCH", `/products/${id}`, { body }),
-  deleteProduct: (id: string) => request<void>("DELETE", `/products/${id}`),
-  setProductCover: (id: string, attachment_id: string | null) =>
-    request<ProductItem>("PATCH", `/products/${id}/cover`, { body: { attachment_id } }),
+  deleteProduct: (id: string, if_unmodified_since?: string) =>
+    request<void>("DELETE", `/products/${id}`, { params: { if_unmodified_since } }),
+  setProductCover: (id: string, attachment_id: string | null, if_unmodified_since?: string) =>
+    request<ProductItem>("PATCH", `/products/${id}/cover`, {
+      body: { attachment_id, if_unmodified_since },
+    }),
   bulkUpdateProducts: (body: Schemas["ProductBulkUpdate"]) =>
     request<{ updated: number }>("POST", "/products/bulk-update", { body }),
+  purchaseBasis: (id: string) => request<PurchaseBasis[]>("GET", `/products/${id}/purchase-basis`),
+  rateRecommendation: (
+    id: string,
+    candidateId: string,
+    feedback: Schemas["RecommendationVote"]["feedback"],
+  ) =>
+    request<Schemas["RecommendationFeedbackOut"]>(
+      "PUT",
+      `/products/${id}/similar/${candidateId}/feedback`,
+      { body: { feedback } },
+    ),
   similarProducts: (id: string, limit = 5) =>
     request<SimilarProductItem[]>("GET", `/products/${id}/similar`, { params: { limit } }),
   addSku: (productId: string, body: Schemas["SkuCreate"]) =>
     request<SkuItem>("POST", `/products/${productId}/skus`, { body }),
   updateSku: (skuId: string, body: Schemas["SkuUpdate"]) =>
     request<SkuItem>("PATCH", `/skus/${skuId}`, { body }),
-  deleteSku: (skuId: string) => request<void>("DELETE", `/skus/${skuId}`),
+  deleteSku: (skuId: string, if_unmodified_since?: string) =>
+    request<void>("DELETE", `/skus/${skuId}`, { params: { if_unmodified_since } }),
 
   // --- Purchases & Vendors ---
+  getPurchase: (id: string) => request<PurchaseItem>("GET", `/purchases/${id}`),
   listPurchases: (params?: Record<string, unknown>) =>
     request<PurchaseItem[]>("GET", "/purchases", params ? { params } : undefined),
-  createPurchase: (body: Schemas["PurchaseCreate"]) =>
-    request<PurchaseItem>("POST", "/purchases", { body }),
+  createPurchase: (body: Schemas["PurchaseCreate"], idempotencyKey?: string) =>
+    request<PurchaseItem>("POST", "/purchases", { body, idempotencyKey }),
   updatePurchase: (id: string, body: Schemas["PurchaseUpdate"]) =>
     request<PurchaseItem>("PATCH", `/purchases/${id}`, { body }),
-  deletePurchase: (id: string) => request<void>("DELETE", `/purchases/${id}`),
+  deletePurchase: (id: string, if_unmodified_since?: string) =>
+    request<void>("DELETE", `/purchases/${id}`, { params: { if_unmodified_since } }),
   splitPurchase: (id: string, body: Schemas["PurchaseSplit"]) =>
     request<PurchaseItem[]>("POST", `/purchases/${id}:split`, { body }),
   listPurchaseBottles: (id: string) => request<BottleItem[]>("GET", `/purchases/${id}/bottles`),
@@ -284,6 +326,7 @@ export const api = {
     request<DrinkableBottleItem[]>("GET", "/bottles/drinkable", params ? { params } : undefined),
   listDrinkSoonBottles: (limit = 10) =>
     request<DrinkableBottleItem[]>("GET", "/bottles/drink-soon", { params: { limit } }),
+  getBottle: (id: string) => request<BottleItem>("GET", `/bottles/${id}`),
   listBottles: (params?: Record<string, unknown>) =>
     request<BottleItem[]>("GET", "/bottles", params ? { params } : undefined),
   openBottle: (id: string, body: Schemas["OpenBottleRequest"] = {}) =>
@@ -294,22 +337,37 @@ export const api = {
     request<BottleItem>("POST", `/bottles/${id}:gift`, { body }),
   sellBottle: (id: string, body: Schemas["HandOverRequest"] = {}) =>
     request<BottleItem>("POST", `/bottles/${id}:sell`, { body }),
-  reopenBottle: (id: string) => request<BottleItem>("POST", `/bottles/${id}:reopen`),
-  unopenBottle: (id: string) => request<BottleItem>("POST", `/bottles/${id}:unopen`),
+  reopenBottle: (id: string, if_unmodified_since?: string) =>
+    request<BottleItem>("POST", `/bottles/${id}:reopen`, { params: { if_unmodified_since } }),
+  unopenBottle: (id: string, if_unmodified_since?: string) =>
+    request<BottleItem>("POST", `/bottles/${id}:unopen`, { params: { if_unmodified_since } }),
   setRemaining: (id: string, body: Schemas["SetRemainingRequest"]) =>
     request<BottleItem>("POST", `/bottles/${id}:remaining`, { body }),
-  moveBottleLocation: (id: string, storage_location_id: string | null) =>
-    request<BottleItem>("PATCH", `/bottles/${id}/location`, { body: { storage_location_id } }),
+  moveBottleLocation: (
+    id: string,
+    storage_location_id: string | null,
+    if_unmodified_since?: string,
+  ) =>
+    request<BottleItem>("PATCH", `/bottles/${id}/location`, {
+      body: { storage_location_id, if_unmodified_since },
+    }),
 
   listTastings: (params?: Record<string, unknown>) =>
     request<TastingPage>("GET", "/tastings", params ? { params } : undefined),
-  createTasting: (body: Schemas["TastingCreate"]) =>
-    request<TastingItem>("POST", "/tastings", { body }),
+  createTasting: (body: Schemas["TastingCreate"], idempotencyKey?: string) =>
+    request<TastingItem>("POST", "/tastings", { body, idempotencyKey }),
   updateTasting: (id: string, body: Schemas["TastingUpdate"]) =>
     request<TastingItem>("PATCH", `/tastings/${id}`, { body }),
-  deleteTasting: (id: string) => request<void>("DELETE", `/tastings/${id}`),
-  listDeletedTastings: () => request<TastingItem[]>("GET", "/tastings/deleted"),
-  restoreTasting: (id: string) => request<TastingItem>("POST", `/tastings/${id}/restore`),
+  deleteTasting: (id: string, if_unmodified_since?: string) =>
+    request<void>("DELETE", `/tastings/${id}`, { params: { if_unmodified_since } }),
+  listDeletedTastings: (offset = 0, limit = 100) =>
+    request<TastingItem[]>("GET", "/tastings/deleted", { params: { offset, limit } }),
+  restoreTasting: (id: string, if_unmodified_since?: string) =>
+    request<TastingItem>("POST", `/tastings/${id}/restore`, { params: { if_unmodified_since } }),
+  recordHistory: (kind: HistoryKind, id: string) =>
+    request<HistoryItem[]>("GET", `/${kind}/${id}/history`, { params: { detailed: true } }),
+  revertTasting: (id: string, eventId: string, body: Schemas["RevertTastingRequest"]) =>
+    request<TastingItem>("POST", `/tastings/${id}/history/${eventId}/revert`, { body }),
   tastingSummary: (params?: Record<string, unknown>) =>
     request<TastingSummary>("GET", "/tastings/summary", params ? { params } : undefined),
   tastingCalendar: (month: string) =>
@@ -368,23 +426,41 @@ export const api = {
     request<AttachmentItem>("POST", "/attachments", { formData }),
   deleteAttachment: (id: string) => request<void>("DELETE", `/attachments/${id}`),
 
-  qualityReport: () => request<QualityReport>("GET", "/quality"),
+  backupStatus: () => request<Schemas["BackupStatusOut"]>("GET", "/backup/status"),
+  qualityReport: (params?: Record<string, unknown>) =>
+    request<QualityReport>("GET", "/quality", params ? { params } : undefined),
+  exportCellar: async (params: Record<string, unknown>) => {
+    if (readingSnapshot || !navigator.onLine)
+      throw new ApiError({ status: 0, detail: "전체 CSV는 온라인에서 내려받을 수 있습니다." });
+    const res = await fetch(`${API_BASE}/exports/cellar.csv${buildQuery(params)}`, {
+      credentials: "same-origin",
+      headers: { Accept: "text/csv" },
+    });
+    if (res.status === 401) unauthorizedListener?.();
+    if (!res.ok || !res.headers.get("content-type")?.startsWith("text/csv")) {
+      throw new ApiError({ status: res.status, detail: "셀러 전체 내보내기에 실패했습니다." });
+    }
+    return { blob: await res.blob(), rows: Number(res.headers.get("X-Row-Count")) };
+  },
 
   analyzeLegacyCsv: (file: File) => {
     const fd = new FormData();
     fd.append("file", file);
     return request<ImportAnalysis>("POST", "/imports/legacy:analyze", { formData: fd });
   },
-  commitLegacyCsv: (file: File) => {
+  commitLegacyCsv: (file: File, digest?: string) => {
     const fd = new FormData();
     fd.append("file", file);
+    if (digest) fd.append("file_sha256", digest);
     return request<ImportCommitResult>("POST", "/imports/legacy:commit", { formData: fd });
   },
 
   // --- Stats & Insights ---
   statsSummary: () => request<StatsSummary>("GET", "/stats/summary"),
-  statsByCategory: (include_children = false) =>
-    request<CategoryStat[]>("GET", "/stats/by-category", { params: { include_children } }),
+  statsByCategory: (include_children = false, params?: Record<string, unknown>) =>
+    request<CategoryStat[]>("GET", "/stats/by-category", {
+      params: { ...params, include_children },
+    }),
   statsRankings: (limit = 10) =>
     request<RankingsOut>("GET", "/stats/rankings", { params: { limit } }),
   statsTimeseries: (params?: Record<string, unknown>) =>

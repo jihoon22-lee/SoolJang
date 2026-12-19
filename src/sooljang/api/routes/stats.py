@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from sooljang.api.deps import SessionDep, UserDep
+from sooljang.api.errors import ValidationFailedError
 from sooljang.api.schemas.stats import (
     CategoryStatOut,
     FlavorProfileOut,
@@ -40,6 +41,11 @@ from sooljang.application.stats import (
 )
 
 router = APIRouter(prefix="/stats", tags=["stats"])
+
+
+def _validate_period(date_from: date | None, date_to: date | None) -> None:
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise ValidationFailedError("시작일은 종료일보다 늦을 수 없습니다")
 
 
 def _entry_out(entry: RankingEntry) -> RankingEntryOut:
@@ -85,9 +91,20 @@ async def list_rankings(
 
 @router.get("/by-category", response_model=list[CategoryStatOut], summary="주종별 집계")
 async def list_by_category(
-    session: SessionDep, user_id: UserDep, include_children: bool = False
+    session: SessionDep,
+    user_id: UserDep,
+    include_children: bool = False,
+    date_from: Annotated[date | None, Query(description="구매일 시작 (당일 포함)")] = None,
+    date_to: Annotated[date | None, Query(description="구매일 종료 (당일 포함)")] = None,
 ) -> list[CategoryStatOut]:
-    stats = await get_category_rollup(session, user_id=user_id, include_children=include_children)
+    _validate_period(date_from, date_to)
+    stats = await get_category_rollup(
+        session,
+        user_id=user_id,
+        include_children=include_children,
+        date_from=date_from,
+        date_to=date_to,
+    )
     return [_category_out(stat) for stat in stats]
 
 
@@ -98,6 +115,7 @@ async def get_summary_route(session: SessionDep, user_id: UserDep) -> StatsSumma
 
 @router.post("/pivot", response_model=list[PivotCellOut], summary="커스텀 피벗")
 async def pivot(payload: PivotRequest, session: SessionDep, user_id: UserDep) -> list[PivotCellOut]:
+    _validate_period(payload.purchased_on_min, payload.purchased_on_max)
     cells = await get_pivot(
         session,
         user_id=user_id,
@@ -121,6 +139,7 @@ async def timeseries(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> list[TimeSeriesPointOut]:
+    _validate_period(date_from, date_to)
     points = await get_timeseries(session, user_id=user_id, date_from=date_from, date_to=date_to)
     return [_timeseries_point_out(point) for point in points]
 
@@ -138,6 +157,7 @@ async def period_insights(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> PeriodInsightsOut:
+    _validate_period(date_from, date_to)
     data = await get_period_insights(session, user_id=user_id, date_from=date_from, date_to=date_to)
     data["monthly_series"] = [_timeseries_point_out(p) for p in data["monthly_series"]]
     return PeriodInsightsOut(**data)
@@ -146,7 +166,7 @@ async def period_insights(
 @router.get(
     "/rebuy-candidates",
     response_model=list[RebuyCandidateOut],
-    summary="재구매 추천 후보 (재고 0 · 고평점)",
+    summary="재구매 추천 후보 (평점 8점 이상 · 재고 0 · 다 마신 이력 있음)",
 )
 async def rebuy_candidates(
     session: SessionDep,

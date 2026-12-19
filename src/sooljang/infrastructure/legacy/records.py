@@ -8,11 +8,16 @@
 임포트를 중단시키면 사용자는 아무것도 얻지 못한다.
 """
 
+import hashlib
+import json
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from sooljang.infrastructure.legacy.blocks import (
+    MAIN_COLUMN_COUNT,
     BlockSplitResult,
     load_main_block,
     split_main_block,
@@ -70,6 +75,7 @@ class LegacyRecord:
     """본 테이블 한 행에서 추출한 레코드."""
 
     line_number: int
+    source_row_id: str
     name: str
     normalized_name: str
     name_note: str | None
@@ -175,6 +181,18 @@ def _unit_price(total: Decimal | None, quantity: int) -> Decimal | None:
     return (total / Decimal(quantity)).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
+def _row_id(cells: tuple[str, ...], occurrences: Counter[str]) -> str:
+    """인코딩·줄바꿈·행 위치를 제외한 원본 셀과 동일 내용의 등장 순번을 보존한다."""
+    canonical = [
+        unicodedata.normalize("NFC", cell.strip().replace("\r\n", "\n").replace("\r", "\n"))
+        for cell in cells[:MAIN_COLUMN_COUNT]
+    ]
+    raw = json.dumps(canonical, ensure_ascii=False, separators=(",", ":")).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    occurrences[digest] += 1
+    return f"{digest}:{occurrences[digest]}"
+
+
 def build_records(block: BlockSplitResult) -> ParseReport:
     """분리된 본 테이블 블록을 레코드 목록으로 변환한다."""
     report = ParseReport(block=block)
@@ -183,6 +201,7 @@ def build_records(block: BlockSplitResult) -> ParseReport:
     # `종류` 는 그룹 구분자이므로 먼저 forward-fill 한다.
     raw_categories: list[str | None] = [_cell(row.cells, COL_CATEGORY) for row in data_rows]
     filled_categories = forward_fill_categories(raw_categories)
+    occurrences: Counter[str] = Counter()
 
     for row, raw_category in zip(data_rows, filled_categories, strict=True):
         cells = row.cells
@@ -232,6 +251,7 @@ def build_records(block: BlockSplitResult) -> ParseReport:
 
         record = LegacyRecord(
             line_number=row.line_number,
+            source_row_id=_row_id(cells, occurrences),
             name=name,
             normalized_name=normalize_name_for_matching(name),
             name_note=name_note,

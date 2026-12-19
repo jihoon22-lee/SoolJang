@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sooljang"
-version = "2.0.2"
+version = "2.0.3"
 description = "개인 주류 컬렉션 기록·관리·분석 플랫폼 (술장)"
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -53,6 +53,10 @@ packages = ["src/sooljang"]
 target-version = "py314"
 line-length = 100
 src = ["src", "tests"]
+
+[tool.ruff.per-file-target-version]
+# OnFailure는 앱 가상환경이 없는 경우에도 호스트 Python으로 실행한다.
+"scripts/backup_status.py" = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

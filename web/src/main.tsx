@@ -1,22 +1,25 @@
 import { registerSW } from "virtual:pwa-register";
-import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "@/App";
-import { createQueryClient, queryPersister, shouldPersistQuery } from "@/api/queryClient";
+import { clearLegacyCache, createQueryClient } from "@/api/queryClient";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ToastProvider } from "@/components/ui/Toast";
+import { setPendingUpdate } from "@/lib/swUpdate";
 import { ThemeProvider } from "@/lib/theme";
 import "@/styles/index.css";
 
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
-    window.dispatchEvent(new CustomEvent("sooljang:sw-update", { detail: updateSW }));
+    setPendingUpdate((reload) => updateSW(reload));
   },
 });
 
+clearLegacyCache();
+onlineManager.setOnline(navigator.onLine);
 const queryClient = createQueryClient();
 
 const container = document.getElementById("root");
@@ -28,22 +31,13 @@ createRoot(container).render(
   <StrictMode>
     <ErrorBoundary>
       <ThemeProvider>
-        <PersistQueryClientProvider
-          client={queryClient}
-          persistOptions={{
-            persister: queryPersister,
-            maxAge: 1000 * 60 * 60 * 24,
-            dehydrateOptions: {
-              shouldDehydrateQuery: shouldPersistQuery,
-            },
-          }}
-        >
+        <QueryClientProvider client={queryClient}>
           <ToastProvider>
             <BrowserRouter>
               <App />
             </BrowserRouter>
           </ToastProvider>
-        </PersistQueryClientProvider>
+        </QueryClientProvider>
       </ThemeProvider>
     </ErrorBoundary>
   </StrictMode>,

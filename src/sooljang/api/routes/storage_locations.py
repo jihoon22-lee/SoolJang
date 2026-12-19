@@ -10,6 +10,8 @@ from sqlalchemy import func, select
 
 from sooljang.api.deps import SessionDep, UserDep
 from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
+from sooljang.application.history import log_event
+from sooljang.application.write_locks import lock_user_writes
 from sooljang.clock import utc_now
 from sooljang.infrastructure.database.models import Bottle, BottleStatus, StorageLocation
 
@@ -82,6 +84,7 @@ async def create_location(
     name = payload.name.strip()
     if not name:
         raise ValidationFailedError("보관 위치 이름을 입력하세요")
+    await lock_user_writes(session, user_id)
     exists = await session.scalar(
         select(StorageLocation.id).where(
             StorageLocation.user_id == user_id,
@@ -104,6 +107,7 @@ async def update_location(
     session: SessionDep,
     user_id: UserDep,
 ) -> StorageLocationOut:
+    await lock_user_writes(session, user_id)
     loc = await session.scalar(
         select(StorageLocation).where(
             StorageLocation.id == location_id,
@@ -114,7 +118,9 @@ async def update_location(
     if loc is None:
         raise NotFoundError("보관 위치를 찾을 수 없습니다")
     data = payload.model_dump(exclude_unset=True)
-    if "name" in data and data["name"] is not None:
+    if any(not data[key] for key in ("name", "kind") if key in data):
+        raise ValidationFailedError("이름과 종류는 비워 둘 수 없습니다")
+    if "name" in data:
         cleaned = data["name"].strip()
         if not cleaned:
             raise ValidationFailedError("보관 위치 이름을 입력하세요")
@@ -131,12 +137,25 @@ async def update_location(
         data["name"] = cleaned
     for k, v in data.items():
         setattr(loc, k, v)
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Bottle)
+        .where(
+            Bottle.user_id == user_id,
+            Bottle.storage_location_id == loc.id,
+            Bottle.deleted_at.is_(None),
+            Bottle.status.in_([BottleStatus.UNOPENED, BottleStatus.OPEN]),
+        )
+    )
     await session.commit()
-    return StorageLocationOut(id=loc.id, name=loc.name, kind=loc.kind, note=loc.note)
+    return StorageLocationOut(
+        id=loc.id, name=loc.name, kind=loc.kind, note=loc.note, in_stock_count=count or 0
+    )
 
 
 @router.delete("/{location_id}", status_code=status.HTTP_204_NO_CONTENT, summary="보관 위치 삭제")
 async def delete_location(location_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+    await lock_user_writes(session, user_id)
     loc = await session.scalar(
         select(StorageLocation).where(
             StorageLocation.id == location_id,
@@ -147,9 +166,21 @@ async def delete_location(location_id: uuid.UUID, session: SessionDep, user_id: 
     if loc is None:
         raise NotFoundError("보관 위치를 찾을 수 없습니다")
     bottles = await session.scalars(
-        select(Bottle).where(Bottle.storage_location_id == location_id, Bottle.user_id == user_id)
+        select(Bottle).where(
+            Bottle.storage_location_id == location_id,
+            Bottle.user_id == user_id,
+            Bottle.deleted_at.is_(None),
+        )
     )
     for bottle in bottles:
+        log_event(
+            session,
+            user_id=user_id,
+            entity="bottle",
+            entity_id=bottle.id,
+            action="move",
+            detail={"from_location_id": location_id, "to_location_id": None},
+        )
         bottle.storage_location_id = None
     loc.deleted_at = utc_now()
     await session.commit()

@@ -54,8 +54,9 @@ class ImportReview(BaseModel):
     )
     failing_rows: list[int] = Field(
         default_factory=list,
-        description="적재하면 실패로 남을 행(용량 공란에 구매가 있는 행). 합계·표본에 넣지 않는다",
+        description="적재 시 실패할 행 번호. 합계와 표본에서 제외한다",
     )
+    failures: list[tuple[int, str]] = Field(default_factory=list, description="실패 행 번호와 원인")
 
 
 class ImportAnalysis(BaseModel):
@@ -65,6 +66,7 @@ class ImportAnalysis(BaseModel):
     매핑을 되돌리기 어렵다.
     """
 
+    file_sha256: str = Field(description="분석한 CSV 원문 바이트의 SHA-256")
     block: ImportBlockInfo
     totals: ImportTotals
     review: ImportReview

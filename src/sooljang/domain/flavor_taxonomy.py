@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from importlib.resources import files
 
 SENSORY_AXES: tuple[tuple[str, str], ...] = (
     ("body", "바디감"),
@@ -97,7 +99,10 @@ FLAVOR_TAXONOMY: dict[str, tuple[str, ...]] = {
     ),
 }
 
-DEFAULT_FLAVOR_GROUP = "whisky"
+DEFAULT_FLAVOR_GROUP = "spirits"
+GROUP_LABELS: dict[str, list[str]] = json.loads(
+    files("sooljang.domain").joinpath("flavor_groups.json").read_text(encoding="utf-8")
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,21 +117,9 @@ class ShelfLifeAdvice:
 def resolve_flavor_group(category_path: tuple[str, ...] | list[str]) -> str:
     """카테고리 경로에서 대표 향미 그룹 키를 결정한다."""
     joined = " ".join(category_path).lower()
-    if any(k in joined for k in ("위스키", "whisky", "whiskey", "버번", "싱글몰트", "스카치")):
-        return "whisky"
-    if any(k in joined for k in ("와인", "wine", "포트", "셰리", "샴페인", "스파클링")):
-        return "wine"
-    if any(k in joined for k in ("사케", "sake", "니혼슈", "청주")):
-        return "sake"
-    if any(k in joined for k in ("맥주", "beer", "에일", "라거", "스타우트", "ipa")):
-        return "beer"
-    if any(k in joined for k in ("전통주", "막걸리", "탁주", "약주", "증류식 소주")):
-        return "traditional"
-    tokens = {part.strip().lower() for part in category_path}
-    if any(
-        k in joined for k in ("데낄라", "메즈칼", "보드카", "브랜디", "리큐르", "백주", "증류주")
-    ) or bool(tokens & {"진", "럼", "gin", "rum"}):
-        return "spirits"
+    for group, labels in GROUP_LABELS.items():
+        if any(label in joined for label in labels):
+            return group
     return DEFAULT_FLAVOR_GROUP
 
 

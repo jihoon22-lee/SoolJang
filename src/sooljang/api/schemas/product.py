@@ -5,10 +5,11 @@ from __future__ import annotations
 import datetime
 import uuid
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -45,6 +46,7 @@ class SkuCreate(BaseModel):
 
 
 class SkuUpdate(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     volume_ml: int | None = Field(default=None, gt=0, le=100_000)
     barcode: str | None = Field(default=None, max_length=64)
     barcode_type: BarcodeType | None = None
@@ -53,6 +55,8 @@ class SkuUpdate(BaseModel):
 
 class SkuOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+    updated_at: datetime.datetime
 
     id: uuid.UUID
     volume_ml: int
@@ -85,6 +89,7 @@ class ProductCreate(ProductBase):
 
 
 class ProductUpdate(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     name: str | None = Field(default=None, min_length=1, max_length=300)
     name_en: str | None = Field(default=None, max_length=300)
     search_aliases: SearchAliases = Field(default_factory=list)
@@ -103,6 +108,7 @@ class ProductUpdate(BaseModel):
 
 
 class ProductCoverUpdate(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     attachment_id: uuid.UUID | None = None
 
 
@@ -192,11 +198,38 @@ class ProductPage(BaseModel):
     next_cursor: str | None = None
 
 
+class PurchaseBasisOut(BaseModel):
+    sku_id: uuid.UUID
+    volume_ml: int
+    sample_count: int
+    free_count: int
+    missing_count: int
+    median_price: Decimal | None
+    min_price: Decimal | None
+    recent_price: Decimal | None
+    recent_date: datetime.date | None
+    recent_vendor: str | None
+    min_date: datetime.date | None
+    min_vendor: str | None
+
+
+class RecommendationVote(BaseModel):
+    feedback: Literal["helpful", "irrelevant"] | None
+
+
+class RecommendationFeedbackOut(RecommendationVote):
+    helpful: int
+    irrelevant: int
+
+
 class SimilarProductOut(BaseModel):
     product_id: uuid.UUID
     product_name: str
     score: float
     shared_flavors: list[str] = Field(default_factory=list)
+    axis_differences: dict[str, float] = Field(default_factory=dict)
+    rating_count: int = 0
+    feedback: Literal["helpful", "irrelevant"] | None = None
     in_stock_count: int = 0
     effective_rating: Decimal | None = None
 
@@ -279,6 +312,7 @@ class PurchaseCreate(BaseModel):
 
 
 class PurchaseUpdate(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     vendor_id: uuid.UUID | None = None
     quantity: int | None = Field(default=None, gt=0, le=1000)
     purchased_on: datetime.date | None = None
@@ -295,6 +329,7 @@ class PurchaseOut(BaseModel):
 
     id: uuid.UUID
     created_at: datetime.datetime
+    updated_at: datetime.datetime
     sku_id: uuid.UUID
     volume_ml: int | None = None
     vendor_id: uuid.UUID | None
@@ -322,6 +357,7 @@ class PurchaseSplitPart(BaseModel):
 
 
 class PurchaseSplit(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
     parts: list[PurchaseSplitPart] = Field(min_length=2, max_length=20)
 
 
@@ -329,7 +365,10 @@ class BottleOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    updated_at: datetime.datetime
     purchase_id: uuid.UUID
+    sku_id: uuid.UUID
+    volume_ml: int
     label_no: int
     status: BottleStatus
     opened_on: datetime.date | None

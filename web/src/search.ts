@@ -64,9 +64,9 @@ function isChosungOnly(text: string): boolean {
  * 않게 한다.
  */
 export function normalizeNameForMatching(name: string): string {
-  const lowered = name.trim().toLowerCase();
-  const withoutPunctuation = lowered.replace(/[^0-9a-z가-힣\s　]+/g, " ");
-  return withoutPunctuation.replace(/[\s　]+/g, " ").trim();
+  const value = name.normalize("NFKC").toLowerCase().replaceAll("ß", "ss").replaceAll("ς", "σ");
+  if (!/[\p{L}\p{N}]/u.test(value)) return "";
+  return value.replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
 }
 
 //: 이 문자 뒤는 "단어 시작"으로 친다. 접두사 다음으로 높은 순위.
@@ -129,7 +129,10 @@ function canonicalSearch(value: string): string {
   if (cached !== undefined) return cached;
   let result = normalizeSearchText(value);
   for (const rule of ALIAS_RULES) result = result.replace(rule.pattern, rule.canonical);
-  if (canonicalCache.size >= 4096) canonicalCache.clear();
+  if (canonicalCache.size >= 16384) {
+    const first = canonicalCache.keys().next();
+    if (!first.done) canonicalCache.delete(first.value);
+  }
   canonicalCache.set(value, result);
   return result;
 }
@@ -230,7 +233,10 @@ function exactRankOf(name: string, query: string): number | null {
   if (isChosungOnly(needle)) {
     return chosungRank(name, needle);
   }
-  const rawTokens = needle.split(/\s+/).filter(Boolean);
+  const rawTokens = needle
+    .replace(/(?<=[ㄱ-ㅎ])(?=\d)|(?<=\d)(?=[ㄱ-ㅎ])/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
   const chosungTokens = rawTokens.filter(isChosungOnly);
   if (chosungTokens.length > 0) {
     let best = 0;
@@ -259,8 +265,10 @@ function exactRankOf(name: string, query: string): number | null {
     rawNumbers.has(n),
   );
   if (!wholeNumbers && !rawDecimals) return null;
+  if (name.toLowerCase() === needle) return -1;
   const direct = matchRank(name.toLowerCase(), needle);
   if (direct !== null) return direct;
+  if (!canonicalNeedle) return null;
   const compactHaystack = haystack.replaceAll(" ", "");
   const canonicalRank = matchRank(compactHaystack, canonicalNeedle.replaceAll(" ", ""));
   if (canonicalRank !== null) return canonicalRank + 3;

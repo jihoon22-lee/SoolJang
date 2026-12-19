@@ -24,6 +24,7 @@ class AttachmentOut(BaseModel):
     has_thumb: bool = False
     caption: str | None
     product_id: uuid.UUID | None
+    purchase_id: uuid.UUID | None
     bottle_id: uuid.UUID | None
     tasting_session_id: uuid.UUID | None
     created_at: datetime.datetime

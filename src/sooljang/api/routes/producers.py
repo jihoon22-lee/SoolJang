@@ -11,6 +11,8 @@ from sqlalchemy import func, select
 
 from sooljang.api.deps import SessionDep, UserDep
 from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
+from sooljang.application.parties import find_producer_for_write
+from sooljang.application.write_locks import lock_user_writes
 from sooljang.clock import utc_now
 from sooljang.infrastructure.database.models import Producer, Product
 
@@ -119,25 +121,18 @@ async def create_producer(
     name = payload.name.strip()
     if not name:
         raise ValidationFailedError("생산자 이름을 입력하세요")
-    exists = await session.scalar(
-        select(Producer.id).where(
-            Producer.user_id == user_id,
-            func.lower(Producer.name) == name.lower(),
-            Producer.deleted_at.is_(None),
-        )
-    )
-    if exists is not None:
+    await lock_user_writes(session, user_id)
+    producer = await find_producer_for_write(session, user_id, name)
+    if producer is None:
+        producer = Producer(user_id=user_id, name=name)
+        session.add(producer)
+    elif producer.deleted_at is None:
         raise ConflictError(f"이미 존재하는 생산자입니다: {name}")
-    producer = Producer(
-        user_id=user_id,
-        name=name,
-        name_en=payload.name_en,
-        country=payload.country,
-        region=payload.region,
-        website=payload.website,
-        note=payload.note,
-    )
-    session.add(producer)
+    else:
+        producer.deleted_at = None
+        producer.name = name
+    for key, value in payload.model_dump(exclude={"name"}, exclude_unset=True).items():
+        setattr(producer, key, value)
     await session.commit()
     return ProducerOut.model_validate(producer)
 
@@ -146,6 +141,7 @@ async def create_producer(
 async def update_producer(
     producer_id: uuid.UUID, payload: ProducerUpdate, session: SessionDep, user_id: UserDep
 ) -> ProducerOut:
+    await lock_user_writes(session, user_id)
     producer = await session.scalar(
         select(Producer).where(
             Producer.id == producer_id, Producer.user_id == user_id, Producer.deleted_at.is_(None)
@@ -154,7 +150,9 @@ async def update_producer(
     if producer is None:
         raise NotFoundError("생산자를 찾을 수 없습니다")
     data = payload.model_dump(exclude_unset=True)
-    if "name" in data and data["name"] is not None:
+    if "name" in data:
+        if data["name"] is None:
+            raise ValidationFailedError("생산자 이름을 입력하세요")
         cleaned = data["name"].strip()
         if not cleaned:
             raise ValidationFailedError("생산자 이름을 입력하세요")
@@ -181,6 +179,7 @@ async def merge_producer(
 ) -> dict[str, int]:
     if payload.target_id == producer_id:
         raise ConflictError("자기 자신과 병합할 수 없습니다")
+    await lock_user_writes(session, user_id)
     src = await session.scalar(
         select(Producer).where(
             Producer.id == producer_id, Producer.user_id == user_id, Producer.deleted_at.is_(None)
@@ -197,7 +196,11 @@ async def merge_producer(
         raise NotFoundError("생산자를 찾을 수 없습니다")
     prods = list(
         await session.scalars(
-            select(Product).where(Product.user_id == user_id, Product.producer_id == src.id)
+            select(Product).where(
+                Product.user_id == user_id,
+                Product.producer_id == src.id,
+                Product.deleted_at.is_(None),
+            )
         )
     )
     for prod in prods:
@@ -209,6 +212,7 @@ async def merge_producer(
 
 @router.delete("/{producer_id}", status_code=status.HTTP_204_NO_CONTENT, summary="생산자 삭제")
 async def delete_producer(producer_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+    await lock_user_writes(session, user_id)
     producer = await session.scalar(
         select(Producer).where(
             Producer.id == producer_id, Producer.user_id == user_id, Producer.deleted_at.is_(None)
@@ -217,7 +221,11 @@ async def delete_producer(producer_id: uuid.UUID, session: SessionDep, user_id: 
     if producer is None:
         raise NotFoundError("생산자를 찾을 수 없습니다")
     prods = await session.scalars(
-        select(Product).where(Product.user_id == user_id, Product.producer_id == producer.id)
+        select(Product).where(
+            Product.user_id == user_id,
+            Product.producer_id == producer.id,
+            Product.deleted_at.is_(None),
+        )
     )
     for prod in prods:
         prod.producer_id = None

@@ -13,18 +13,20 @@ import uuid
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sooljang.application.categories import create_category, load_tree
+from sooljang.application.history import add_record
 from sooljang.application.import_plan import (
     BLANK_VOLUME_FAILURE,
     ImportPlan,
     PlannedProduct,
     PlannedPurchase,
 )
-from sooljang.application.skus import create_sku, load_live_sku_for_write, lock_live_product
+from sooljang.application.parties import find_vendor_for_write
+from sooljang.application.skus import create_sku, load_live_sku_for_write
 from sooljang.application.write_locks import lock_user_writes
 from sooljang.infrastructure.database.models import (
     Bottle,
@@ -107,6 +109,8 @@ class _Registry:
         self.varieties: dict[str, uuid.UUID] = {}
         self.products: dict[tuple[str, int | None, Decimal | None], uuid.UUID] = {}
         self.skus: dict[tuple[uuid.UUID, int], uuid.UUID] = {}
+        self.imported: set[str] = set()
+        self.old_markers: dict[tuple[uuid.UUID, str], list[uuid.UUID]] = {}
 
     def snapshot(self) -> _Registry:
         """행 하나를 적용하기 전 상태. 그 행이 롤백되면 새로 등록한 id 도 되돌린다."""
@@ -116,6 +120,9 @@ class _Registry:
         clone.varieties = dict(self.varieties)
         clone.products = dict(self.products)
         clone.skus = dict(self.skus)
+        # 이 두 값은 적재 시작 시점에 한 번만 읽고 이번 파일을 처리하며 변경하지 않는다.
+        clone.imported = self.imported
+        clone.old_markers = self.old_markers
         return clone
 
 
@@ -135,15 +142,36 @@ async def _load_registry(session: AsyncSession, user_id: uuid.UUID) -> _Registry
     ):
         registry.varieties[variety.name] = variety.id
 
-    for product in await session.scalars(
-        select(Product).where(Product.user_id == user_id, Product.deleted_at.is_(None))
+    for name, vintage, abv, product_id in await session.execute(
+        select(Product.normalized_name, Product.vintage, Product.abv, Product.id).where(
+            Product.user_id == user_id, Product.deleted_at.is_(None)
+        )
     ):
-        registry.products[(product.normalized_name, product.vintage, product.abv)] = product.id
+        registry.products[(name, vintage, abv)] = product_id
 
-    for sku in await session.scalars(
-        select(Sku).where(Sku.user_id == user_id, Sku.deleted_at.is_(None))
+    for product_id, volume, sku_id in await session.execute(
+        select(Sku.product_id, Sku.volume_ml, Sku.id).where(
+            Sku.user_id == user_id, Sku.deleted_at.is_(None)
+        )
     ):
-        registry.skus[(sku.product_id, sku.volume_ml)] = sku.id
+        registry.skus[(product_id, volume)] = sku_id
+
+    # 분할·가격 수정·삭제를 거쳐도 원본을 다시 사들인 것으로 기록하지 않는다.
+    sources = await session.scalars(
+        select(Purchase.import_source_id).where(
+            Purchase.user_id == user_id, Purchase.import_source_id.is_not(None)
+        )
+    )
+    registry.imported = {value for value in sources if value is not None}
+    for purchase_id, sku_id, note in await session.execute(
+        select(Purchase.id, Purchase.sku_id, Purchase.import_note).where(
+            Purchase.user_id == user_id,
+            Purchase.import_source_id.is_(None),
+            Purchase.import_note.startswith("레거시 "),
+        )
+    ):
+        marker = note.partition(" | 원문: ")[0]
+        registry.old_markers.setdefault((sku_id, marker), []).append(purchase_id)
 
     return registry
 
@@ -213,6 +241,16 @@ async def _apply_product(
     registry: _Registry,
     result: ImportResult,
 ) -> None:
+    # 제품 이름이나 품목 자체가 바뀌어도 구매 출처가 모두 있으면 새 제품을 만들지 않는다.
+    if planned.purchases and all(
+        planned.purchase_source_id(index) in registry.imported
+        for index in range(1, len(planned.purchases) + 1)
+    ):
+        result.purchases_skipped += len(planned.purchases)
+        if planned.identity in registry.products:
+            result.products_reused += 1
+        return
+
     category_id = (
         await _ensure_category(session, user_id, planned.category_path, registry, result)
         if planned.category_path
@@ -220,6 +258,7 @@ async def _apply_product(
     )
 
     product_id = registry.products.get(planned.identity)
+    new_product = product_id is None
     if product_id is None:
         product = Product(
             user_id=user_id,
@@ -241,18 +280,26 @@ async def _apply_product(
     else:
         result.products_reused += 1
 
-    await lock_live_product(session, user_id=user_id, product_id=product_id)
     sku_id: uuid.UUID | None = None
     if planned.volume_ml is not None:
         key = (product_id, planned.volume_ml)
         sku_id = registry.skus.get(key)
         if sku_id is None:
-            sku = await create_sku(
-                session, user_id=user_id, product_id=product_id, volume_ml=planned.volume_ml
-            )
+            if new_product:
+                # 이번 트랜잭션이 만든 제품에는 다른 요청의 규격이 생길 수 없다.
+                sku = Sku(user_id=user_id, product_id=product_id, volume_ml=planned.volume_ml)
+                session.add(sku)
+                await session.flush()
+            else:
+                sku = await create_sku(
+                    session, user_id=user_id, product_id=product_id, volume_ml=planned.volume_ml
+                )
             sku_id = sku.id
             registry.skus[key] = sku_id
             result.skus_created += 1
+        else:
+            # 기존 규격은 구매 조각별로 다시 잠그지 않고 이 행에서 한 번만 검사한다.
+            await load_live_sku_for_write(session, user_id=user_id, sku_id=sku_id)
 
     if sku_id is None:
         if planned.purchases:
@@ -276,27 +323,20 @@ async def _apply_purchase(
 ) -> None:
     """구매 건과 병을 만든다.
 
-    멱등성은 `import_note` 의 출처 표시로 판정한다. 레거시에 구매일이 없어 (sku, 구매처, 병수)
-    만으로는 정상적인 중복 구매와 재실행을 구분할 수 없다. 출처 행 번호를 남기면 같은 행에서
-    온 구매 건인지 확실히 알 수 있다.
-
-    **조각 순번을 함께 넣는다.** 한 행에 같은 구매처가 두 번 나오는 경우가 실측에 있다
-    (`스타보틀 인계 * 3 / 스타보틀 인계 * 1`). 순번이 없으면 두 번째 조각이 재실행으로
-    오인되어 건너뛰어지고 병수가 하나 줄어든다.
+    이전 버전의 출처 표시는 같은 규격의 행·조각·구매처를 그대로 대조한다.
+    접두사나 LIKE 와일드카드로 다른 구매를 제외하지 않는다.
     """
-    await load_live_sku_for_write(session, user_id=user_id, sku_id=sku_id)
+    source_id = planned.purchase_source_id(part_index)
     origin = f"레거시 {planned.line_number}행"
     marker = f"{origin} #{part_index} · {purchase.vendor_name or '구매처 미기록'}"
-
-    existing = await session.scalar(
-        select(Purchase.id).where(
-            Purchase.user_id == user_id,
-            Purchase.sku_id == sku_id,
-            Purchase.import_note.like(f"{marker}%"),
-            Purchase.deleted_at.is_(None),
+    previous = registry.old_markers.get((sku_id, marker))
+    if previous:
+        await session.execute(
+            update(Purchase)
+            .where(Purchase.user_id == user_id, Purchase.id.in_(previous))
+            .values(import_source_id=source_id, updated_at=Purchase.updated_at)
         )
-    )
-    if existing is not None:
+    if previous or source_id in registry.imported:
         result.purchases_skipped += 1
         return
 
@@ -322,9 +362,9 @@ async def _apply_purchase(
         foreign_unit_price=purchase.foreign_unit_price,
         discount_note=purchase.discount_note,
         import_note=" | ".join(note_parts),
+        import_source_id=source_id,
     )
-    session.add(record)
-    await session.flush()
+    add_record(session, record, source="legacy")
     result.purchases_created += 1
 
     label_no = 1
@@ -334,7 +374,8 @@ async def _apply_purchase(
         (BottleStatus.UNOPENED, purchase.unopened),
     ):
         for _ in range(count):
-            session.add(
+            add_record(
+                session,
                 Bottle(
                     user_id=user_id,
                     purchase_id=record.id,
@@ -342,7 +383,8 @@ async def _apply_purchase(
                     status=status,
                     # 소진 병은 잔량 0 이어야 한다는 제약을 만족시킨다.
                     remaining_ml=0 if status is BottleStatus.FINISHED else None,
-                )
+                ),
+                source="legacy",
             )
             label_no += 1
             result.bottles_created += 1
@@ -383,11 +425,15 @@ async def _ensure_vendor(
     existing = registry.vendors.get(name)
     if existing is not None:
         return existing
-    vendor = Vendor(user_id=user_id, name=name, kind=guess_vendor_kind(name))
-    session.add(vendor)
+    vendor = await find_vendor_for_write(session, user_id, name)
+    if vendor is None:
+        vendor = Vendor(user_id=user_id, name=name, kind=guess_vendor_kind(name))
+        session.add(vendor)
+        result.vendors_created += 1
+    else:
+        vendor.deleted_at = None
     await session.flush()
     registry.vendors[name] = vendor.id
-    result.vendors_created += 1
     return vendor.id
 
 

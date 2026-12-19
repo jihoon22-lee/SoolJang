@@ -6,7 +6,7 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, Query, Request, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
@@ -14,12 +14,12 @@ from starlette.responses import Response
 from sooljang.api.deps import SessionDep, SettingsDep, UserDep
 from sooljang.api.errors import NotFoundError, ValidationFailedError
 from sooljang.api.schemas.attachments import AttachmentOut
+from sooljang.application.attachments import ensure_owner_exists, live_attachment_conditions
 from sooljang.application.write_locks import lock_user_writes
 from sooljang.clock import utc_now
 from sooljang.infrastructure.database.models import (
     Attachment,
     AttachmentKind,
-    Bottle,
     Product,
     TastingSession,
 )
@@ -53,47 +53,34 @@ def _to_out(row: Attachment) -> AttachmentOut:
         has_thumb=bool(row.thumb_path),
         caption=row.caption,
         product_id=row.product_id,
+        purchase_id=row.purchase_id,
         bottle_id=row.bottle_id,
         tasting_session_id=row.tasting_session_id,
         created_at=row.created_at,
     )
 
 
-async def _ensure_owner_exists(
+async def _cleanup_unreferenced(
     session: AsyncSession,
-    *,
     user_id: uuid.UUID,
-    product_id: uuid.UUID | None,
-    bottle_id: uuid.UUID | None,
-    tasting_session_id: uuid.UUID | None,
+    upload_dir: str,
+    sha256: str,
+    paths: tuple[str | None, ...],
 ) -> None:
-    if product_id is not None:
-        found = await session.scalar(
-            select(Product.id).where(
-                Product.id == product_id, Product.user_id == user_id, Product.deleted_at.is_(None)
-            )
+    """커밋 후 새 잠금을 잡는다. 중간에 업로드가 끝났다면 그 파일은 보존한다."""
+    await lock_user_writes(session, user_id)
+    referenced = await session.scalar(
+        select(Attachment.id)
+        .where(
+            Attachment.user_id == user_id,
+            Attachment.sha256 == sha256,
+            Attachment.deleted_at.is_(None),
         )
-        if found is None:
-            raise NotFoundError(f"제품을 찾을 수 없습니다: {product_id}")
-        return
-    if bottle_id is not None:
-        found = await session.scalar(
-            select(Bottle.id).where(
-                Bottle.id == bottle_id, Bottle.user_id == user_id, Bottle.deleted_at.is_(None)
-            )
-        )
-        if found is None:
-            raise NotFoundError(f"병을 찾을 수 없습니다: {bottle_id}")
-        return
-    found = await session.scalar(
-        select(TastingSession.id).where(
-            TastingSession.id == tasting_session_id,
-            TastingSession.user_id == user_id,
-            TastingSession.deleted_at.is_(None),
-        )
+        .limit(1)
     )
-    if found is None:
-        raise NotFoundError(f"시음 기록을 찾을 수 없습니다: {tasting_session_id}")
+    if referenced is None:
+        for path in paths:
+            await run_in_threadpool(delete_stored_file, upload_dir, path)
 
 
 @router.post("", response_model=AttachmentOut, status_code=status.HTTP_201_CREATED)
@@ -104,25 +91,20 @@ async def upload_attachment(
     file: Annotated[UploadFile, File(description="라벨·시음·병·영수증 사진")],
     kind: Annotated[AttachmentKind, Form()],
     product_id: Annotated[uuid.UUID | None, Form()] = None,
+    purchase_id: Annotated[uuid.UUID | None, Form()] = None,
     bottle_id: Annotated[uuid.UUID | None, Form()] = None,
     tasting_session_id: Annotated[uuid.UUID | None, Form()] = None,
     caption: Annotated[str | None, Form()] = None,
     set_as_cover: Annotated[bool, Form()] = False,
 ) -> AttachmentOut:
     """이미지를 검증·EXIF 제거·WebP 리사이즈(원본/미디엄/썸네일)해 저장한다."""
-    owners = (product_id, bottle_id, tasting_session_id)
+    owners = (product_id, purchase_id, bottle_id, tasting_session_id)
     if sum(owner is not None for owner in owners) != 1:
         raise ValidationFailedError(
-            "product_id·bottle_id·tasting_session_id 중 정확히 하나를 지정하세요"
+            "product_id·purchase_id·bottle_id·tasting_session_id 중 정확히 하나를 지정하세요"
         )
-    await _ensure_owner_exists(
-        session,
-        user_id=user_id,
-        product_id=product_id,
-        bottle_id=bottle_id,
-        tasting_session_id=tasting_session_id,
-    )
-
+    if set_as_cover and (product_id is None or kind == AttachmentKind.RECEIPT):
+        raise ValidationFailedError("제품 사진만 대표 이미지로 지정할 수 있습니다")
     try:
         raw_data = await read_upload_within_limit(file, max_bytes=MAX_UPLOAD_BYTES)
     except UploadTooLargeError as error:
@@ -144,36 +126,27 @@ async def upload_attachment(
         raise ValidationFailedError(str(error)) from error
 
     await lock_user_writes(session, user_id)
+    await ensure_owner_exists(
+        session,
+        user_id=user_id,
+        product_id=product_id,
+        purchase_id=purchase_id,
+        bottle_id=bottle_id,
+        tasting_session_id=tasting_session_id,
+    )
+
     existing = await session.scalar(
         select(Attachment).where(
             Attachment.user_id == user_id,
             Attachment.sha256 == processed.sha256,
             Attachment.kind == kind,
             Attachment.product_id == product_id,
+            Attachment.purchase_id == purchase_id,
             Attachment.bottle_id == bottle_id,
             Attachment.tasting_session_id == tasting_session_id,
             Attachment.deleted_at.is_(None),
         )
     )
-    if existing is not None:
-        if set_as_cover and product_id is not None:
-            product = await session.get(Product, product_id)
-            if product is not None:
-                product.cover_attachment_id = existing.id
-                await session.commit()
-        return _to_out(existing)
-
-    has_existing_blob = (
-        await session.scalar(
-            select(func.count(Attachment.id)).where(
-                Attachment.user_id == user_id,
-                Attachment.sha256 == processed.sha256,
-                Attachment.deleted_at.is_(None),
-            )
-        )
-        or 0
-    ) > 0
-
     storage_path = await run_in_threadpool(
         save_upload,
         settings.upload_dir,
@@ -201,6 +174,14 @@ async def upload_attachment(
         suffix="_thumb",
     )
 
+    if existing is not None:
+        if set_as_cover and product_id is not None:
+            product = await session.get(Product, product_id)
+            if product is not None:
+                product.cover_attachment_id = existing.id
+                await session.commit()
+        return _to_out(existing)
+
     safe_filename = file.filename[:300] if file.filename else None
     attachment = Attachment(
         user_id=user_id,
@@ -217,6 +198,7 @@ async def upload_attachment(
         etag=processed.etag,
         caption=caption,
         product_id=product_id,
+        purchase_id=purchase_id,
         bottle_id=bottle_id,
         tasting_session_id=tasting_session_id,
     )
@@ -224,7 +206,7 @@ async def upload_attachment(
         session.add(attachment)
         await session.flush()
 
-        if product_id is not None:
+        if product_id is not None and kind != AttachmentKind.RECEIPT:
             product = await session.get(Product, product_id)
             if product is not None and (set_as_cover or product.cover_attachment_id is None):
                 product.cover_attachment_id = attachment.id
@@ -236,9 +218,13 @@ async def upload_attachment(
         await session.commit()
     except Exception:
         await session.rollback()
-        if not has_existing_blob:
-            for rel_path in (storage_path, medium_path, thumb_path):
-                await run_in_threadpool(delete_stored_file, settings.upload_dir, rel_path)
+        await _cleanup_unreferenced(
+            session,
+            user_id,
+            settings.upload_dir,
+            processed.sha256,
+            (storage_path, medium_path, thumb_path),
+        )
         raise
     await session.refresh(attachment)
     return _to_out(attachment)
@@ -249,22 +235,28 @@ async def list_attachments(
     session: SessionDep,
     user_id: UserDep,
     product_id: uuid.UUID | None = None,
+    purchase_id: uuid.UUID | None = None,
     bottle_id: uuid.UUID | None = None,
     tasting_session_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[AttachmentOut]:
-    """제품·병·시음에 연결된 첨부 목록을 조회한다."""
-    if product_id is not None or bottle_id is not None or tasting_session_id is not None:
-        await _ensure_owner_exists(
+    """제품·구매·병·시음에 연결된 첨부 목록을 조회한다."""
+    count = sum(key is not None for key in (product_id, purchase_id, bottle_id, tasting_session_id))
+    if count > 1:
+        raise ValidationFailedError("첨부 소유자를 하나만 지정하세요")
+    if count:
+        await ensure_owner_exists(
             session,
             user_id=user_id,
             product_id=product_id,
+            purchase_id=purchase_id,
             bottle_id=bottle_id,
             tasting_session_id=tasting_session_id,
         )
-    stmt = select(Attachment).where(
-        Attachment.user_id == user_id,
-        Attachment.deleted_at.is_(None),
-    )
+    stmt = select(Attachment).where(*live_attachment_conditions(user_id))
+    if purchase_id is not None:
+        stmt = stmt.where(Attachment.purchase_id == purchase_id)
     if product_id is not None:
         stmt = stmt.where(Attachment.product_id == product_id)
     if bottle_id is not None:
@@ -272,7 +264,7 @@ async def list_attachments(
     if tasting_session_id is not None:
         stmt = stmt.where(Attachment.tasting_session_id == tasting_session_id)
     rows = await session.scalars(
-        stmt.order_by(Attachment.created_at.desc(), Attachment.id).limit(100)
+        stmt.order_by(Attachment.created_at.desc(), Attachment.id).limit(limit).offset(offset)
     )
     return [_to_out(row) for row in rows]
 
@@ -297,10 +289,11 @@ async def attachment_content(
     )
     if row is None:
         raise NotFoundError("첨부 이미지를 찾을 수 없습니다")
-    await _ensure_owner_exists(
+    await ensure_owner_exists(
         session,
         user_id=user_id,
         product_id=row.product_id,
+        purchase_id=row.purchase_id,
         bottle_id=row.bottle_id,
         tasting_session_id=row.tasting_session_id,
     )
@@ -363,12 +356,21 @@ async def delete_attachment(
         select(Attachment).where(
             Attachment.id == attachment_id,
             Attachment.user_id == user_id,
-            Attachment.deleted_at.is_(None),
         )
     )
     if row is None:
         raise NotFoundError("첨부 이미지를 찾을 수 없습니다")
 
+    if row.deleted_at is not None:
+        # 이전 요청이 커밋 뒤 파일 정리 전 끊겼다면 같은 DELETE로 마무리한다.
+        await _cleanup_unreferenced(
+            session,
+            user_id,
+            settings.upload_dir,
+            row.sha256,
+            (row.storage_path, row.medium_path, row.thumb_path),
+        )
+        return
     row.deleted_at = utc_now()
     if row.product_id is not None:
         product = await session.get(Product, row.product_id)
@@ -379,6 +381,7 @@ async def delete_attachment(
                     Attachment.user_id == user_id,
                     Attachment.product_id == row.product_id,
                     Attachment.id != row.id,
+                    Attachment.kind != AttachmentKind.RECEIPT,
                     Attachment.deleted_at.is_(None),
                 )
                 .order_by(Attachment.created_at.asc())
@@ -390,16 +393,7 @@ async def delete_attachment(
         if tasting is not None and tasting.photo_attachment_id == row.id:
             tasting.photo_attachment_id = None
 
-    # 같은 sha256 을 참조하는 다른 활성 첨부가 없을 때만 디스크 파일 삭제
-    other_refs = await session.scalar(
-        select(func.count(Attachment.id)).where(
-            Attachment.user_id == user_id,
-            Attachment.sha256 == row.sha256,
-            Attachment.id != row.id,
-            Attachment.deleted_at.is_(None),
-        )
-    )
+    paths = (row.storage_path, row.medium_path, row.thumb_path)
+    sha256 = row.sha256
     await session.commit()
-    if not other_refs:
-        for rel_path in (row.storage_path, row.medium_path, row.thumb_path):
-            await run_in_threadpool(delete_stored_file, settings.upload_dir, rel_path)
+    await _cleanup_unreferenced(session, user_id, settings.upload_dir, sha256, paths)

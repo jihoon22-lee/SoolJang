@@ -51,28 +51,21 @@ async def lookup(
     흉내 낼 수 있게 하는 자리다 — 운영에서는 항상 `None`(기본 전송)이다.
     """
     url = f"{BASE_URL}/{barcode}.json"
+    limits = HttpLimits(
+        deadline_seconds=_TIMEOUT_SECONDS,
+        io_timeout_seconds=_TIMEOUT_SECONDS,
+        max_response_bytes=512_000,
+        max_redirects=1,
+        max_retries=0,
+    )
     try:
-        if transport is not None:
-            async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS, transport=transport) as client:
-                response = await client.get(url, params={"fields": _FIELDS})
-                response.raise_for_status()
-                payload = response.json()
-        else:
-            limits = HttpLimits(
-                deadline_seconds=_TIMEOUT_SECONDS,
-                io_timeout_seconds=_TIMEOUT_SECONDS,
-                max_response_bytes=512_000,
-                max_redirects=1,
-                max_retries=0,
-            )
-            async with SafeHttpClient(_ALLOWED_HOSTS, limits=limits) as client:
-                response = await client.get(url, params={"fields": _FIELDS})
-                response.raise_for_status()
-                payload = response.json()
+        async with SafeHttpClient(_ALLOWED_HOSTS, limits=limits, transport=transport) as client:
+            response = await client.get(url, params={"fields": _FIELDS})
+            response.raise_for_status()
+            payload = response.json()
     except (httpx.HTTPError, ValueError) as error:
-        # 네트워크 장애·타임아웃·잘못된 JSON — 전부 "찾지 못함" 으로 취급한다. 이 조회
-        # 하나 때문에 전체 요청을 실패시키지 않는다.
-        logger.warning("Open Food Facts 조회 실패(barcode=%s): %s", barcode, error)
+        # 예외 원문에 요청 URL과 조회한 바코드가 포함될 수 있다.
+        logger.warning("Open Food Facts 조회 실패 (%s)", type(error).__name__)
         return None
 
     if not isinstance(payload, dict) or payload.get("status") != 1:

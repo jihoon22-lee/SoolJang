@@ -83,7 +83,8 @@ class AiUpstreamError(DomainError):
 
 def _raise_ai_error(error: AiProviderError) -> None:
     err = AiUpstreamError(str(error))
-    err.status_code = error.status_code
+    # 외부 인증 거절이 앱 세션 만료로 전파되면 작성 중인 사용자 기록이 지워진다.
+    err.status_code = 502 if error.status_code in {401, 403} else error.status_code
     raise err from error
 
 
@@ -235,6 +236,7 @@ async def ai_lookup_product(
             user_id,
             query=payload.query,
             use_web_search=payload.use_web_search,
+            volume_ml=payload.volume_ml,
             preferred_provider=payload.provider,
         )
     except AiProviderError as error:

@@ -77,6 +77,20 @@ describe("api/client", () => {
     expect(headers.get("Content-Type")).toBe("application/json");
   });
 
+  it("저장 응답이 끊겼거나 HTML로 돌아오면 성공으로 처리하지 않는다", async () => {
+    for (const [content, contentType] of [
+      ['{"id":', "application/json"],
+      ["<html>프록시</html>", "text/html"],
+    ]) {
+      fetchSpy.mockResolvedValueOnce(
+        new Response(content, { status: 201, headers: { "content-type": contentType ?? "" } }),
+      );
+      await expect(api.createProduct({ name: "테스트" }, "key")).rejects.toMatchObject({
+        status: 0,
+      });
+    }
+  });
+
   it("handles 204, FormData upload, 401 listener, and non-JSON error responses", async () => {
     fetchSpy.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await expect(api.deleteProduct("p1")).resolves.toBeUndefined();

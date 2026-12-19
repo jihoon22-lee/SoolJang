@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from sooljang.api.deps import SessionDep, UserDep
 from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
+from sooljang.application.history import add_record
 from sooljang.application.products import ensure_category_exists, normalized_name_of
 from sooljang.application.skus import create_sku
 from sooljang.application.write_locks import lock_user_writes
@@ -157,6 +158,7 @@ async def list_wishlist(
 async def create_wishlist_item(
     payload: WishlistCreate, session: SessionDep, user_id: UserDep
 ) -> WishlistOut:
+    normalized_name_of(payload.name)
     item = WishlistItem(
         user_id=user_id,
         name=payload.name.strip(),
@@ -181,6 +183,7 @@ async def create_wishlist_item(
 async def update_wishlist_item(
     item_id: uuid.UUID, payload: WishlistUpdate, session: SessionDep, user_id: UserDep
 ) -> WishlistOut:
+    await lock_user_writes(session, user_id)
     item = await session.scalar(
         select(WishlistItem).where(
             WishlistItem.id == item_id,
@@ -197,10 +200,15 @@ async def update_wishlist_item(
     elif archived is False:
         item.archived_at = None
     for k, v in data.items():
-        if k == "name" and v:
+        if k == "name":
+            normalized_name_of(v or "")
             item.name = v.strip()
-        elif k == "currency" and v:
+        elif k == "currency":
+            if not v:
+                raise ValidationFailedError("통화를 비울 수 없습니다")
             item.currency = v.upper()
+        elif k == "reference_urls" and v is None:
+            item.reference_urls = []
         else:
             setattr(item, k, v)
     await session.commit()
@@ -210,6 +218,7 @@ async def update_wishlist_item(
 
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT, summary="위시리스트 삭제")
 async def delete_wishlist_item(item_id: uuid.UUID, session: SessionDep, user_id: UserDep) -> None:
+    await lock_user_writes(session, user_id)
     item = await session.scalar(
         select(WishlistItem).where(
             WishlistItem.id == item_id,
@@ -260,25 +269,20 @@ async def convert_wishlist_to_purchase(
             raise NotFoundError(f"구매처를 찾을 수 없습니다: {payload.vendor_id}")
 
     raw_currency = (payload.currency or item.currency or "KRW").strip().upper()
-    if raw_currency != "KRW" and payload.fx_rate is None and payload.foreign_unit_price is None:
-        if payload.unit_paid_price is not None:
-            raw_currency = "KRW"
-        else:
-            raise ValidationFailedError(
-                f"외화({raw_currency}) 위시리스트 전환에는 환율·외화 단가 또는 "
-                "원화 실구매가가 필요합니다"
-            )
-    paid_price = (
-        payload.unit_paid_price
-        if payload.unit_paid_price is not None
-        else (item.target_price if raw_currency == "KRW" else None)
-    )
+    if raw_currency == "KRW":
+        if payload.fx_rate is not None or payload.foreign_unit_price is not None:
+            raise ValidationFailedError("원화 구매에는 외화 단가와 환율을 넣을 수 없습니다")
+    elif payload.fx_rate is None or payload.foreign_unit_price is None:
+        raise ValidationFailedError(
+            f"외화({raw_currency}) 단가와 환율을 모두 입력하거나 구매 통화를 KRW로 지정하세요"
+        )
     try:
         resolved_paid = reconcile_foreign_price(
             currency=raw_currency,
             fx_rate=payload.fx_rate,
             foreign_unit_price=payload.foreign_unit_price,
-            unit_paid_price=paid_price,
+            # 위시 목표가는 지출 사실이 아니다. 미기록과 무료(0원)를 구분한다.
+            unit_paid_price=payload.unit_paid_price,
         )
     except ForeignPriceError as error:
         raise ValidationFailedError(str(error)) from error
@@ -315,6 +319,7 @@ async def convert_wishlist_to_purchase(
         product_id=product.id,
         volume_ml=vol,
         restore_empty=True,
+        reuse_active=True,
     )
 
     purchase = Purchase(
@@ -329,16 +334,18 @@ async def convert_wishlist_to_purchase(
         fx_rate=payload.fx_rate,
         foreign_unit_price=payload.foreign_unit_price,
     )
-    session.add(purchase)
+    add_record(session, purchase, source="wishlist")
     await session.flush()
     for label_no in range(1, payload.quantity + 1):
-        session.add(
+        add_record(
+            session,
             Bottle(
                 user_id=user_id,
                 purchase_id=purchase.id,
                 label_no=label_no,
                 status=BottleStatus.UNOPENED,
-            )
+            ),
+            source="wishlist",
         )
     item.converted_product_id = product.id
     item.converted_purchase_id = purchase.id

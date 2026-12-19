@@ -54,6 +54,7 @@ services:
       SOOLJANG_SECRET_KEY: ${SOOLJANG_SECRET_KEY:?SOOLJANG_SECRET_KEY 를 .env 에 설정하세요}
       SOOLJANG_PREVIOUS_SECRET_KEYS: ${SOOLJANG_PREVIOUS_SECRET_KEYS:-}
       SOOLJANG_UPLOAD_DIR: /app/uploads
+      SOOLJANG_BACKUP_STATUS_DIR: /run/sooljang-backup
       SOOLJANG_TIMEZONE: ${SOOLJANG_TIMEZONE:-Asia/Seoul}
       SOOLJANG_ALERT_WEBHOOK_URL: ${SOOLJANG_ALERT_WEBHOOK_URL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -68,6 +69,7 @@ services:
       NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
     volumes:
       - uploads:/app/uploads
+      - ${SOOLJANG_BACKUP_STATUS_DIR:-${HOME}/.local/state/sooljang/backup}:/run/sooljang-backup:ro
     ports:
       - "127.0.0.1:8000:8000"
 

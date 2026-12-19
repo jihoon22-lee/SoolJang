@@ -4,12 +4,13 @@
 다른 결과가 나오지 않는다.
 """
 
+import hashlib
 from typing import Annotated
 
-from fastapi import APIRouter, File, UploadFile, status
+from fastapi import APIRouter, File, Form, UploadFile, status
 
 from sooljang.api.deps import SessionDep, UserDep
-from sooljang.api.errors import ValidationFailedError
+from sooljang.api.errors import ConflictError, ValidationFailedError
 from sooljang.api.schemas.legacy_import import (
     ImportAnalysis,
     ImportBlockInfo,
@@ -20,7 +21,7 @@ from sooljang.api.schemas.legacy_import import (
 )
 from sooljang.application.import_plan import ImportPlan, build_plan, summarize_warnings
 from sooljang.application.legacy_import import apply_plan
-from sooljang.infrastructure.legacy.blocks import LEGACY_ENCODING, LegacySheetError
+from sooljang.infrastructure.legacy.blocks import LegacySheetError
 from sooljang.infrastructure.legacy.records import ParseReport, parse_sheet
 from sooljang.infrastructure.storage import UploadTooLargeError, read_upload_within_limit
 
@@ -30,13 +31,9 @@ router = APIRouter(prefix="/imports/legacy", tags=["imports"])
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
-async def _plan_from_upload(file: UploadFile) -> ImportPlan:
-    """업로드 파일을 계획으로 바꾼다. 인코딩·구조 오류를 사용자에게 알린다."""
-    plan, _ = await _plan_and_report(file)
-    return plan
-
-
-async def _plan_and_report(file: UploadFile) -> tuple[ImportPlan, ParseReport]:
+async def _plan_and_report(
+    file: UploadFile, expected_sha256: str | None = None
+) -> tuple[ImportPlan, ParseReport, str]:
     """크기 상한 안에서만 읽어 계획과 파싱 리포트를 함께 만든다."""
     try:
         raw = await read_upload_within_limit(file, max_bytes=MAX_UPLOAD_BYTES)
@@ -46,24 +43,32 @@ async def _plan_and_report(file: UploadFile) -> tuple[ImportPlan, ParseReport]:
         ) from error
     if len(raw) == 0:
         raise ValidationFailedError("빈 파일입니다")
+    file_sha256 = hashlib.sha256(raw).hexdigest()
+    if expected_sha256 is not None and file_sha256 != expected_sha256.lower():
+        raise ConflictError("미리보기 때와 파일이 다릅니다. 선택한 CSV를 다시 분석하세요")
 
     try:
         report = parse_sheet(raw)
     except UnicodeDecodeError as error:
         raise ValidationFailedError(
-            f"파일을 {LEGACY_ENCODING} 로 읽을 수 없습니다. 엑셀에서 CSV 로 저장한 파일인지 "
-            "확인하세요"
+            "파일을 UTF-8 또는 CP949로 읽을 수 없습니다. CSV 저장 형식을 확인하세요"
         ) from error
     except LegacySheetError as error:
         raise ValidationFailedError(str(error)) from error
 
-    return build_plan(report), report
+    return build_plan(report), report, file_sha256
 
 
 def _to_analysis(
-    plan: ImportPlan, *, skipped: list[int], totals_lines: list[int], excluded: int
+    plan: ImportPlan,
+    *,
+    file_sha256: str,
+    skipped: list[int],
+    totals_lines: list[int],
+    excluded: int,
 ) -> ImportAnalysis:
     return ImportAnalysis(
+        file_sha256=file_sha256,
         block=ImportBlockInfo(
             record_count=plan.source_row_count + len(plan.failing_rows),
             skipped_blank_lines=skipped,
@@ -90,6 +95,7 @@ def _to_analysis(
             unsplit_vendor_rows=plan.unsplit_vendor_rows,
             warning_summary=summarize_warnings(plan),
             failing_rows=[line for line, _ in plan.failing_rows],
+            failures=plan.failing_rows,
         ),
         sample=[
             ImportSampleRow(
@@ -118,7 +124,7 @@ def _to_analysis(
     summary="레거시 시트 분석 (dry-run)",
 )
 async def analyze(
-    file: Annotated[UploadFile, File(description="CP949 로 저장된 CSV")],
+    file: Annotated[UploadFile, File(description="CP949 또는 UTF-8로 저장된 CSV")],
 ) -> ImportAnalysis:
     """업로드한 시트를 분석해 적재될 내용을 미리 보여준다. **DB 를 건드리지 않는다.**
 
@@ -127,10 +133,11 @@ async def analyze(
     """
     # 예전에는 상한 검사 전에 업로드 전체를 한 번 더 메모리로 읽었다. 같은 제한 읽기에서
     # 나온 리포트를 그대로 쓴다.
-    plan, report = await _plan_and_report(file)
+    plan, report, file_sha256 = await _plan_and_report(file)
     block = report.block
     return _to_analysis(
         plan,
+        file_sha256=file_sha256,
         skipped=list(block.skipped_blank_lines) if block else [],
         totals_lines=list(block.total_row_lines) if block else [],
         excluded=len(block.excluded_lines) if block else 0,
@@ -146,7 +153,10 @@ async def analyze(
 async def commit(
     session: SessionDep,
     user_id: UserDep,
-    file: Annotated[UploadFile, File(description="CP949 로 저장된 CSV")],
+    file: Annotated[UploadFile, File(description="CP949 또는 UTF-8로 저장된 CSV")],
+    file_sha256: Annotated[
+        str | None, Form(pattern=r"^[0-9a-fA-F]{64}$", description="분석 응답의 file_sha256")
+    ] = None,
 ) -> ImportCommitResult:
     """분석한 내용을 실제로 적재한다.
 
@@ -154,7 +164,7 @@ async def commit(
     한 행이 실패해도 나머지는 적재하고 실패 행을 리포트에 남긴다. 한 행의 문제로 전체를
     되돌리면 429행 중 428행이 정상인데도 아무것도 얻지 못한다.
     """
-    plan = await _plan_from_upload(file)
+    plan, _, _ = await _plan_and_report(file, file_sha256)
     result = await apply_plan(session, user_id=user_id, plan=plan)
     return ImportCommitResult(
         products_created=result.products_created,

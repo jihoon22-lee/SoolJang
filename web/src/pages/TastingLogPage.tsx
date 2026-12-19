@@ -42,7 +42,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
   const [month, setMonth] = useState(() => monthString(new Date()));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingTasting, setEditingTasting] = useState<TastingItem | null>(null);
-  const [deletingTastingId, setDeletingTastingId] = useState<string | null>(null);
+  const [deletingTasting, setDeletingTasting] = useState<TastingItem | null>(null);
 
   const calendarQuery = useQuery({
     queryKey: ["tastings", "calendar", month],
@@ -63,13 +63,14 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => api.deleteTasting(id),
+    mutationFn: (t: TastingItem) => api.deleteTasting(t.id, t.updated_at),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tastings"] });
+      qc.invalidateQueries({ queryKey: ["history"] });
       qc.invalidateQueries({ queryKey: ["bottles"] });
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["stats"] });
-      setDeletingTastingId(null);
+      setDeletingTasting(null);
       toast.success("시음 기록을 삭제했습니다");
     },
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : "삭제 실패"),
@@ -268,7 +269,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
                       <button
                         type="button"
                         aria-label="시음 삭제"
-                        onClick={() => setDeletingTastingId(t.id)}
+                        onClick={() => setDeletingTasting(t)}
                         className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--danger)]"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -315,13 +316,13 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
       <EditTastingModal tasting={editingTasting} onClose={() => setEditingTasting(null)} />
 
       <ConfirmDialog
-        open={Boolean(deletingTastingId)}
-        onOpenChange={(o) => !o && setDeletingTastingId(null)}
+        open={Boolean(deletingTasting)}
+        onOpenChange={(o) => !o && setDeletingTasting(null)}
         title="이 시음 기록을 삭제할까요?"
         description="삭제된 시음 기록은 설정 > 휴지통에서 30일간 복구할 수 있습니다."
         loading={deleteMutation.isPending}
         onConfirm={() => {
-          if (deletingTastingId) deleteMutation.mutate(deletingTastingId);
+          if (deletingTasting) deleteMutation.mutate(deletingTasting);
         }}
       />
     </div>

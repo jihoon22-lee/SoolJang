@@ -1,4 +1,4 @@
-"""ORM 모델 레지스트리 (v2.0 — 21개 핵심 테이블)."""
+"""ORM 모델 레지스트리."""
 
 from sooljang.infrastructure.database.models.ai_settings import (
     AI_PROVIDER_KINDS,
@@ -11,6 +11,8 @@ from sooljang.infrastructure.database.models.auth import Session, User
 from sooljang.infrastructure.database.models.auth_enums import UserRole
 from sooljang.infrastructure.database.models.category import Category, Producer, Variety
 from sooljang.infrastructure.database.models.category_seed import CategorySeed
+from sooljang.infrastructure.database.models.create_receipt import CreateReceipt
+from sooljang.infrastructure.database.models.feedback import RecommendationFeedback
 from sooljang.infrastructure.database.models.inventory import (
     IN_STOCK_STATUSES,
     Bottle,
@@ -53,12 +55,14 @@ __all__ = [
     "BottleStatus",
     "Category",
     "CategorySeed",
+    "CreateReceipt",
     "Producer",
     "Product",
     "ProductTag",
     "ProductVariety",
     "ProviderKind",
     "Purchase",
+    "RecommendationFeedback",
     "RecordEvent",
     "SavedView",
     "Session",

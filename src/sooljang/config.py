@@ -47,6 +47,7 @@ class Settings(BaseSettings):
 
     # 첨부파일(라벨·시음 사진 등) 저장 루트.
     upload_dir: str = "uploads"
+    backup_status_dir: str | None = None
 
     # 운영 알림(Discord/Slack/Telegram 호환 Webhook URL). 비워 두면 비활성화.
     alert_webhook_url: str = Field(default="", repr=False)

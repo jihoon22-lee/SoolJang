@@ -12,10 +12,12 @@ from typing import Any, Literal
 
 from sqlalchemy import Numeric, Select, cast, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import lazyload, selectinload
 
-from sooljang.api.errors import NotFoundError, ValidationFailedError
+from sooljang.api.errors import ConflictError, NotFoundError, ValidationFailedError
 from sooljang.application.categories import descendant_ids_query, load_tree
+from sooljang.application.history import set_deletion
+from sooljang.application.parties import find_producer_for_write
 from sooljang.application.skus import load_live_sku_for_write
 from sooljang.domain.metrics import (
     compute_value_for_money,
@@ -23,13 +25,14 @@ from sooljang.domain.metrics import (
     quantize_rating,
     quantize_ratio,
 )
-from sooljang.domain.search import matches_query
+from sooljang.domain.search import search_rank
 from sooljang.infrastructure.database.metrics_sql import (
     product_metrics_query,
     product_tasting_rating_query,
     sku_metrics_query,
 )
 from sooljang.infrastructure.database.models import (
+    IN_STOCK_STATUSES,
     Bottle,
     Category,
     Producer,
@@ -39,6 +42,7 @@ from sooljang.infrastructure.database.models import (
     Purchase,
     Sku,
     Tag,
+    TastingSession,
     Variety,
 )
 from sooljang.infrastructure.database.purchase_filter_sql import (
@@ -46,7 +50,10 @@ from sooljang.infrastructure.database.purchase_filter_sql import (
     PurchaseScope,
     matching_price_metrics_query,
 )
-from sooljang.infrastructure.legacy.normalize import normalize_name_for_matching
+from sooljang.infrastructure.legacy.normalize import (
+    normalize_name_for_matching,
+    product_name_key_error,
+)
 from sooljang.infrastructure.legacy.varieties import normalize_varieties
 
 SortKey = Literal[
@@ -125,11 +132,44 @@ async def _category_scope(
     return ids or [category_id]
 
 
+async def matching_product_ids(
+    session: AsyncSession, user_id: uuid.UUID, query: str
+) -> list[uuid.UUID]:
+    # UUID·별칭 배열을 전부 펼쳐 보관하면 큰 컬렉션에서 GC가 검색을 오래 멈춘다.
+    # 조회 범위는 유지하고 페이지 후보를 만드는 동안 한 묶음만 메모리에 둔다.
+    names = await session.stream(
+        select(Product.id, Product.name, Product.name_en, Product.search_aliases)
+        .where(Product.user_id == user_id, Product.deleted_at.is_(None))
+        .execution_options(yield_per=128)
+    )
+    ordered: list[tuple[int, str, uuid.UUID]] = []
+    async for batch in names.partitions():
+        for pid, name, name_en, aliases in batch:
+            alternatives = tuple(aliases or ())
+            if name_en:
+                alternatives += (name_en,)
+            rank = search_rank(name, alternatives, query)
+            if rank is not None:
+                ordered.append((rank, name.casefold(), pid))
+    return [row[2] for row in sorted(ordered)]
+
+
 async def build_product_query(
-    session: AsyncSession, *, user_id: uuid.UUID, filters: ProductFilters
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    filters: ProductFilters,
+    product_ids: Sequence[uuid.UUID] | None = None,
 ) -> tuple[Select[Any], Any, Any, Any]:
-    metrics = product_metrics_query(user_id).subquery("metrics")
-    tasting_ratings = product_tasting_rating_query(user_id).subquery("tasting_ratings")
+    metrics = (
+        product_metrics_query(user_id, product_ids=product_ids)
+        .cte("metrics")
+        .prefix_with("MATERIALIZED")
+    )
+    ratings_query = product_tasting_rating_query(user_id)
+    if product_ids is not None:
+        ratings_query = ratings_query.where(TastingSession.product_id.in_(product_ids))
+    tasting_ratings = ratings_query.subquery("tasting_ratings")
     effective_rating = func.coalesce(
         cast(Product.personal_rating, Numeric(4, 1)),
         tasting_ratings.c.avg_tasting_rating,
@@ -157,7 +197,11 @@ async def build_product_query(
         raise ValidationFailedError("구매일 하한은 상한보다 늦을 수 없습니다")
     price_metrics = metrics
     if scope.active:
-        price_metrics = matching_price_metrics_query(user_id, scope).subquery("matching_prices")
+        price_metrics = (
+            matching_price_metrics_query(user_id, scope)
+            .cte("matching_prices")
+            .prefix_with("MATERIALIZED")
+        )
         statement = statement.outerjoin(price_metrics, price_metrics.c.product_id == Product.id)
         statement = statement.add_columns(
             *[price_metrics.c[name].label(f"filtered_{name}") for name in PRICE_FIELDS],
@@ -166,21 +210,10 @@ async def build_product_query(
         if scope.requires_purchase or scope.volume_ml is not None:
             statement = statement.where(price_metrics.c.product_id.is_not(None))
 
-    if filters.q:
-        names = await session.execute(
-            select(Product.id, Product.name, Product.name_en, Product.search_aliases).where(
-                Product.user_id == user_id, Product.deleted_at.is_(None)
-            )
-        )
-        matching_ids = [
-            row.id
-            for row in names
-            if any(
-                matches_query(name, filters.q)
-                for name in [row.name, row.name_en, *(row.search_aliases or [])]
-                if name
-            )
-        ]
+    if product_ids is not None:
+        statement = statement.where(Product.id.in_(product_ids))
+    elif filters.q:
+        matching_ids = await matching_product_ids(session, user_id, filters.q)
         statement = statement.where(Product.id.in_(matching_ids))
 
     if filters.category_id is not None:
@@ -202,7 +235,7 @@ async def build_product_query(
 
     if filters.in_stock is True:
         statement = statement.where(func.coalesce(price_metrics.c.in_stock, 0) > 0)
-    elif filters.in_stock is False:
+    elif filters.in_stock is False and filters.storage_location_id is None:
         statement = statement.where(func.coalesce(price_metrics.c.in_stock, 0) == 0)
 
     if filters.price_per_100ml_min is not None:
@@ -237,22 +270,40 @@ async def build_product_query(
         )
 
     if filters.storage_location_id is not None:
-        statement = statement.where(
-            Product.id.in_(
-                select(Sku.product_id)
-                .join(Purchase, Purchase.sku_id == Sku.id)
-                .join(Bottle, Bottle.purchase_id == Purchase.id)
-                .where(
-                    Bottle.user_id == user_id,
-                    Bottle.deleted_at.is_(None),
-                    Bottle.storage_location_id == filters.storage_location_id,
-                    Purchase.deleted_at.is_(None),
-                    Sku.deleted_at.is_(None),
-                )
+        # 위치·구매 조건·재고는 같은 병에서 만족해야 한다.
+        located = (
+            select(Sku.product_id)
+            .join(Purchase, Purchase.sku_id == Sku.id)
+            .join(Bottle, Bottle.purchase_id == Purchase.id)
+            .where(
+                Bottle.user_id == user_id,
+                Bottle.deleted_at.is_(None),
+                Bottle.storage_location_id == filters.storage_location_id,
+                Purchase.user_id == user_id,
+                Purchase.deleted_at.is_(None),
+                Sku.user_id == user_id,
+                Sku.deleted_at.is_(None),
             )
         )
+        if filters.in_stock is not None:
+            located = located.where(
+                Bottle.status.in_(IN_STOCK_STATUSES)
+                if filters.in_stock
+                else Bottle.status.not_in(IN_STOCK_STATUSES)
+            )
+        if scope.volume_ml is not None:
+            located = located.where(Sku.volume_ml == scope.volume_ml)
+        if scope.vendor_id is not None:
+            located = located.where(Purchase.vendor_id == scope.vendor_id)
+        if scope.purchased_on_min is not None:
+            located = located.where(Purchase.purchased_on >= scope.purchased_on_min)
+        if scope.purchased_on_max is not None:
+            located = located.where(Purchase.purchased_on <= scope.purchased_on_max)
+        statement = statement.where(Product.id.in_(located))
 
     statement = statement.options(
+        lazyload(Product.category),
+        lazyload(Product.producer),
         selectinload(Product.skus),
         selectinload(Product.varieties).selectinload(ProductVariety.variety),
         selectinload(Product.product_tags).selectinload(ProductTag.tag),
@@ -379,14 +430,9 @@ async def resolve_tag_ids(
 
 async def resolve_producer_id(session: AsyncSession, *, user_id: uuid.UUID, name: str) -> uuid.UUID:
     normalized = name.strip()
-    existing = await session.scalar(
-        select(Producer).where(
-            Producer.user_id == user_id,
-            func.lower(Producer.name) == normalized.lower(),
-            Producer.deleted_at.is_(None),
-        )
-    )
+    existing = await find_producer_for_write(session, user_id, normalized)
     if existing is not None:
+        existing.deleted_at = None
         return existing.id
     producer = Producer(user_id=user_id, name=normalized)
     session.add(producer)
@@ -417,7 +463,11 @@ async def soft_delete_product(session: AsyncSession, product: Product) -> None:
     product.deleted_at = now
     skus = list(
         await session.scalars(
-            select(Sku).where(Sku.product_id == product.id, Sku.deleted_at.is_(None))
+            select(Sku).where(
+                Sku.user_id == product.user_id,
+                Sku.product_id == product.id,
+                Sku.deleted_at.is_(None),
+            )
         )
     )
     sku_ids = [sku.id for sku in skus]
@@ -426,30 +476,38 @@ async def soft_delete_product(session: AsyncSession, product: Product) -> None:
     if sku_ids:
         purchases = list(
             await session.scalars(
-                select(Purchase).where(Purchase.sku_id.in_(sku_ids), Purchase.deleted_at.is_(None))
+                select(Purchase).where(
+                    Purchase.user_id == product.user_id,
+                    Purchase.sku_id.in_(sku_ids),
+                    Purchase.deleted_at.is_(None),
+                )
             )
         )
         purchase_ids = [purchase.id for purchase in purchases]
         for purchase in purchases:
-            purchase.deleted_at = now
+            set_deletion(session, purchase, now, source="product")
         if purchase_ids:
             bottles = await session.scalars(
                 select(Bottle).where(
-                    Bottle.purchase_id.in_(purchase_ids), Bottle.deleted_at.is_(None)
+                    Bottle.user_id == product.user_id,
+                    Bottle.purchase_id.in_(purchase_ids),
+                    Bottle.deleted_at.is_(None),
                 )
             )
             for bottle in bottles:
-                bottle.deleted_at = now
+                set_deletion(session, bottle, now, source="product")
     # 제품 삭제 시 연관 시음·태그·품종 링크도 함께 soft delete 해 통계·캘린더·태그 오염을 막는다.
     from sooljang.infrastructure.database.models import TastingSession
 
     tastings = await session.scalars(
         select(TastingSession).where(
-            TastingSession.product_id == product.id, TastingSession.deleted_at.is_(None)
+            TastingSession.user_id == product.user_id,
+            TastingSession.product_id == product.id,
+            TastingSession.deleted_at.is_(None),
         )
     )
     for tasting in tastings:
-        tasting.deleted_at = now
+        set_deletion(session, tasting, now, source="product")
     tag_links = await session.scalars(
         select(ProductTag).where(
             ProductTag.product_id == product.id, ProductTag.deleted_at.is_(None)
@@ -496,7 +554,7 @@ async def sku_summaries_for_products(
         p.id: (Decimal(p.personal_rating) if p.personal_rating is not None else None)
         for p in products
     }
-    metrics = sku_metrics_query(user_id).subquery("visible_sku_metrics")
+    metrics = sku_metrics_query(user_id, product_ids=list(ratings)).subquery("visible_sku_metrics")
     rows = await session.execute(
         select(metrics)
         .where(metrics.c.product_id.in_(ratings))
@@ -571,4 +629,32 @@ def _rating(value: Any) -> Decimal | None:
 
 
 def normalized_name_of(name: str) -> str:
-    return normalize_name_for_matching(name)
+    normalized = normalize_name_for_matching(name)
+    if error := product_name_key_error(normalized):
+        raise ValidationFailedError(error)
+    return normalized
+
+
+async def ensure_unique_product_name(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    name: str,
+    vintage: int | None,
+    abv: Decimal | None,
+    excluding: uuid.UUID | None = None,
+) -> str:
+    """수정 시에는 변경되지 않은 값도 포함해 등록과 같은 제품 판정 키를 검사한다."""
+    key = normalized_name_of(name)
+    stmt = select(Product.id).where(
+        Product.user_id == user_id,
+        Product.deleted_at.is_(None),
+        Product.normalized_name == key,
+        Product.vintage == vintage,
+        Product.abv == abv,
+    )
+    if excluding is not None:
+        stmt = stmt.where(Product.id != excluding)
+    if await session.scalar(stmt) is not None:
+        raise ConflictError("같은 이름·빈티지·도수의 제품이 이미 있습니다")
+    return key

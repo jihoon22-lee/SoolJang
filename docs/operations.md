@@ -32,7 +32,7 @@
 | `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.0.0` | 아니오 (기본 `local`) |
 
 **v2.0 운영 자동화 스크립트**:
-- 무중단 야간 백업: `scripts/backup-auto.sh` (`pg_dump --single-transaction` + uploads tar + 보존 기간 정리 + 실패 시 Webhook 알림). systemd 타이머 템플릿은 `deploy/sooljang-backup.service` / `deploy/sooljang-backup.timer`에 있다.
+- 야간에는 `scripts/backup-auto.sh`가 DB 덤프를 별도 서버에 복원하고 파일을 검증한다. 설치와 점검은 §3.3을 따른다.
 - 마스터 키 로테이션: `SOOLJANG_PREVIOUS_SECRET_KEYS=<구키> SOOLJANG_SECRET_KEY=<신키> docker compose exec api python scripts/rotate-keys.py`.
 - 기존 업로드 썸네일 일괄 생성: `docker compose exec api python scripts/backfill-thumbnails.py`.
 
@@ -52,7 +52,9 @@
 ## 3. 백업과 격리 복구
 
 `scripts/backup.sh`는 `scripts/recovery.py`의 진입점이다. 새 백업은 DB 덤프와 uploads를
-같은 디렉터리에 묶는다. **모든 쓰기를 중지한 뒤** 실행한다. 앱 정지 외에도 CLI·일괄 작업·
+같은 디렉터리에 묶는다. 수동·야간 백업 모두 `SOOLJANG_DB_NAME`, `POSTGRES_DB`,
+`sooljang` 순으로 DB 이름을 결정한다. 수동 백업은 `--database`로 명시할 수 있다.
+**모든 쓰기를 중지한 뒤** 실행한다. 앱 정지 외에도 CLI·일괄 작업·
 외부 DB 세션을 중지해야 한다. Compose 모드는 실행 중인 `api` 및 해당 DB의 다른 client
 세션을 발견하면 거절한다. `--writes-stopped`는 다른 쓰기 경로도 중지했다는 운영자의 확인이다.
 DB의 MVCC snapshot과 파일 복사는 별도이므로 한 OS 트랜잭션처럼 보장하지 않는다.
@@ -128,13 +130,52 @@ FK 설치/검증도 `pg_restore` 트랜잭션에 포함된다. 그 다음 **격�
 신규 사용자 데이터가 생긴 뒤 이전 백업으로 돌아가면 그 이후 변경이 사라진다. 최신 데이터
 백업 및 데이터 병합/이전 계획 없이 구 스키마로 downgrade하거나 이전 이미지로 되돌리지 않는다.
 
-개발용 opt-in 실제 복구 검증은 `tests/scripts/test_recovery_live.py`다. 환경 변수
-`SOOLJANG_RUN_RECOVERY_TESTS`, `SOOLJANG_RECOVERY_TEST_SOURCE`, `PGHOST`, `PGPORT`, `PGUSER`,
-`SOOLJANG_PG_BIN`을 명시한다. source 이름은 `_recovery_test`로 끝나야 하며 source 스키마를
-초기화하고 별도 `<source>_restored` DB를 생성·제거한다. 운영 DB나 공유 테스트 DB에 연결하지 않는다.
-테스트는 합성 제품·구매·병·시음·PNG·암호화 설정을 생성하고 실제 dump/restore, 손상 데이터
-복원 실패/트랜잭션 롤백, 복원 후 인증된 앱 조회·합계·파일 바이트를 확인한다.
-Windows cold start와 운영 백업/이미지 전환은 이 격리 테스트에 포함되지 않는다.
+### 3.3 가동 중 야간 백업과 점검
+
+야간 경로는 `scripts/nightly.py`가 담당한다. `pg_dump -Fc`로 DB 스냅샷을 만들고 uploads를
+복사한다. 호스트의 독립 PostgreSQL을 임시 디렉터리와 전용 Unix 소켓으로만 띄워 실제 덤프를
+`pg_restore --single-transaction`으로 복원한다. 스키마, 암호문 복호화, 활성 원본의 크기와
+SHA-256, 썸네일·미디엄 존재를 확인한다. 검사 도중 참조 파일이 사라지면 게시하지 않는다.
+DB와 파일을 한 트랜잭션에서 읽지 않으므로 배포 직전에는 §3의 쓰기 중지 백업을 별도로 만든다.
+완료 형식과 `--verify`·`--restore`는 수동 백업과 같다.
+
+설치 전 호스트에 실패 기록용 시스템 Python 3.11 이상, 잠긴 의존성을 갖춘 `.venv`, Docker 접근 권한, PostgreSQL 17 실행 파일과
+pg_trgm, 임시 DB를 복원할 디스크 공간이 필요하다. `SOOLJANG_PG_BIN` 또는
+`$HOME/.local/share/sooljang/pgenv/bin`을 사용한다. `SOOLJANG_BACKUP_DIR` 기본값은
+`$HOME/sooljang-backups/auto`다. 자동 백업 전용 디렉터리를 지정한다. 보존 기간은
+`SOOLJANG_BACKUP_KEEP_DAYS`(기본 14일)다. 새 백업 검증 뒤 만료된 정상 야간 묶음만
+삭제한다. 수동 묶음, 이전 tar, 실패한 부분 폴더, 검증 실패 파일은 보존한다.
+`SOOLJANG_RCLONE_REMOTE`가 설정된 경우 원격 완료 표시를 마지막에 복제한다.
+
+운영자가 서비스 변경을 승인한 뒤 해당 저장소를 소유하는 일반 계정으로 설치한다.
+시스템 유닛의 홈 디렉터리 치환은 관리자 홈을 가리킬 수 있으므로 아래 도구로 절대 경로와
+실행 계정을 채운다. 템플릿을 그대로 복사하지 않는다.
+
+```bash
+units="$(mktemp -d)/units"
+bash scripts/prepare-backup-units.sh "$units"
+install -d -m 0755 "${SOOLJANG_BACKUP_STATUS_DIR:-$HOME/.local/state/sooljang/backup}"
+sudo install -Dm0644 "$units/backup_status.py" /usr/local/lib/sooljang/backup_status.py
+sudo install -m0644 "$units"/sooljang-backup*.service "$units/sooljang-backup.timer" /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart sooljang-backup.timer
+sudo systemctl start sooljang-backup.service
+systemctl show sooljang-backup.service -p WorkingDirectory -p User -p Result -p ExecMainStatus
+systemctl list-timers sooljang-backup.timer
+```
+
+기존 타이머는 한국 시각 04:00부터 최대 10분 분산 실행한다. 04:30까지 성공한 일자를
+`journalctl -u sooljang-backup.service --since '7 days ago'`와 완료 묶음으로 대조한다.
+7일 연속 성공 및 월 1회 격리 API 로그인·통계·대표 첨부 확인을 별도로 기록한다.
+`OnFailure`는 작업 폴더 진입 실패도 별도 프로세스로 기록한다. HTTPS Webhook은
+`SOOLJANG_ALERT_WEBHOOK_URL` 설정 시에만 시도한다. 상태 파일의 기본 위치는
+`$HOME/.local/state/sooljang/backup/status.json`이다. 호스트의 전용 상태 폴더만 API에
+읽기 전용으로 마운트한다. 운영 이미지를 승인된 절차로 교체한 후 설정 화면에서
+25시간 경과, 실패, 검증 이력 누락을 구분한다. 이 화면에는 백업 데이터·경로·키가 없다.
+
+개발용 실제 복원 검증은 `SOOLJANG_RUN_RECOVERY_TESTS=1 uv run --frozen pytest --no-cov
+tests/scripts/test_nightly.py`로 실행한다. 별도 임시 서버에 합성 데이터를 넣고 덤프·복구,
+파생 이미지 누락 시 게시 차단을 확인한다. 운영 백업과 Windows 재시작은 검사하지 않는다.
 
 ## 4. 프로덕션에 새 버전 배포하기
 
@@ -164,10 +205,9 @@ gh pr merge <번호> --merge --delete-branch
   치환이 아니라 정확히 그 두 줄만 바꾼다
 - `uv.lock` — 직접 손대지 말고 `uv lock` 을 실행해 재생성한다(체크섬이 맞아야 한다)
 
-다 맞췄으면 로컬에서 `bash scripts/check_version_consistency.sh` 로 세 파일이 서로
-일치하는지 확인한다 — `release.yml` 이 태그와의 일치를, `quality.yml` 의
-`version-consistency` 잡이 PR 단위 드리프트를 각각 검증한다(스크립트는 `pyproject.toml`·
-`__init__.py`·`package.json` 만 보며, lockfile 은 `uv sync --frozen`/`npm ci` 가 강제한다).
+앱 버전이 바뀌면 `bash scripts/generate-api-types.sh`로 `web/src/api/schema.d.ts`의 생존 응답
+기본 버전도 갱신한다. 로컬과 PR에서 `bash scripts/check_version_consistency.sh`로 Python·웹의
+프로젝트 버전과 두 lockfile의 루트 버전을 대조한다. 릴리스에서는 태그의 버전도 검사한다.
 
 이것도 브랜치 → PR → CI → 머지.
 
@@ -201,7 +241,11 @@ gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
 /usr/bin/sg docker -c "docker compose pull api web"
 ```
 
-그 다음 §3에 따라 모든 쓰기를 중지하고 현재 DB+uploads를 백업한다. 복구 키·완료 묶음·
+v2.0.3에서는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755로 준비한다. 새 API 이미지의
+`docker compose run --rm --no-deps -T api python -m scripts.check_product_identities`를
+실행해 대상 DB를 읽기 전용으로 확인한다. 무효 또는 충돌이 있으면 사용자 기록을 자동 병합하지
+않고 이전을 멈춘다. 시스템 백업과 수동 백업은 잠금 경로가 다르므로 동시에 실행하지 않는다.
+전환 창에는 `docker compose stop web api`로 웹 진입도 닫고 §3의 쓰기 중지 백업을 만든다. 복구 키·완료 묶음·
 격리 복구 가능성을 확인할 수 없으면 migration과 이미지 전환을 진행하지 않는다.
 배포 창이 길면 태그 게시 전 백업에만 의존하지 않고 실제 전환 직전 새 백업을 만든다.
 
@@ -210,14 +254,19 @@ gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
 ```bash
 # 새 이미지의 migration만 일회성 실행. 기존 API는 정지 상태이며 DB는 교체하지 않는다.
 /usr/bin/sg docker -c "docker compose run --rm --no-deps api alembic upgrade head"
-# migration이 성공한 경우에만 새 API를 시작하고 readiness를 기다린다.
+# 기존 테이블·첨부·스키마 대조가 끝난 후 새 API를 시작하고 readiness를 기다린다.
 /usr/bin/sg docker -c "docker compose up -d --no-deps --wait --wait-timeout 120 api"
-/usr/bin/sg docker -c "docker compose up -d --no-deps web"
+curl --fail http://127.0.0.1:8000/api/v1/health/ready
+/usr/bin/sg docker -c "docker compose up -d --no-deps --wait --wait-timeout 120 web"
 ```
 
-웹 nginx(`docker/nginx.conf`)는 `api` 주소를 시작할 때 한 번만 찾는다(resolver 없음). 버전 전환은 두
-이미지가 함께 바뀌어 웹도 다시 만들어지지만, API 컨테이너만 다시 만들었다면
-`docker compose restart web`으로 웹도 다시 시작해 새 주소를 찾게 한다.
+웹 nginx는 Docker DNS로 API 주소를 다시 조회한다. 웹을 열기 전에 로컬 API 준비 상태와
+이전 전후 데이터 일치를 확인한다. v2.0.3은 0023에서 0024(제품 키·구매 첨부·출처·등록 이력)와
+0025(추천 피드백)를 적용한다. 운영 DB 컨테이너와 두 볼륨을 유지하고 API와 웹만 전환한다.
+0025에 v2.0.2 이미지를 연결하면 준비 검사가 실패한다. 이전 앱 복구에는 0023과 일치하는
+DB와 uploads가 모두 필요하다. 신규 이력과 피드백이 있으면 downgrade가 차단된다.
+배포 후 기존 PWA에 갱신 알림이 없다면 작성 중인 내용을 저장하고 해당 사이트의 모든 탭과
+설치 앱을 닫았다가 다시 연다. 브라우저 저장소를 일괄 삭제하면 초안도 사라진다.
 
 `uvicorn` 시작은 migration을 자동 수행하지 않는다. v1.10.0에서 `0020_bottle_revision`을
 `0021_quality_aliases`로 이전하며 기존 제품의 검색 별칭과 관심의 참고 URL을 빈 배열로
@@ -295,15 +344,8 @@ docker compose ps
 
 ### 4.8 현재 배포 기준
 
-2026-11-02 12:35 KST에 v1.13.0 / `0021_quality_aliases`를 배포했다. API와 웹은 모두 태그
-커밋 `c1524d1fe865797befd366d38607149d513088a5`이며 이후 문서 커밋과 구분한다. 저장 안전·화면 후속(웹)과
-외화 구매 수정(웹, 구매 PATCH·동기화 검증 D276)을 담았고 schema는 그대로라 migration을 실행하지 않았다.
-DB 컨테이너·DB/uploads 볼륨과 기존 모든 테이블·열을 보존했다. 태그 전 백업과 전환 직전 새 백업의
-빈 격리 복원, 운영·복원본 44개 테이블 전체 행 해시(UTC·READ ONLY) 일치, 새 API 이미지로 복원본
-조회 35개(외화 PATCH 422/200 포함), HTTPS의 정적 파일 해시·보안 헤더·서비스워커 갱신 대기→적용을
-확인했다. 정확한 image digest·시작 시각·검증 제한은
-[v1.13.0 기록](../workthrough/2026-11-02-save-safety-fx.md)의 「버전·배포」에 있다. 복귀가 필요하면 §4.5의
-v1.13.0 문단대로 보존한 v1.12.0 이미지로 돌아간다.
+v2.0.3 전환 직전 기준은 v2.0.2, 커밋 `d574323`, 스키마 `0023_v2_0_2_indexes`다.
+[직전 릴리스의 이미지와 확인 항목](../workthrough/2026-12-15-v2-0-2.md)을 참고한다.
 
 ## 5. 접속(Tailscale HTTPS)
 

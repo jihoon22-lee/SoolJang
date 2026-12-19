@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -190,13 +192,29 @@ def product_bottle_tally_query(
     )
 
 
-def sku_metrics_query(user_id: uuid.UUID, *, product_id: uuid.UUID | None = None) -> Select[Any]:
-    prices = product_price_metrics_query(user_id, by_sku=True, product_id=product_id).subquery(
-        "sku_prices"
-    )
-    tally = product_bottle_tally_query(user_id, by_sku=True, product_id=product_id).subquery(
-        "sku_bottles"
-    )
+def sku_metrics_query(
+    user_id: uuid.UUID,
+    *,
+    product_id: uuid.UUID | None = None,
+    product_ids: Sequence[uuid.UUID] | None = None,
+    purchased_on_from: date | None = None,
+    purchased_on_to: date | None = None,
+) -> Select[Any]:
+    prices_query = product_price_metrics_query(user_id, by_sku=True, product_id=product_id)
+    tally_query = product_bottle_tally_query(user_id, by_sku=True, product_id=product_id)
+    if product_ids is not None:
+        prices_query = prices_query.where(Product.id.in_(product_ids))
+        tally_query = tally_query.where(Product.id.in_(product_ids))
+    # 같은 기간 구매만 가격과 현재 병 상태 양쪽 집계에 포함한다.
+    if purchased_on_from is not None:
+        prices_query = prices_query.where(Purchase.purchased_on >= purchased_on_from)
+        tally_query = tally_query.where(Purchase.purchased_on >= purchased_on_from)
+    if purchased_on_to is not None:
+        prices_query = prices_query.where(Purchase.purchased_on <= purchased_on_to)
+        tally_query = tally_query.where(Purchase.purchased_on <= purchased_on_to)
+    # 대량 적재 직후 통계가 비었을 때도 각 하위 집계를 한 번만 실행한다.
+    prices = prices_query.cte("sku_prices").prefix_with("MATERIALIZED")
+    tally = tally_query.cte("sku_bottles").prefix_with("MATERIALIZED")
     in_stock = func.coalesce(tally.c.in_stock, literal(0))
     paid_qty = func.coalesce(prices.c.paid_quantity, literal(0))
     inventory_value = func.round(
@@ -209,6 +227,8 @@ def sku_metrics_query(user_id: uuid.UUID, *, product_id: uuid.UUID | None = None
     sku_filters = [Sku.user_id == user_id, Sku.deleted_at.is_(None)]
     if product_id is not None:
         sku_filters.append(Sku.product_id == product_id)
+    if product_ids is not None:
+        sku_filters.append(Sku.product_id.in_(product_ids))
     return (
         select(
             Sku.product_id.label("product_id"),
@@ -256,16 +276,31 @@ def sku_metrics_query(user_id: uuid.UUID, *, product_id: uuid.UUID | None = None
                 Product.deleted_at.is_(None),
             ),
         )
-        .outerjoin(prices, prices.c.sku_id == Sku.id)
+        .join(
+            prices,
+            prices.c.sku_id == Sku.id,
+            isouter=purchased_on_from is None and purchased_on_to is None,
+        )
         .outerjoin(tally, tally.c.sku_id == Sku.id)
         .where(*sku_filters)
     )
 
 
 def product_metrics_query(
-    user_id: uuid.UUID, *, product_id: uuid.UUID | None = None
+    user_id: uuid.UUID,
+    *,
+    product_id: uuid.UUID | None = None,
+    product_ids: Sequence[uuid.UUID] | None = None,
+    purchased_on_from: date | None = None,
+    purchased_on_to: date | None = None,
 ) -> Select[Any]:
-    skus = sku_metrics_query(user_id, product_id=product_id).subquery("sku_metrics")
+    skus = sku_metrics_query(
+        user_id,
+        product_id=product_id,
+        product_ids=product_ids,
+        purchased_on_from=purchased_on_from,
+        purchased_on_to=purchased_on_to,
+    ).subquery("sku_metrics")
     list_qty = func.sum(skus.c.priced_quantity)
     paid_qty = func.sum(skus.c.paid_quantity)
     list_vol = func.sum(skus.c.list_volume)
@@ -322,30 +357,25 @@ def single_product_metrics_query(user_id: uuid.UUID, product_id: uuid.UUID) -> S
     return product_metrics_query(user_id, product_id=product_id)
 
 
-def purchase_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
+def purchase_stats_rows_query(user_id: uuid.UUID, *, include_rating: bool = True) -> Select[Any]:
     list_amount = _recorded_amount(Purchase.unit_list_price)
     paid_amount = _recorded_amount(Purchase.unit_paid_price)
     paid_volume = _recorded_volume(Purchase.unit_paid_price)
     list_volume = _recorded_volume(Purchase.unit_list_price)
-    tasting_ratings = product_tasting_rating_query(user_id).subquery("tasting_ratings")
-    effective_rating = func.coalesce(
-        cast(Product.personal_rating, Numeric(4, 1)),
-        tasting_ratings.c.avg_tasting_rating,
-    )
     both_valid = and_(
         Purchase.unit_list_price.is_not(None),
         Purchase.unit_list_price > 0,
         Purchase.unit_paid_price.is_not(None),
     )
 
-    return (
+    stmt = (
         select(
             Purchase.id.label("purchase_id"),
+            Product.id.label("product_id"),
             Product.category_id.label("category_id"),
             Purchase.vendor_id.label("vendor_id"),
             Product.country.label("country"),
             Product.vintage.label("vintage"),
-            effective_rating.label("personal_rating"),
             Purchase.purchased_on.label("purchased_on"),
             Purchase.quantity.label("quantity"),
             list_amount.label("list_amount"),
@@ -368,13 +398,28 @@ def purchase_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
                 Purchase.deleted_at.is_(None),
             ),
         )
-        .outerjoin(tasting_ratings, tasting_ratings.c.product_id == Product.id)
         .where(Product.user_id == user_id, Product.deleted_at.is_(None))
     )
+    if include_rating:
+        ratings = product_tasting_rating_query(user_id).subquery("tasting_ratings")
+        effective = func.coalesce(
+            cast(Product.personal_rating, Numeric(4, 1)), ratings.c.avg_tasting_rating
+        )
+        stmt = stmt.outerjoin(ratings, ratings.c.product_id == Product.id).add_columns(
+            effective.label("personal_rating")
+        )
+    return stmt
 
 
-def product_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
-    metrics = product_metrics_query(user_id).subquery("stats_metrics")
+def product_stats_rows_query(
+    user_id: uuid.UUID,
+    *,
+    purchased_on_from: date | None = None,
+    purchased_on_to: date | None = None,
+) -> Select[Any]:
+    metrics = product_metrics_query(
+        user_id, purchased_on_from=purchased_on_from, purchased_on_to=purchased_on_to
+    ).subquery("stats_metrics")
     tasting_ratings = product_tasting_rating_query(user_id).subquery("tasting_ratings")
     effective_rating = func.coalesce(
         cast(Product.personal_rating, Numeric(4, 1)),
@@ -414,7 +459,11 @@ def product_stats_rows_query(user_id: uuid.UUID) -> Select[Any]:
             metrics.c.inventory_value_at_cost,
         )
         .select_from(Product)
-        .outerjoin(metrics, metrics.c.product_id == Product.id)
+        .join(
+            metrics,
+            metrics.c.product_id == Product.id,
+            isouter=purchased_on_from is None and purchased_on_to is None,
+        )
         .outerjoin(tasting_ratings, tasting_ratings.c.product_id == Product.id)
         .where(Product.user_id == user_id, Product.deleted_at.is_(None))
     )
