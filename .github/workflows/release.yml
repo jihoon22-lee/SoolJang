@@ -3,9 +3,8 @@ name: Release
 # 승인된 버전 태그는 전체 검증 후 이미지와 GitHub Release를 게시한다.
 # workflow_dispatch의 dry_run은 이미지 빌드까지 검증하며 게시와 릴리스 생성을 건너뛴다.
 #
-# 배포 방식: GitHub Actions 는 홈 PC 로 인바운드 접속을 할 수 없다. 따라서 이
-# 워크플로는 GHCR 에 이미지를 게시하는 것까지만 하고, 홈 PC 가 `make deploy` 로
-# 이미지를 pull 한다. 클라우드로 이전하면 여기에 배포 스텝만 추가한다.
+# 배포 방식: GitHub Actions 는 홈 PC 로 인바운드 접속을 할 수 없다. GHCR 게시 후
+# 운영 호스트에서 docs/operations.md §4의 백업·이전·전환 절차를 따른다.
 
 on:
   push:
@@ -144,9 +143,6 @@ jobs:
         env:
           VERSION: ${{ steps.mode.outputs.version }}
         run: |
-          # pyproject.toml · src/sooljang/__init__.py · web/package.json 세 곳이 태그와
-          # 일치해야 한다. lockfile(uv.lock·package-lock.json)은 `uv sync --frozen`/
-          # `npm ci` 가 이미 강제한다(스크립트 주석 참조).
           bash scripts/check_version_consistency.sh "$VERSION"
 
       - name: Install Node.js
@@ -165,7 +161,8 @@ jobs:
         run: |
           if [[ "$HAS_PYTHON" == "true" ]]; then
             uv sync --frozen
-            uv run --frozen pytest
+            uv run --frozen pytest --cov-report=json:.coverage.branches.json
+            uv run --frozen python scripts/check_branch_coverage.py .coverage.branches.json
           else
             echo "pyproject.toml 이 없어 Python 테스트를 건너뜁니다 (dry-run)."
           fi
