@@ -32,7 +32,7 @@
 | `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.0.0` | 아니오 (기본 `local`) |
 
 **v2.0 운영 자동화 스크립트**:
-- 무중단 야간 백업: `scripts/backup-auto.sh` (`pg_dump --single-transaction` + uploads tar + 보존 기간 정리 + 실패 시 Webhook 알림). systemd 타이머 템플릿은 `deploy/sooljang-backup.service` / `deploy/sooljang-backup.timer`에 있다.
+- 야간에는 `scripts/backup-auto.sh`가 DB 덤프를 별도 서버에 복원하고 파일을 검증한다. 설치와 점검은 §3.3을 따른다.
 - 마스터 키 로테이션: `SOOLJANG_PREVIOUS_SECRET_KEYS=<구키> SOOLJANG_SECRET_KEY=<신키> docker compose exec api python scripts/rotate-keys.py`.
 - 기존 업로드 썸네일 일괄 생성: `docker compose exec api python scripts/backfill-thumbnails.py`.
 
@@ -128,13 +128,52 @@ FK 설치/검증도 `pg_restore` 트랜잭션에 포함된다. 그 다음 **격�
 신규 사용자 데이터가 생긴 뒤 이전 백업으로 돌아가면 그 이후 변경이 사라진다. 최신 데이터
 백업 및 데이터 병합/이전 계획 없이 구 스키마로 downgrade하거나 이전 이미지로 되돌리지 않는다.
 
-개발용 opt-in 실제 복구 검증은 `tests/scripts/test_recovery_live.py`다. 환경 변수
-`SOOLJANG_RUN_RECOVERY_TESTS`, `SOOLJANG_RECOVERY_TEST_SOURCE`, `PGHOST`, `PGPORT`, `PGUSER`,
-`SOOLJANG_PG_BIN`을 명시한다. source 이름은 `_recovery_test`로 끝나야 하며 source 스키마를
-초기화하고 별도 `<source>_restored` DB를 생성·제거한다. 운영 DB나 공유 테스트 DB에 연결하지 않는다.
-테스트는 합성 제품·구매·병·시음·PNG·암호화 설정을 생성하고 실제 dump/restore, 손상 데이터
-복원 실패/트랜잭션 롤백, 복원 후 인증된 앱 조회·합계·파일 바이트를 확인한다.
-Windows cold start와 운영 백업/이미지 전환은 이 격리 테스트에 포함되지 않는다.
+### 3.3 가동 중 야간 백업과 점검
+
+야간 경로는 `scripts/nightly.py`가 담당한다. `pg_dump -Fc`로 DB 스냅샷을 만들고 uploads를
+복사한다. 호스트의 독립 PostgreSQL을 임시 디렉터리와 전용 Unix 소켓으로만 띄워 실제 덤프를
+`pg_restore --single-transaction`으로 복원한다. 스키마, 암호문 복호화, 활성 원본의 크기와
+SHA-256, 썸네일·미디엄 존재를 확인한다. 검사 도중 참조 파일이 사라지면 게시하지 않는다.
+DB와 파일을 한 트랜잭션에서 읽지 않으므로 배포 직전에는 §3의 쓰기 중지 백업을 별도로 만든다.
+완료 형식과 `--verify`·`--restore`는 수동 백업과 같다.
+
+설치 전 호스트에 잠긴 의존성을 갖춘 `.venv`, Docker 접근 권한, PostgreSQL 17 실행 파일과
+pg_trgm, 임시 DB를 복원할 디스크 공간이 필요하다. `SOOLJANG_PG_BIN` 또는
+`$HOME/.local/share/sooljang/pgenv/bin`을 사용한다. `SOOLJANG_BACKUP_DIR` 기본값은
+`$HOME/sooljang-backups/auto`다. 자동 백업 전용 디렉터리를 지정한다. 보존 기간은
+`SOOLJANG_BACKUP_KEEP_DAYS`(기본 14일)다. 새 백업 검증 뒤 만료된 정상 야간 묶음만
+삭제한다. 수동 묶음, 이전 tar, 실패한 부분 폴더, 검증 실패 파일은 보존한다.
+`SOOLJANG_RCLONE_REMOTE`가 설정된 경우 원격 완료 표시를 마지막에 복제한다.
+
+운영자가 서비스 변경을 승인한 뒤 해당 저장소를 소유하는 일반 계정으로 설치한다.
+시스템 유닛의 홈 디렉터리 치환은 관리자 홈을 가리킬 수 있으므로 아래 도구로 절대 경로와
+실행 계정을 채운다. 템플릿을 그대로 복사하지 않는다.
+
+```bash
+units="$(mktemp -d)/units"
+bash scripts/prepare-backup-units.sh "$units"
+install -d -m 0755 "${SOOLJANG_BACKUP_STATUS_DIR:-$HOME/.local/state/sooljang/backup}"
+sudo install -Dm0644 "$units/backup_status.py" /usr/local/lib/sooljang/backup_status.py
+sudo install -m0644 "$units"/sooljang-backup*.service "$units/sooljang-backup.timer" /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart sooljang-backup.timer
+sudo systemctl start sooljang-backup.service
+systemctl show sooljang-backup.service -p WorkingDirectory -p User -p Result -p ExecMainStatus
+systemctl list-timers sooljang-backup.timer
+```
+
+기존 타이머는 한국 시각 04:00부터 최대 10분 분산 실행한다. 04:30까지 성공한 일자를
+`journalctl -u sooljang-backup.service --since '7 days ago'`와 완료 묶음으로 대조한다.
+7일 연속 성공 및 월 1회 격리 API 로그인·통계·대표 첨부 확인을 별도로 기록한다.
+`OnFailure`는 작업 폴더 진입 실패도 별도 프로세스로 기록한다. HTTPS Webhook은
+`SOOLJANG_ALERT_WEBHOOK_URL` 설정 시에만 시도한다. 상태 파일의 기본 위치는
+`$HOME/.local/state/sooljang/backup/status.json`이다. 호스트의 전용 상태 폴더만 API에
+읽기 전용으로 마운트한다. 운영 이미지를 승인된 절차로 교체한 후 설정 화면에서
+25시간 경과, 실패, 검증 이력 누락을 구분한다. 이 화면에는 백업 데이터·경로·키가 없다.
+
+개발용 실제 복원 검증은 `SOOLJANG_RUN_RECOVERY_TESTS=1 uv run --frozen pytest --no-cov
+tests/scripts/test_nightly.py`로 실행한다. 별도 임시 서버에 합성 데이터를 넣고 덤프·복구,
+파생 이미지 누락 시 게시 차단을 확인한다. 운영 백업과 Windows 재시작은 검사하지 않는다.
 
 ## 4. 프로덕션에 새 버전 배포하기
 

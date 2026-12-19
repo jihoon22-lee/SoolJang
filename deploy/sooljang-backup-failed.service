@@ -1,0 +1,12 @@
+[Unit]
+Description=Report a SoolJang backup startup failure
+
+[Service]
+Type=oneshot
+User=@USER@
+Environment=HOME=@HOME@
+EnvironmentFile=-@ROOT@/.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/sooljang/backup_status.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
