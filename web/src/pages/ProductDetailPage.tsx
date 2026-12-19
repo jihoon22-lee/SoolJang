@@ -1,50 +1,36 @@
 import * as Tabs from "@radix-ui/react-tabs";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  Camera,
-  Edit3,
-  GlassWater,
-  Globe,
-  Plus,
-  Sparkles,
-  Star,
-  Trash2,
-  TrendingUp,
-} from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Camera, Edit3, GlassWater, Plus, Sparkles, Star, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   ApiError,
   api,
   attachmentUrl,
   type BottleItem,
+  type HistoryKind,
   type ProductLookupResult,
+  type PurchaseItem,
   type TastingItem,
 } from "@/api/client";
 import { EditTastingModal } from "@/components/drawers/EditTastingModal";
-import { ConfirmDialog, Drawer, Modal } from "@/components/ui/ModalDrawer";
+import { HistoryModal } from "@/components/drawers/HistoryModal";
+import { EditProductModal, SkuModal } from "@/components/drawers/ProductEditors";
+import { PurchaseDrawer } from "@/components/drawers/PurchaseDrawer";
+import { MarketEvidence, productLookupQuery } from "@/components/MarketEvidence";
+import { PurchaseBasisCard, usePurchaseBasis } from "@/components/PurchaseBasisCard";
+import { ConfirmDialog } from "@/components/ui/ModalDrawer";
 import {
   Badge,
   BottleVisual,
   Button,
   Card,
   EmptyState,
-  FieldLabel,
-  Input,
   QueryErrorState,
-  Rating10Picker,
   SelectField,
   Skeleton,
-  Textarea,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import {
-  convertedPaidPrice,
-  FOREIGN_CURRENCIES,
-  FOREIGN_PRICE_MESSAGES,
-  foreignPriceProblem,
-} from "@/domain/purchaseFx";
 import {
   formatAbv,
   formatBottleStatus,
@@ -53,84 +39,160 @@ import {
   formatPercent,
   formatRating,
   formatVolume,
-  safeHttpUrl,
   todayLocal,
 } from "@/format";
+import { useOffline } from "@/lib/connectivity";
+import { cachedProducts } from "@/lib/savedCellar";
+import { PriceTrend, ReceiptModal } from "./PurchaseHistory";
+import { RecommendationCard } from "./RecommendationCard";
+import { RemainingControl } from "./RemainingControl";
 
 function daysSinceIso(isoDate: string | null | undefined): number | null {
   if (!isoDate) return null;
-  const parts = isoDate.split("-").map(Number);
-  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
-  const opened = new Date(parts[0] ?? 0, (parts[1] ?? 1) - 1, parts[2] ?? 1);
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const diff = Math.floor((today.getTime() - opened.getTime()) / (1000 * 60 * 60 * 24));
-  return diff >= 0 ? diff : null;
+  const diff = (Date.parse(todayLocal()) - Date.parse(isoDate)) / 86400000;
+  return Number.isInteger(diff) && diff >= 0 ? diff : null;
 }
 
-export function ProductDetailPage({
-  onPourBottle,
-  onPourBarProduct,
-}: {
+interface DetailProps {
   onPourBottle: (bottleId: string) => void;
   onPourBarProduct: (productId: string) => void;
-}) {
+}
+
+export function ProductDetailPage(props: DetailProps) {
   const { productId } = useParams();
-  const [searchParams] = useSearchParams();
+  const [params] = useSearchParams();
+  return (
+    <Detail key={`${productId}?${params.toString()}`} {...props} productId={productId ?? ""} />
+  );
+}
+
+function Detail({
+  onPourBottle,
+  onPourBarProduct,
+  productId,
+}: DetailProps & { productId: string }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
   const initialTab = tabParam === "tastings" || tabParam === "purchases" ? tabParam : "overview";
   const navigate = useNavigate();
+  const offline = useOffline();
   const qc = useQueryClient();
   const toast = useToast();
-
-  const [editOpen, setEditOpen] = useState(false);
-  const [addPurchaseOpen, setAddPurchaseOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [aiInfo, setAiInfo] = useState<ProductLookupResult | null>(null);
+  const [editOpen, setEditOpen] = useState(searchParams.get("edit") === "category");
+  const [skuId, setSkuId] = useState<string | null>(
+    searchParams.get("edit") === "sku" ? (searchParams.get("sku_id") ?? "") : null,
+  );
+  const [purchaseId, setPurchaseId] = useState<string | null>(searchParams.get("purchase_id"));
+  const [receipt, setReceipt] = useState<PurchaseItem | null>(null);
+  function closeEditor() {
+    setEditOpen(false);
+    setSkuId(null);
+    setPurchaseId(null);
+    if (searchParams.has("edit") || searchParams.has("purchase_id")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("edit");
+      next.delete("purchase_id");
+      next.delete("sku_id");
+      setSearchParams(next, { replace: true });
+    }
+  }
+  const [history, setHistory] = useState<{ kind: HistoryKind; id: string } | null>(null);
+  const [deleteVersion, setDeleteVersion] = useState<string | null>(null);
+  const [priceSkuId, setPriceSkuId] = useState("");
+  const [lookup, setLookup] = useState<{
+    query: string;
+    sku: string;
+    volume: number | null;
+    result: ProductLookupResult;
+  } | null>(null);
   const [editingTasting, setEditingTasting] = useState<TastingItem | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{
     kind: "attachment" | "tasting" | "purchase";
     id: string;
     title: string;
     description: string;
+    version?: string;
   } | null>(null);
-  const [remainingDrafts, setRemainingDrafts] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    if (!productId) return;
-    setAiInfo(null);
-    setEditOpen(false);
-    setAddPurchaseOpen(false);
-    setDeleteOpen(false);
-    setEditingTasting(null);
-    setConfirmDelete(null);
-    setRemainingDrafts({});
-  }, [productId]);
-
   const productQuery = useQuery({
     queryKey: ["products", productId],
-    queryFn: () => api.getProduct(productId ?? ""),
+    queryFn: () => api.getProduct(productId),
     enabled: Boolean(productId),
   });
 
-  const bottlesQuery = useQuery({
-    queryKey: ["bottles", "product", productId],
-    queryFn: () => api.listBottles({ product_id: productId }),
+  const priceSku =
+    productQuery.data?.skus?.find((s) => s.id === priceSkuId) ?? productQuery.data?.skus?.[0];
+  const basis = usePurchaseBasis(priceSku ? productId : undefined);
+  const lookupQuery = productQuery.data
+    ? productLookupQuery(
+        productQuery.data.name,
+        productQuery.data.vintage,
+        productQuery.data.age_years,
+      )
+    : "";
+  const aiInfo =
+    lookup?.query === lookupQuery &&
+    lookup.sku === (priceSku?.id ?? "") &&
+    lookup.volume === (priceSku?.volume_ml ?? null)
+      ? lookup.result
+      : null;
+  const bottlesQuery = useInfiniteQuery({
+    queryKey: ["bottles", "product-pages", productId],
+    queryFn: ({ pageParam }) =>
+      api.listBottles({ product_id: productId, limit: 100, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (rows, _pages, last) =>
+      rows.length === 100 ? last + rows.length : undefined,
     enabled: Boolean(productId),
   });
-
-  const purchasesQuery = useQuery({
-    queryKey: ["purchases", "product", productId],
-    queryFn: () => api.listPurchases({ product_id: productId }),
+  const purchasesQuery = useInfiniteQuery({
+    queryKey: ["purchases", "product-pages", productId],
+    queryFn: ({ pageParam }) =>
+      api.listPurchases({ product_id: productId, limit: 100, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (rows, _pages, last) =>
+      rows.length === 100 ? last + rows.length : undefined,
     enabled: Boolean(productId),
   });
-
-  const tastingsQuery = useQuery({
-    queryKey: ["tastings", "product", productId],
-    queryFn: () => api.listTastings({ product_id: productId, limit: 50 }),
+  const tastingsQuery = useInfiniteQuery({
+    queryKey: ["tastings", "product-pages", productId],
+    queryFn: ({ pageParam }) =>
+      api.listTastings({ product_id: productId, limit: 50, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled: Boolean(productId),
   });
-
+  const pageBottles = bottlesQuery.data?.pages.flat() ?? [];
+  const bottleId = searchParams.get("bottle_id");
+  const selectedBottle = pageBottles.find((b) => b.id === bottleId);
+  const linkedBottle = useQuery({
+    queryKey: ["bottles", "single", bottleId],
+    queryFn: () => api.getBottle(bottleId ?? ""),
+    enabled: Boolean(bottleId) && !selectedBottle && !bottlesQuery.isPending,
+  });
+  const targetBottle =
+    selectedBottle ??
+    (productQuery.data?.skus?.some((s) => s.id === linkedBottle.data?.sku_id)
+      ? linkedBottle.data
+      : undefined);
+  const bottles = targetBottle
+    ? [targetBottle, ...pageBottles.filter((b) => b.id !== targetBottle.id)]
+    : pageBottles;
+  const focusBottle = productQuery.isSuccess ? targetBottle?.id : undefined;
+  useEffect(() => {
+    if (focusBottle) {
+      const slider = document.getElementById(`bottle-remaining-${focusBottle}`);
+      (slider ?? document.getElementById("selected-bottle"))?.focus();
+    }
+  }, [focusBottle]);
+  const purchases = purchasesQuery.data?.pages.flat() ?? [];
+  const tastings = tastingsQuery.data?.pages.flatMap((p) => p.items) ?? [];
+  const selectedPurchase = purchases.find((p) => p.id === purchaseId);
+  const linkedPurchase = useQuery({
+    queryKey: ["purchases", "single", purchaseId],
+    queryFn: () => api.getPurchase(purchaseId ?? ""),
+    enabled: Boolean(purchaseId) && !selectedPurchase && !purchasesQuery.isPending,
+  });
+  const editingPurchase = selectedPurchase ?? linkedPurchase.data;
   const attachmentsQuery = useQuery({
     queryKey: ["attachments", "product", productId],
     queryFn: () => api.listAttachments({ product_id: productId }),
@@ -144,42 +206,48 @@ export function ProductDetailPage({
 
   const similarQuery = useQuery({
     queryKey: ["products", productId, "similar"],
-    queryFn: () => api.similarProducts(productId ?? "", 4),
+    queryFn: () => api.similarProducts(productId, 4),
     enabled: Boolean(productId),
   });
 
-  const purchaseVolumeMap = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const p of purchasesQuery.data ?? []) {
-      if (p.volume_ml) map.set(p.id, p.volume_ml);
-    }
-    return map;
-  }, [purchasesQuery.data]);
-
-  const pricedPurchases = useMemo(
-    () =>
-      (purchasesQuery.data ?? [])
-        .filter((p) => p.unit_paid_price !== null && p.unit_paid_price !== undefined)
-        .slice()
-        .reverse(),
-    [purchasesQuery.data],
-  );
-
+  const refreshBottles = () =>
+    Promise.all(
+      ["bottles", "products", "stats", "storage-locations", "quality", "history"].map((key) =>
+        qc.invalidateQueries({ queryKey: [key] }),
+      ),
+    );
   const invalidateAll = () => {
-    qc.invalidateQueries({ queryKey: ["products"] });
-    qc.invalidateQueries({ queryKey: ["bottles"] });
-    qc.invalidateQueries({ queryKey: ["purchases"] });
-    qc.invalidateQueries({ queryKey: ["tastings"] });
-    qc.invalidateQueries({ queryKey: ["attachments"] });
-    qc.invalidateQueries({ queryKey: ["stats"] });
+    for (const key of [
+      "products",
+      "bottles",
+      "purchases",
+      "tastings",
+      "attachments",
+      "stats",
+      "storage-locations",
+      "quality",
+      "categories",
+      "tags",
+      "vendors",
+      "history",
+    ]) {
+      void qc.invalidateQueries({ queryKey: [key] });
+    }
   };
-
+  function recordError(err: unknown, fallback: string) {
+    if (err instanceof ApiError && err.status === 409) {
+      setConfirmDelete(null);
+      setDeleteVersion(null);
+      invalidateAll();
+    }
+    toast.error(err instanceof ApiError ? err.detail : fallback);
+  }
   const uploadPhotoMutation = useMutation({
     mutationFn: async (file: File) => {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("kind", "label");
-      fd.append("product_id", productId ?? "");
+      fd.append("product_id", productId);
       fd.append("set_as_cover", "true");
       return api.uploadAttachment(fd);
     },
@@ -191,12 +259,13 @@ export function ProductDetailPage({
   });
 
   const setCoverMutation = useMutation({
-    mutationFn: (attachmentId: string) => api.setProductCover(productId ?? "", attachmentId),
+    mutationFn: (attachmentId: string) =>
+      api.setProductCover(productId, attachmentId, productQuery.data?.updated_at),
     onSuccess: () => {
       invalidateAll();
       toast.success("대표 사진을 변경했습니다");
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "대표 사진 변경 실패"),
+    onError: (err) => recordError(err, "대표 사진 변경 실패"),
   });
 
   const deleteAttachmentMutation = useMutation({
@@ -214,63 +283,88 @@ export function ProductDetailPage({
       bottle,
       action,
       locationId,
-      remainingMl,
     }: {
       bottle: BottleItem;
-      action: "open" | "finish" | "reopen" | "gift" | "sell" | "move" | "remaining";
+      action: "open" | "finish" | "reopen" | "gift" | "sell" | "move";
       locationId?: string | null;
-      remainingMl?: number;
     }) => {
-      if (action === "open") return api.openBottle(bottle.id, { opened_on: todayLocal() });
-      if (action === "finish") return api.finishBottle(bottle.id, { finished_on: todayLocal() });
-      if (action === "reopen") return api.reopenBottle(bottle.id);
-      if (action === "gift") return api.giftBottle(bottle.id, { on: todayLocal() });
-      if (action === "sell") return api.sellBottle(bottle.id, { on: todayLocal() });
-      if (action === "remaining") {
-        return api.setRemaining(bottle.id, { remaining_ml: remainingMl ?? 0, on: todayLocal() });
-      }
-      return api.moveBottleLocation(bottle.id, locationId ?? null);
+      const if_unmodified_since = bottle.updated_at;
+      if (action === "open")
+        return api.openBottle(bottle.id, { opened_on: todayLocal(), if_unmodified_since });
+      if (action === "finish")
+        return api.finishBottle(bottle.id, { finished_on: todayLocal(), if_unmodified_since });
+      if (action === "reopen") return api.reopenBottle(bottle.id, if_unmodified_since);
+      if (action === "gift")
+        return api.giftBottle(bottle.id, { on: todayLocal(), if_unmodified_since });
+      if (action === "sell")
+        return api.sellBottle(bottle.id, { on: todayLocal(), if_unmodified_since });
+      return api.moveBottleLocation(bottle.id, locationId ?? null, if_unmodified_since);
     },
     onSuccess: () => {
       invalidateAll();
       toast.success("병 상태를 업데이트했습니다");
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "상태 변경 실패"),
+    onError: (err) => recordError(err, "상태 변경 실패"),
   });
 
   const deleteTastingMutation = useMutation({
-    mutationFn: (id: string) => api.deleteTasting(id),
+    mutationFn: ({ id, version }: { id: string; version?: string }) =>
+      version ? api.deleteTasting(id, version) : api.deleteTasting(id),
     onSuccess: () => {
       invalidateAll();
       setConfirmDelete(null);
       toast.success("시음 기록을 삭제했습니다 (30일간 휴지통에서 복구 가능)");
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "시음 삭제 실패"),
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        setConfirmDelete(null);
+        void qc.invalidateQueries({ queryKey: ["tastings"] });
+      }
+      toast.error(err instanceof ApiError ? err.detail : "시음 삭제 실패");
+    },
   });
 
   const deletePurchaseMutation = useMutation({
-    mutationFn: (id: string) => api.deletePurchase(id),
+    mutationFn: ({ id, version }: { id: string; version?: string }) =>
+      api.deletePurchase(id, version),
     onSuccess: () => {
       invalidateAll();
       setConfirmDelete(null);
       toast.success("구매 기록을 삭제했습니다");
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "구매 삭제 실패"),
+    onError: (err) => recordError(err, "구매 삭제 실패"),
   });
 
   const deleteProductMutation = useMutation({
-    mutationFn: () => api.deleteProduct(productId ?? ""),
+    mutationFn: (version: string) => api.deleteProduct(productId, version),
     onSuccess: () => {
       invalidateAll();
       toast.success("제품을 삭제했습니다");
       navigate("/cellar");
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "삭제 실패"),
+    onError: (err) => recordError(err, "삭제 실패"),
   });
 
+  const findAvailable = useMutation({
+    mutationFn: () => api.listBottles({ product_id: productId, in_stock: true, limit: 1 }),
+    onError: (err) =>
+      toast.error(err instanceof ApiError ? err.detail : "시음 가능한 병을 확인하지 못했습니다."),
+  });
+  function startTasting() {
+    const available =
+      bottles.find((b) => b.status === "open") ?? bottles.find((b) => b.status === "unopened");
+    if (available) return onPourBottle(available.id);
+    if (!bottlesQuery.hasNextPage && bottlesQuery.isSuccess) return onPourBarProduct(productId);
+    // 일부 페이지만 받았거나 목록 조회가 실패했다면 보유 병 여부를 별도로 확인한다.
+    findAvailable.mutate(undefined, {
+      onSuccess: ([first]) => (first ? onPourBottle(first.id) : onPourBarProduct(productId)),
+    });
+  }
+
   const aiLookupMutation = useMutation({
-    mutationFn: (query: string) => api.aiLookupProduct({ query, use_web_search: true }),
-    onSuccess: (res) => setAiInfo(res),
+    mutationFn: ({ query, volume }: { query: string; sku: string; volume: number | null }) =>
+      api.aiLookupProduct({ query, volume_ml: volume, use_web_search: true }),
+    onSuccess: (result, input) => setLookup({ ...input, result }),
     onError: (err) => toast.error(err instanceof ApiError ? err.detail : "AI 조회 실패"),
   });
 
@@ -306,6 +400,45 @@ export function ProductDetailPage({
   }
 
   const product = productQuery.data;
+  function openCorrection() {
+    if (!history) return;
+    if (history.kind === "purchases") setPurchaseId(history.id);
+    else if (history.kind === "tastings")
+      setEditingTasting(tastings.find((t) => t.id === history.id) ?? null);
+    else
+      requestAnimationFrame(() =>
+        document.getElementById(`bottle-remaining-${history.id}`)?.focus(),
+      );
+  }
+  if (!product && offline) {
+    const summary = cachedProducts(qc).find((item) => item.id === productId);
+    return (
+      <div className="space-y-4">
+        <Link
+          to="/cellar"
+          className="inline-flex min-h-11 items-center gap-1.5 text-xs font-medium"
+        >
+          <ArrowLeft className="h-4 w-4" />내 셀러로 돌아가기
+        </Link>
+        {summary && (
+          <Card className="space-y-2">
+            <h1 className="font-display text-2xl font-bold">{summary.name}</h1>
+            <p>
+              {formatCategoryPath(summary.category_path)} · {formatAbv(summary.abv)}
+            </p>
+            <p>
+              보유 {summary.metrics?.in_stock_count ?? 0}병 · 실평단가{" "}
+              {formatMoney(summary.metrics?.avg_paid_price)}
+            </p>
+            {summary.note && <p className="whitespace-pre-wrap break-words">{summary.note}</p>}
+          </Card>
+        )}
+        <p className="text-sm text-[var(--ink-muted)]">
+          상세 이력이 이 기기에 저장되지 않았습니다. 연결 후 확인할 수 있습니다.
+        </p>
+      </div>
+    );
+  }
   if (!product) {
     return (
       <EmptyState
@@ -323,7 +456,7 @@ export function ProductDetailPage({
     <div className="space-y-6">
       <Link
         to="/cellar"
-        className="inline-flex items-center gap-1.5 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+        className="inline-flex min-h-11 items-center gap-1.5 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
       >
         <ArrowLeft className="h-3.5 w-3.5" />내 셀러로 돌아가기
       </Link>
@@ -337,7 +470,7 @@ export function ProductDetailPage({
             alt={product.name}
             size="lg"
           />
-          <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] py-2 text-xs font-medium hover:border-[var(--accent)]">
+          <label className="flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] py-2 text-xs font-medium hover:border-[var(--accent)]">
             <Camera className="h-3.5 w-3.5 text-[var(--accent)]" />
             {uploadPhotoMutation.isPending ? "업로드 중..." : "사진 추가"}
             <input
@@ -360,6 +493,7 @@ export function ProductDetailPage({
               {product.country && <Badge>{product.country}</Badge>}
               {product.abv && <Badge>{formatAbv(product.abv)}</Badge>}
               {product.vintage && <Badge>{product.vintage} 빈티지</Badge>}
+              {product.age_years && <Badge>{Number(product.age_years)}년 숙성</Badge>}
             </div>
 
             <h1 className="font-display text-2xl font-bold sm:text-3xl">{product.name}</h1>
@@ -377,10 +511,10 @@ export function ProductDetailPage({
                   {formatRating(product.effective_rating)}
                 </p>
                 <p className="text-[10px] text-[var(--ink-muted)]">
-                  {product.personal_rating !== null
+                  {product.personal_rating != null
                     ? "내 총평"
-                    : product.tasting_count > 0
-                      ? `시음 ${product.tasting_count}회 평균`
+                    : product.avg_tasting_rating != null
+                      ? "시음 평점 평균"
                       : "미평가"}
                 </p>
               </div>
@@ -395,7 +529,9 @@ export function ProductDetailPage({
                 </p>
               </div>
               <div className="rounded-xl bg-[var(--surface-raised)] p-3">
-                <p className="text-[11px] text-[var(--ink-muted)]">실평단가</p>
+                <p className="text-[11px] text-[var(--ink-muted)]">
+                  실평단가{(product.skus?.length ?? 0) > 1 ? " · 전체 규격" : ""}
+                </p>
                 <p className="tabular-nums text-base font-bold">
                   {formatMoney(product.metrics?.avg_paid_price, { short: true })}
                 </p>
@@ -419,17 +555,12 @@ export function ProductDetailPage({
             <Button
               variant="primary"
               size="sm"
-              onClick={() => {
-                const openOrUnopened = bottlesQuery.data?.find(
-                  (b) => b.status === "open" || b.status === "unopened",
-                );
-                if (openOrUnopened) onPourBottle(openOrUnopened.id);
-                else onPourBarProduct(product.id);
-              }}
+              loading={findAvailable.isPending || bottlesQuery.isLoading}
+              onClick={startTasting}
             >
               <GlassWater className="h-4 w-4" />한 잔 기록
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setAddPurchaseOpen(true)}>
+            <Button variant="secondary" size="sm" onClick={() => setPurchaseId("")}>
               <Plus className="h-4 w-4" />
               구매 추가
             </Button>
@@ -441,18 +572,53 @@ export function ProductDetailPage({
               variant="secondary"
               size="sm"
               loading={aiLookupMutation.isPending}
-              onClick={() => aiLookupMutation.mutate(product.name)}
+              onClick={() =>
+                aiLookupMutation.mutate({
+                  query: lookupQuery,
+                  sku: priceSku?.id ?? "",
+                  volume: priceSku?.volume_ml ?? null,
+                })
+              }
             >
               <Sparkles className="h-4 w-4 text-[var(--accent)]" />
               AI 시세·정보
             </Button>
-            <Button variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>
+            <Button variant="danger" size="sm" onClick={() => setDeleteVersion(product.updated_at)}>
               <Trash2 className="h-4 w-4" />
               삭제
             </Button>
           </div>
         </div>
       </Card>
+
+      {priceSku && (
+        <div className="space-y-2">
+          {(product.skus?.length ?? 0) > 1 && (
+            <label
+              htmlFor="price-sku"
+              className="flex flex-wrap items-center gap-2 text-xs font-medium"
+            >
+              비교 규격
+              <SelectField
+                id="price-sku"
+                className="w-36"
+                value={priceSku.id}
+                onChange={(e) => {
+                  setPriceSkuId(e.target.value);
+                  setLookup(null);
+                }}
+              >
+                {product.skus?.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {formatVolume(s.volume_ml)}
+                  </option>
+                ))}
+              </SelectField>
+            </label>
+          )}
+          <PurchaseBasisCard query={basis} skuId={priceSku.id} volume={priceSku.volume_ml} />
+        </div>
+      )}
 
       {/* AI Lookup Card (if requested) */}
       {aiInfo && (
@@ -463,57 +629,40 @@ export function ProductDetailPage({
             </h2>
             <button
               type="button"
-              onClick={() => setAiInfo(null)}
-              className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              onClick={() => setLookup(null)}
+              className="min-h-11 min-w-11 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
             >
               닫기
             </button>
           </div>
-          <p className="text-sm leading-relaxed">{aiInfo.summary}</p>
-          {(aiInfo.market_price_min_krw || aiInfo.market_price_max_krw) && (
-            <p className="tabular-nums text-xs font-semibold">
-              시세 참고: {formatMoney(aiInfo.market_price_min_krw, { short: true })} ~{" "}
-              {formatMoney(aiInfo.market_price_max_krw, { short: true })}{" "}
-              {aiInfo.market_price_note ? `(${aiInfo.market_price_note})` : ""}
-            </p>
-          )}
+          <MarketEvidence info={aiInfo} volumeMl={priceSku?.volume_ml} />
           {aiInfo.tasting_notes && (
-            <p className="text-xs text-[var(--ink-muted)]">테이스팅: {aiInfo.tasting_notes}</p>
-          )}
-          {(aiInfo.sources?.length ?? 0) > 0 && (
-            <div className="flex flex-wrap gap-2 pt-1">
-              {(aiInfo.sources ?? []).map((src) => {
-                const safeHref = safeHttpUrl(src.url);
-                if (!safeHref) return null;
-                return (
-                  <a
-                    key={src.url}
-                    href={safeHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-lg bg-[var(--surface)] px-2 py-1 text-[11px] text-[var(--accent)] underline"
-                  >
-                    {src.domain}
-                  </a>
-                );
-              })}
-            </div>
+            <p className="text-xs text-[var(--ink-muted)]">테이스팅 {aiInfo.tasting_notes}</p>
           )}
         </Card>
       )}
 
       {/* 3-Tab Content (Radix Tabs) */}
       <Tabs.Root key={product.id} defaultValue={initialTab} className="space-y-4">
-        <Tabs.List className="flex gap-1 border-b border-[var(--border)]">
+        <Tabs.List className="flex flex-wrap gap-1 border-b border-[var(--border)]">
           {[
-            { value: "overview", label: `개요 · 병 (${bottlesQuery.data?.length ?? 0})` },
-            { value: "tastings", label: `시음 기록 (${tastingsQuery.data?.items.length ?? 0})` },
-            { value: "purchases", label: `구매 이력 (${purchasesQuery.data?.length ?? 0})` },
+            {
+              value: "overview",
+              label: `개요 · 병 (${bottles.length}${bottlesQuery.hasNextPage ? "+" : ""})`,
+            },
+            {
+              value: "tastings",
+              label: `시음 기록 (${tastings.length}${tastingsQuery.hasNextPage ? "+" : ""})`,
+            },
+            {
+              value: "purchases",
+              label: `구매 이력 (${purchases.length}${purchasesQuery.hasNextPage ? "+" : ""})`,
+            },
           ].map((tab) => (
             <Tabs.Trigger
               key={tab.value}
               value={tab.value}
-              className="border-b-2 border-transparent px-4 py-2.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--accent)]"
+              className="min-h-11 border-b-2 border-transparent px-2 py-2.5 text-xs sm:text-sm font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--accent)]"
             >
               {tab.label}
             </Tabs.Trigger>
@@ -529,28 +678,67 @@ export function ProductDetailPage({
             </Card>
           )}
 
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold">규격</span>
+            {product.skus?.map((s) => (
+              <Button key={s.id} size="sm" onClick={() => setSkuId(s.id)}>
+                {formatVolume(s.volume_ml)} 수정
+              </Button>
+            ))}
+            <Button size="sm" variant="ghost" onClick={() => setSkuId("")}>
+              규격 추가
+            </Button>
+          </div>
+
           {/* Bottles */}
           <div className="space-y-2.5">
             <h2 className="font-display text-lg font-bold">보유 · 이력 병</h2>
-            {(bottlesQuery.data?.length ?? 0) === 0 ? (
+            {bottleId &&
+              !targetBottle &&
+              !bottlesQuery.isPending &&
+              (linkedBottle.isError ? (
+                <QueryErrorState
+                  title="선택한 병을 불러오지 못했습니다"
+                  error={linkedBottle.error}
+                  onRetry={() => void linkedBottle.refetch()}
+                />
+              ) : (
+                linkedBottle.data && <p role="alert">이 제품에서 해당 병을 찾지 못했습니다.</p>
+              ))}
+            {bottlesQuery.isError && (
+              <QueryErrorState
+                title="병 목록을 불러오지 못했습니다"
+                error={bottlesQuery.error}
+                onRetry={() => void bottlesQuery.refetch()}
+              />
+            )}
+            {bottlesQuery.isPending ? (
+              <Skeleton className="h-24" />
+            ) : !bottlesQuery.isError && bottles.length === 0 ? (
               <EmptyState
                 title="등록된 병이 없습니다"
                 description="구매 기록을 추가하면 병이 자동 생성됩니다."
               />
             ) : (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {bottlesQuery.data?.map((bottle) => {
-                  const maxVol =
-                    purchaseVolumeMap.get(bottle.purchase_id) ??
-                    product.skus?.[0]?.volume_ml ??
-                    Math.max(bottle.remaining_ml ?? 700, 700);
-                  const currentRem = remainingDrafts[bottle.id] ?? bottle.remaining_ml ?? maxVol;
+                {bottles.map((bottle) => {
                   const openDays = daysSinceIso(bottle.opened_on);
                   return (
                     <Card key={bottle.id} className="space-y-3 p-4">
+                      {bottle.id === bottleId && (
+                        <p
+                          id="selected-bottle"
+                          tabIndex={-1}
+                          className="text-sm font-semibold text-[var(--accent)]"
+                        >
+                          품질 점검에서 선택한 병
+                        </p>
+                      )}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold">#{bottle.label_no} 병</span>
+                          <span className="font-semibold">
+                            #{bottle.label_no} 병 · {formatVolume(bottle.volume_ml)}
+                          </span>
                           <Badge
                             tone={
                               bottle.status === "open"
@@ -571,74 +759,19 @@ export function ProductDetailPage({
                         <span className="tabular-nums text-xs text-[var(--ink-muted)]">
                           {bottle.remaining_ml !== null && bottle.remaining_ml !== undefined
                             ? `잔량 ${formatVolume(bottle.remaining_ml)}`
-                            : bottle.opened_on
-                              ? `개봉 ${bottle.opened_on}`
-                              : "미개봉"}
+                            : bottle.status === "open"
+                              ? "잔량 미기록"
+                              : formatBottleStatus(bottle.status)}
                         </span>
                       </div>
 
                       {bottle.status === "open" && (
-                        <div className="space-y-1.5 rounded-xl bg-[var(--surface-raised)]/60 p-2.5">
-                          <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
-                            <span>잔량 조절 ({Math.round((currentRem / maxVol) * 100)}%)</span>
-                            <span className="tabular-nums font-semibold text-[var(--ink)]">
-                              {formatVolume(currentRem)} / {formatVolume(maxVol)}
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            aria-label={`병 ${bottle.label_no} 잔량 조절`}
-                            min={0}
-                            max={maxVol}
-                            step={10}
-                            value={Math.min(maxVol, Math.max(0, currentRem))}
-                            onChange={(e) =>
-                              setRemainingDrafts((prev) => ({
-                                ...prev,
-                                [bottle.id]: Number(e.target.value),
-                              }))
-                            }
-                            onMouseUp={() =>
-                              bottleActionMutation.mutate({
-                                bottle,
-                                action: "remaining",
-                                remainingMl: currentRem,
-                              })
-                            }
-                            onTouchEnd={() =>
-                              bottleActionMutation.mutate({
-                                bottle,
-                                action: "remaining",
-                                remainingMl: currentRem,
-                              })
-                            }
-                            className="w-full accent-[var(--accent)]"
-                          />
-                          <div className="flex flex-wrap gap-1">
-                            {[100, 75, 50, 25, 10].map((pct) => {
-                              const ml = Math.round((maxVol * pct) / 100);
-                              return (
-                                <button
-                                  key={pct}
-                                  type="button"
-                                  onClick={() => {
-                                    setRemainingDrafts((prev) => ({ ...prev, [bottle.id]: ml }));
-                                    bottleActionMutation.mutate({
-                                      bottle,
-                                      action: "remaining",
-                                      remainingMl: ml,
-                                    });
-                                  }}
-                                  className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--ink-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                                >
-                                  {pct}%
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
+                        <RemainingControl
+                          key={`${bottle.id}-${bottle.updated_at}-${bottle.remaining_ml}`}
+                          bottle={bottle}
+                          refresh={refreshBottles}
+                        />
                       )}
-
                       <div className="flex items-center gap-2">
                         <span className="text-xs text-[var(--ink-muted)]">보관 위치</span>
                         <SelectField
@@ -651,7 +784,7 @@ export function ProductDetailPage({
                               locationId: e.target.value || null,
                             })
                           }
-                          className="h-8 flex-1 text-xs"
+                          className="min-h-11 min-w-0 flex-1 text-xs"
                         >
                           <option value="">위치 미지정</option>
                           {locationsQuery.data?.map((loc) => (
@@ -663,6 +796,13 @@ export function ProductDetailPage({
                       </div>
 
                       <div className="flex flex-wrap gap-1.5 pt-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setHistory({ kind: "bottles", id: bottle.id })}
+                        >
+                          병 이력
+                        </Button>
                         {bottle.status === "unopened" && (
                           <Button
                             size="sm"
@@ -718,9 +858,24 @@ export function ProductDetailPage({
                 })}
               </div>
             )}
+            {bottlesQuery.hasNextPage && (
+              <Button
+                loading={bottlesQuery.isFetchingNextPage}
+                onClick={() => void bottlesQuery.fetchNextPage()}
+              >
+                병 더 보기
+              </Button>
+            )}
           </div>
 
           {/* Photo Gallery */}
+          {attachmentsQuery.isError && (
+            <QueryErrorState
+              title="사진을 불러오지 못했습니다"
+              error={attachmentsQuery.error}
+              onRetry={() => void attachmentsQuery.refetch()}
+            />
+          )}
           {(attachmentsQuery.data?.length ?? 0) > 0 && (
             <div className="space-y-2.5">
               <h2 className="font-display text-lg font-bold">사진 갤러리</h2>
@@ -746,7 +901,7 @@ export function ProductDetailPage({
                           <button
                             type="button"
                             onClick={() => setCoverMutation.mutate(att.id)}
-                            className="text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                            className="min-h-11 text-[var(--ink-muted)] hover:text-[var(--accent)]"
                           >
                             대표로 지정
                           </button>
@@ -762,7 +917,7 @@ export function ProductDetailPage({
                               description: "삭제한 사진은 복구할 수 없습니다.",
                             })
                           }
-                          className="text-[var(--ink-muted)] hover:text-[var(--danger)]"
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center text-[var(--ink-muted)] hover:text-[var(--danger)]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -773,55 +928,38 @@ export function ProductDetailPage({
               </div>
             </div>
           )}
-          {/* Similar Tasting Profile Products */}
-          {(similarQuery.data?.length ?? 0) > 0 && (
-            <div className="space-y-2.5">
-              <h2 className="font-display text-lg font-bold">유사한 취향의 술</h2>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {similarQuery.data?.map((sim) => (
-                  <Link
-                    key={sim.product_id}
-                    to={`/cellar/${sim.product_id}`}
-                    className="surface-card flex items-center justify-between gap-3 rounded-2xl p-3.5 transition-colors hover:border-[var(--accent)]/60"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">{sim.product_name}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[var(--ink-muted)]">
-                        <Badge tone="accent">유사도 {Math.round(sim.score * 100)}%</Badge>
-                        {sim.in_stock_count > 0 && (
-                          <Badge tone="success">보유 {sim.in_stock_count}병</Badge>
-                        )}
-                        {(sim.shared_flavors ?? []).slice(0, 2).map((fl) => (
-                          <span key={fl}>#{fl}</span>
-                        ))}
-                      </div>
-                    </div>
-                    <span className="tabular-nums shrink-0 text-xs font-bold text-[var(--accent)]">
-                      {formatRating(sim.effective_rating)}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
         </Tabs.Content>
 
         {/* Tab 2: Tastings */}
         <Tabs.Content value="tastings" className="space-y-3">
-          {(tastingsQuery.data?.items.length ?? 0) === 0 ? (
+          {tastingsQuery.isError && (
+            <QueryErrorState
+              title="시음 기록을 불러오지 못했습니다"
+              error={tastingsQuery.error}
+              onRetry={() => void tastingsQuery.refetch()}
+            />
+          )}
+          {tastingsQuery.isPending ? (
+            <Skeleton className="h-24" />
+          ) : !tastingsQuery.isError && tastings.length === 0 ? (
             <EmptyState
               title="이 술의 시음 기록이 아직 없습니다"
               action={
-                <Button variant="primary" size="sm" onClick={() => onPourBarProduct(product.id)}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={findAvailable.isPending || bottlesQuery.isLoading}
+                  onClick={startTasting}
+                >
                   첫 시음 기록하기
                 </Button>
               }
             />
           ) : (
-            tastingsQuery.data?.items.map((t) => (
+            tastings.map((t) => (
               <Card key={t.id} className="space-y-2 p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="tabular-nums text-sm font-semibold">{t.tasted_on}</span>
                     {t.poured_ml && <Badge>{t.poured_ml}ml</Badge>}
                     {t.place && <Badge>{t.place}</Badge>}
@@ -835,7 +973,7 @@ export function ProductDetailPage({
                       type="button"
                       aria-label="시음 수정"
                       onClick={() => setEditingTasting(t)}
-                      className="rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--accent)]"
                     >
                       <Edit3 className="h-4 w-4" />
                     </button>
@@ -846,17 +984,25 @@ export function ProductDetailPage({
                         setConfirmDelete({
                           kind: "tasting",
                           id: t.id,
+                          version: t.updated_at,
                           title: "이 시음 기록을 삭제할까요?",
                           description: "삭제된 기록은 설정 > 휴지통에서 30일간 복구할 수 있습니다.",
                         })
                       }
-                      className="rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--danger)]"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--danger)]"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
                 {t.note && <p className="text-sm leading-relaxed">{t.note}</p>}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setHistory({ kind: "tastings", id: t.id })}
+                >
+                  시음 이력
+                </Button>
                 {(t.nose || t.palate || t.finish) && (
                   <p className="text-xs text-[var(--ink-muted)]">
                     {t.nose ? `향: ${t.nose} ` : ""}
@@ -876,91 +1022,39 @@ export function ProductDetailPage({
               </Card>
             ))
           )}
-          {/* Similar Tasting Profile Products */}
-          {(similarQuery.data?.length ?? 0) > 0 && (
-            <div className="space-y-2.5">
-              <h2 className="font-display text-lg font-bold">유사한 취향의 술</h2>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {similarQuery.data?.map((sim) => (
-                  <Link
-                    key={sim.product_id}
-                    to={`/cellar/${sim.product_id}`}
-                    className="surface-card flex items-center justify-between gap-3 rounded-2xl p-3.5 transition-colors hover:border-[var(--accent)]/60"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">{sim.product_name}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[var(--ink-muted)]">
-                        <Badge tone="accent">유사도 {Math.round(sim.score * 100)}%</Badge>
-                        {sim.in_stock_count > 0 && (
-                          <Badge tone="success">보유 {sim.in_stock_count}병</Badge>
-                        )}
-                        {(sim.shared_flavors ?? []).slice(0, 2).map((fl) => (
-                          <span key={fl}>#{fl}</span>
-                        ))}
-                      </div>
-                    </div>
-                    <span className="tabular-nums shrink-0 text-xs font-bold text-[var(--accent)]">
-                      {formatRating(sim.effective_rating)}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            </div>
+          {tastingsQuery.hasNextPage && (
+            <Button
+              loading={tastingsQuery.isFetchingNextPage}
+              onClick={() => void tastingsQuery.fetchNextPage()}
+            >
+              시음 더 보기
+            </Button>
           )}
         </Tabs.Content>
 
         {/* Tab 3: Purchases */}
         <Tabs.Content value="purchases" className="space-y-3">
-          {pricedPurchases.length >= 2 && (
-            <Card className="space-y-2.5 p-4">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)]">
-                <TrendingUp className="h-3.5 w-3.5 text-[var(--accent)]" />
-                병당 실구매가 추이 ({pricedPurchases.length}건)
-              </div>
-              <div className="space-y-1.5">
-                {(() => {
-                  const maxPrice = Math.max(
-                    ...pricedPurchases.map((p) => Number(p.unit_paid_price ?? 0)),
-                    1,
-                  );
-                  return pricedPurchases.map((p) => {
-                    const price = Number(p.unit_paid_price ?? 0);
-                    const pct = Math.max(8, Math.round((price / maxPrice) * 100));
-                    return (
-                      <div
-                        key={p.id}
-                        className="grid grid-cols-[84px_1fr_76px] items-center gap-2 text-xs"
-                      >
-                        <span className="tabular-nums text-[var(--ink-muted)]">
-                          {p.purchased_on ?? "미기록"}
-                        </span>
-                        <div className="h-2.5 overflow-hidden rounded-full bg-[var(--surface-raised)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent)]"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <span className="tabular-nums text-right font-semibold">
-                          {formatMoney(price, { short: true })}
-                        </span>
-                      </div>
-                    );
-                  });
-                })()}
-              </div>
-            </Card>
+          <PriceTrend purchases={purchases} partial={purchasesQuery.hasNextPage} />
+          {purchasesQuery.isError && (
+            <QueryErrorState
+              title="구매 이력을 불러오지 못했습니다"
+              error={purchasesQuery.error}
+              onRetry={() => void purchasesQuery.refetch()}
+            />
           )}
-          {(purchasesQuery.data?.length ?? 0) === 0 ? (
+          {purchasesQuery.isPending ? (
+            <Skeleton className="h-24" />
+          ) : !purchasesQuery.isError && purchases.length === 0 ? (
             <EmptyState
               title="구매 이력이 없습니다"
               action={
-                <Button variant="primary" size="sm" onClick={() => setAddPurchaseOpen(true)}>
+                <Button variant="primary" size="sm" onClick={() => setPurchaseId("")}>
                   구매 기록 추가
                 </Button>
               }
             />
           ) : (
-            purchasesQuery.data?.map((pu) => (
+            purchases.map((pu) => (
               <Card key={pu.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div className="space-y-0.5">
                   <p className="text-sm font-semibold">
@@ -972,15 +1066,33 @@ export function ProductDetailPage({
                     {pu.discount_note ? ` · ${pu.discount_note}` : ""}
                   </p>
                 </div>
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <div className="tabular-nums text-right text-xs">
                     <p className="font-bold text-[var(--ink)]">
                       실구매 {formatMoney(pu.unit_paid_price, { short: true })}
                     </p>
+                    {pu.currency !== "KRW" && pu.foreign_unit_price != null && (
+                      <p>
+                        {pu.foreign_unit_price} {pu.currency} × {pu.fx_rate ?? "—"}
+                      </p>
+                    )}
                     <p className="text-[var(--ink-muted)]">
                       정가 {formatMoney(pu.unit_list_price, { short: true })}
                     </p>
                   </div>
+                  <Button size="sm" onClick={() => setPurchaseId(pu.id)}>
+                    구매 수정
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setHistory({ kind: "purchases", id: pu.id })}
+                  >
+                    변경 이력
+                  </Button>
+                  <Button size="sm" onClick={() => setReceipt(pu)}>
+                    영수증
+                  </Button>
                   <button
                     type="button"
                     aria-label="구매 삭제"
@@ -988,11 +1100,12 @@ export function ProductDetailPage({
                       setConfirmDelete({
                         kind: "purchase",
                         id: pu.id,
+                        version: pu.updated_at,
                         title: "이 구매 기록을 삭제할까요?",
                         description: "연결된 병 기록과 평단가 통계가 함께 업데이트됩니다.",
                       })
                     }
-                    className="rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--danger)]"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--danger)]"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -1000,67 +1113,94 @@ export function ProductDetailPage({
               </Card>
             ))
           )}
-          {/* Similar Tasting Profile Products */}
-          {(similarQuery.data?.length ?? 0) > 0 && (
-            <div className="space-y-2.5">
-              <h2 className="font-display text-lg font-bold">유사한 취향의 술</h2>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {similarQuery.data?.map((sim) => (
-                  <Link
-                    key={sim.product_id}
-                    to={`/cellar/${sim.product_id}`}
-                    className="surface-card flex items-center justify-between gap-3 rounded-2xl p-3.5 transition-colors hover:border-[var(--accent)]/60"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">{sim.product_name}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[var(--ink-muted)]">
-                        <Badge tone="accent">유사도 {Math.round(sim.score * 100)}%</Badge>
-                        {sim.in_stock_count > 0 && (
-                          <Badge tone="success">보유 {sim.in_stock_count}병</Badge>
-                        )}
-                        {(sim.shared_flavors ?? []).slice(0, 2).map((fl) => (
-                          <span key={fl}>#{fl}</span>
-                        ))}
-                      </div>
-                    </div>
-                    <span className="tabular-nums shrink-0 text-xs font-bold text-[var(--accent)]">
-                      {formatRating(sim.effective_rating)}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            </div>
+          {purchasesQuery.hasNextPage && (
+            <Button
+              loading={purchasesQuery.isFetchingNextPage}
+              onClick={() => void purchasesQuery.fetchNextPage()}
+            >
+              구매 더 보기
+            </Button>
           )}
         </Tabs.Content>
       </Tabs.Root>
 
-      {/* Edit Product Modal */}
-      <EditProductModal
-        key={`edit-${product.id}`}
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        product={product}
-        onSaved={invalidateAll}
-      />
+      {/* Similar Tasting Profile Products */}
+      {(similarQuery.data?.length ?? 0) > 0 && (
+        <div className="space-y-2.5">
+          <h2 className="font-display text-lg font-bold">유사한 취향의 술</h2>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {similarQuery.data?.map((sim) => (
+              <RecommendationCard key={sim.product_id} productId={product.id} similar={sim} />
+            ))}
+          </div>
+        </div>
+      )}
+      {similarQuery.isError && (
+        <QueryErrorState
+          title="유사한 취향의 술을 불러오지 못했습니다"
+          error={similarQuery.error}
+          onRetry={() => void similarQuery.refetch()}
+        />
+      )}
 
-      {/* Add Purchase Drawer */}
-      <AddPurchaseDrawer
-        key={`purchase-${product.id}`}
-        open={addPurchaseOpen}
-        onOpenChange={setAddPurchaseOpen}
-        productId={product.id}
-        skus={product.skus ?? []}
-        onSaved={invalidateAll}
-      />
-
+      {editOpen && (
+        <EditProductModal product={product} onClose={closeEditor} onSaved={invalidateAll} />
+      )}
+      {skuId !== null &&
+        (skuId && !product.skus?.some((s) => s.id === skuId) ? (
+          <p role="alert">이 제품에 해당 규격이 없습니다.</p>
+        ) : (
+          <SkuModal
+            product={product}
+            sku={product.skus?.find((s) => s.id === skuId)}
+            onClose={closeEditor}
+            onSaved={invalidateAll}
+          />
+        ))}
+      {purchaseId === "" && (
+        <PurchaseDrawer product={product} onClose={closeEditor} onSaved={invalidateAll} />
+      )}
+      {purchaseId &&
+        (editingPurchase && product.skus?.some((s) => s.id === editingPurchase.sku_id) ? (
+          <PurchaseDrawer
+            key={purchaseId}
+            product={product}
+            purchase={editingPurchase}
+            onClose={closeEditor}
+            onSaved={invalidateAll}
+          />
+        ) : linkedPurchase.isError &&
+          (!(linkedPurchase.error instanceof ApiError) || linkedPurchase.error.status !== 404) ? (
+          <QueryErrorState
+            title="선택한 구매를 불러오지 못했습니다"
+            error={linkedPurchase.error}
+            onRetry={() => void linkedPurchase.refetch()}
+          />
+        ) : linkedPurchase.isError || editingPurchase ? (
+          <p role="alert">이 제품에서 해당 구매 기록을 찾지 못했습니다.</p>
+        ) : null)}
+      {history && (
+        <HistoryModal
+          kind={history.kind}
+          id={history.id}
+          onClose={() => setHistory(null)}
+          onCorrect={
+            history.kind !== "bottles" ||
+            bottles.some((b) => b.id === history.id && b.status === "open")
+              ? openCorrection
+              : undefined
+          }
+        />
+      )}
+      {receipt && <ReceiptModal purchase={receipt} onClose={() => setReceipt(null)} />}
       {/* Delete Confirm */}
       <ConfirmDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
+        open={deleteVersion !== null}
+        onOpenChange={(o) => !o && setDeleteVersion(null)}
         title="이 제품을 삭제할까요?"
         description="제품과 연결된 규격·구매·병이 목록에서 숨겨집니다."
         loading={deleteProductMutation.isPending}
-        onConfirm={() => deleteProductMutation.mutate()}
+        onConfirm={() => deleteVersion && deleteProductMutation.mutate(deleteVersion)}
       />
 
       <ConfirmDialog
@@ -1077,8 +1217,8 @@ export function ProductDetailPage({
           if (!confirmDelete) return;
           if (confirmDelete.kind === "attachment")
             deleteAttachmentMutation.mutate(confirmDelete.id);
-          else if (confirmDelete.kind === "tasting") deleteTastingMutation.mutate(confirmDelete.id);
-          else deletePurchaseMutation.mutate(confirmDelete.id);
+          else if (confirmDelete.kind === "tasting") deleteTastingMutation.mutate(confirmDelete);
+          else deletePurchaseMutation.mutate(confirmDelete);
         }}
       />
 
@@ -1088,384 +1228,5 @@ export function ProductDetailPage({
         onSaved={invalidateAll}
       />
     </div>
-  );
-}
-
-function EditProductModal({
-  open,
-  onOpenChange,
-  product,
-  onSaved,
-}: {
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-  product: NonNullable<Awaited<ReturnType<typeof api.getProduct>>>;
-  onSaved: () => void;
-}) {
-  const toast = useToast();
-  const [name, setName] = useState(product.name);
-  const [nameEn, setNameEn] = useState(product.name_en ?? "");
-  const [country, setCountry] = useState(product.country ?? "");
-  const [abv, setAbv] = useState(product.abv ?? "");
-  const [rating, setRating] = useState<number | null>(product.personal_rating ?? null);
-  const [tags, setTags] = useState((product.tags ?? []).map((t) => t.name).join(", "));
-  const [note, setNote] = useState(product.note ?? "");
-
-  useEffect(() => {
-    if (!open) return;
-    setName(product.name);
-    setNameEn(product.name_en ?? "");
-    setCountry(product.country ?? "");
-    setAbv(product.abv ?? "");
-    setRating(product.personal_rating ?? null);
-    setTags((product.tags ?? []).map((t) => t.name).join(", "));
-    setNote(product.note ?? "");
-  }, [open, product]);
-
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.updateProduct(product.id, {
-        name: name.trim(),
-        name_en: nameEn.trim() || null,
-        country: country.trim() || null,
-        abv: abv || null,
-        personal_rating: rating,
-        tag_names: tags
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean),
-        note: note.trim() || null,
-      }),
-    onSuccess: () => {
-      onSaved();
-      toast.success("제품 정보를 수정했습니다");
-      onOpenChange(false);
-    },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "수정 실패"),
-  });
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (mutation.isPending) return;
-    mutation.mutate();
-  };
-
-  return (
-    <Modal open={open} onOpenChange={onOpenChange} title="제품 정보 편집">
-      <form onSubmit={handleSubmit} className="space-y-3.5">
-        <div>
-          <FieldLabel htmlFor="edit-name">제품명</FieldLabel>
-          <Input id="edit-name" value={name} onChange={(e) => setName(e.target.value)} required />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <FieldLabel htmlFor="edit-name-en">영문명</FieldLabel>
-            <Input id="edit-name-en" value={nameEn} onChange={(e) => setNameEn(e.target.value)} />
-          </div>
-          <div>
-            <FieldLabel htmlFor="edit-country">국가</FieldLabel>
-            <Input id="edit-country" value={country} onChange={(e) => setCountry(e.target.value)} />
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <FieldLabel htmlFor="edit-abv">도수 (%)</FieldLabel>
-            <Input
-              id="edit-abv"
-              type="number"
-              step="0.1"
-              min={0}
-              max={100}
-              value={abv}
-              onChange={(e) => setAbv(e.target.value)}
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="edit-tags">태그 (쉼표 구분)</FieldLabel>
-            <Input id="edit-tags" value={tags} onChange={(e) => setTags(e.target.value)} />
-          </div>
-        </div>
-        <Rating10Picker value={rating} onChange={setRating} />
-        <div>
-          <FieldLabel htmlFor="edit-note">메모</FieldLabel>
-          <Textarea
-            id="edit-note"
-            rows={3}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
-        </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            취소
-          </Button>
-          <Button type="submit" variant="primary" loading={mutation.isPending}>
-            저장
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-function AddPurchaseDrawer({
-  open,
-  onOpenChange,
-  productId,
-  skus,
-  onSaved,
-}: {
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-  productId: string;
-  skus: { id: string; volume_ml: number }[];
-  onSaved: () => void;
-}) {
-  const toast = useToast();
-  const [skuId, setSkuId] = useState(skus[0]?.id ?? "");
-  const [newVolume, setNewVolume] = useState("700");
-  const [vendorId, setVendorId] = useState("");
-  const [purchasedOn, setPurchasedOn] = useState(todayLocal());
-  const [quantity, setQuantity] = useState("1");
-  const [unitPaidPrice, setUnitPaidPrice] = useState("");
-  const [unitListPrice, setUnitListPrice] = useState("");
-  const [useForeign, setUseForeign] = useState(false);
-  const [currency, setCurrency] = useState("JPY");
-  const [fxRate, setFxRate] = useState("");
-  const [foreignUnitPrice, setForeignUnitPrice] = useState("");
-
-  useEffect(() => {
-    if (!open || !productId) return;
-    setSkuId(skus[0]?.id ?? "");
-    setPurchasedOn(todayLocal());
-  }, [open, productId, skus]);
-
-  const vendorsQuery = useQuery({
-    queryKey: ["vendors"],
-    queryFn: () => api.listVendors(),
-    enabled: open,
-  });
-
-  const computedForeignKrw = useForeign ? convertedPaidPrice(foreignUnitPrice, fxRate) : null;
-  const fxProblem = useForeign
-    ? foreignPriceProblem({
-        currency,
-        fxRate: fxRate || null,
-        foreignUnitPrice: foreignUnitPrice || null,
-        unitPaidPrice: unitPaidPrice || computedForeignKrw || null,
-      })
-    : null;
-
-  const mutation = useMutation({
-    mutationFn: async () => {
-      let targetSkuId = skuId;
-      if (!targetSkuId) {
-        const created = await api.addSku(productId, { volume_ml: Number(newVolume) || 700 });
-        targetSkuId = created.id;
-      }
-      return api.createPurchase({
-        sku_id: targetSkuId,
-        vendor_id: vendorId || null,
-        purchased_on: purchasedOn || null,
-        quantity: Math.max(1, Number(quantity) || 1),
-        unit_paid_price: useForeign
-          ? unitPaidPrice || computedForeignKrw || null
-          : unitPaidPrice || null,
-        unit_list_price: unitListPrice || null,
-        currency: useForeign ? currency : "KRW",
-        fx_rate: useForeign && fxRate.trim() ? fxRate.trim() : null,
-        foreign_unit_price: useForeign && foreignUnitPrice.trim() ? foreignUnitPrice.trim() : null,
-        create_bottles: true,
-      });
-    },
-    onSuccess: () => {
-      onSaved();
-      setUnitPaidPrice("");
-      setUnitListPrice("");
-      setUseForeign(false);
-      setFxRate("");
-      setForeignUnitPrice("");
-      toast.success("구매 기록과 병을 추가했습니다");
-      onOpenChange(false);
-    },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "구매 추가 실패"),
-  });
-
-  return (
-    <Drawer open={open} onOpenChange={onOpenChange} title="구매 기록 추가">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (mutation.isPending) return;
-          if (fxProblem) {
-            toast.error(FOREIGN_PRICE_MESSAGES[fxProblem]);
-            return;
-          }
-          mutation.mutate();
-        }}
-        className="space-y-3.5"
-      >
-        {skus.length > 0 ? (
-          <div>
-            <FieldLabel htmlFor="pu-sku">용량 (SKU)</FieldLabel>
-            <SelectField id="pu-sku" value={skuId} onChange={(e) => setSkuId(e.target.value)}>
-              {skus.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {formatVolume(s.volume_ml)}
-                </option>
-              ))}
-              <option value="">새 용량 추가...</option>
-            </SelectField>
-          </div>
-        ) : null}
-        {!skuId && (
-          <div>
-            <FieldLabel htmlFor="pu-vol">새 용량 (ml)</FieldLabel>
-            <Input
-              id="pu-vol"
-              type="number"
-              value={newVolume}
-              onChange={(e) => setNewVolume(e.target.value)}
-              required
-            />
-          </div>
-        )}
-        <div>
-          <FieldLabel htmlFor="pu-vendor">구매처</FieldLabel>
-          <SelectField
-            id="pu-vendor"
-            value={vendorId}
-            onChange={(e) => setVendorId(e.target.value)}
-          >
-            <option value="">구매처 미지정</option>
-            {vendorsQuery.data?.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </SelectField>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <FieldLabel htmlFor="pu-date">구매일</FieldLabel>
-            <Input
-              id="pu-date"
-              type="date"
-              value={purchasedOn}
-              onChange={(e) => setPurchasedOn(e.target.value)}
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="pu-qty">병수</FieldLabel>
-            <Input
-              id="pu-qty"
-              type="number"
-              min={1}
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-            />
-          </div>
-        </div>
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setUseForeign((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)] hover:underline"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              {useForeign ? "원화(KRW)로 입력" : "외화 구매 (JPY/USD/EUR/GBP)"}
-            </button>
-            {computedForeignKrw && (
-              <span className="tabular-nums text-[11px] font-semibold text-[var(--accent)]">
-                환산 {formatMoney(computedForeignKrw)}
-              </span>
-            )}
-          </div>
-          {useForeign && (
-            <div className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 p-2.5">
-              <div>
-                <FieldLabel htmlFor="pu-currency">통화</FieldLabel>
-                <SelectField
-                  id="pu-currency"
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                >
-                  {FOREIGN_CURRENCIES.map((code) => (
-                    <option key={code} value={code}>
-                      {code}
-                    </option>
-                  ))}
-                </SelectField>
-              </div>
-              <div>
-                <FieldLabel htmlFor="pu-fx-price">외화 단가</FieldLabel>
-                <Input
-                  id="pu-fx-price"
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={foreignUnitPrice}
-                  onChange={(e) => setForeignUnitPrice(e.target.value)}
-                  placeholder="12000"
-                />
-              </div>
-              <div>
-                <FieldLabel htmlFor="pu-fx-rate">환율 (원)</FieldLabel>
-                <Input
-                  id="pu-fx-rate"
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={fxRate}
-                  onChange={(e) => setFxRate(e.target.value)}
-                  placeholder="9.2"
-                />
-              </div>
-            </div>
-          )}
-          {fxProblem && (
-            <p className="text-xs text-[var(--danger)]">{FOREIGN_PRICE_MESSAGES[fxProblem]}</p>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <FieldLabel
-              htmlFor="pu-paid"
-              hint={useForeign && computedForeignKrw ? "비우면 환산가" : undefined}
-            >
-              병당 실구매가 (원)
-            </FieldLabel>
-            <Input
-              id="pu-paid"
-              type="number"
-              min={0}
-              value={unitPaidPrice}
-              onChange={(e) => setUnitPaidPrice(e.target.value)}
-              placeholder={computedForeignKrw ?? undefined}
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="pu-list">병당 정가 (원)</FieldLabel>
-            <Input
-              id="pu-list"
-              type="number"
-              min={0}
-              value={unitListPrice}
-              onChange={(e) => setUnitListPrice(e.target.value)}
-            />
-          </div>
-        </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            취소
-          </Button>
-          <Button type="submit" variant="primary" loading={mutation.isPending}>
-            구매 저장
-          </Button>
-        </div>
-      </form>
-    </Drawer>
   );
 }

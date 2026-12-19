@@ -423,7 +423,9 @@ describe("v2 Pages", () => {
 
     // Gallery actions
     fireEvent.click(screen.getByRole("button", { name: "대표로 지정" }));
-    await waitFor(() => expect(api.setProductCover).toHaveBeenCalledWith("p1", "att-2"));
+    await waitFor(() =>
+      expect(api.setProductCover).toHaveBeenCalledWith("p1", "att-2", "2026-10-01T00:00:00Z"),
+    );
     const delAttBtns = screen.getAllByLabelText("사진 삭제");
     if (delAttBtns[0]) fireEvent.click(delAttBtns[0]);
     expect(await screen.findByText("이 사진을 삭제할까요?")).toBeInTheDocument();
@@ -469,7 +471,9 @@ describe("v2 Pages", () => {
     const delBtns = screen.getAllByRole("button", { name: /^삭제$/ });
     const confirmDel = delBtns[delBtns.length - 1];
     if (confirmDel) fireEvent.click(confirmDel);
-    await waitFor(() => expect(api.deleteProduct).toHaveBeenCalledWith("p1"));
+    await waitFor(() =>
+      expect(api.deleteProduct).toHaveBeenCalledWith("p1", "2026-10-01T00:00:00Z"),
+    );
 
     unmount();
 
@@ -507,7 +511,9 @@ describe("v2 Pages", () => {
     expect(await screen.findByText("이 구매 기록을 삭제할까요?")).toBeInTheDocument();
     const confirmPuBtns = screen.getAllByRole("button", { name: /^삭제$/ });
     fireEvent.click(confirmPuBtns[confirmPuBtns.length - 1] as HTMLButtonElement);
-    await waitFor(() => expect(api.deletePurchase).toHaveBeenCalledWith("pu1"));
+    await waitFor(() =>
+      expect(api.deletePurchase).toHaveBeenCalledWith("pu1", "2026-10-01T00:00:00Z"),
+    );
   }, 15_000);
 
   it("TastingLogPage navigates months, filters by day, and deletes tasting", async () => {
@@ -518,6 +524,7 @@ describe("v2 Pages", () => {
       items: [
         {
           id: "t1",
+          updated_at: "2026-11-15T00:00:00Z",
           bottle_id: null,
           product_id: "p1",
           product_name: "글렌알라키 15년",
@@ -544,7 +551,9 @@ describe("v2 Pages", () => {
     fireEvent.click(screen.getByLabelText("시음 삭제"));
     expect(await screen.findByText("이 시음 기록을 삭제할까요?")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^삭제$/ }));
-    await waitFor(() => expect(api.deleteTasting).toHaveBeenCalledWith("t1"));
+    await waitFor(() =>
+      expect(api.deleteTasting).toHaveBeenCalledWith("t1", "2026-11-15T00:00:00Z"),
+    );
   });
 
   it("InsightsWishPage renders insights periods & wishlist AI/convert/delete flows", async () => {
@@ -1258,6 +1267,8 @@ describe("v2 Pages", () => {
     const slider = screen.getByLabelText("병 1 잔량 조절");
     fireEvent.change(slider, { target: { value: "400" } });
     fireEvent.mouseUp(slider);
+    await waitFor(() => expect(api.setRemaining).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(slider).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "50%" }));
     await waitFor(() =>
       expect(api.setRemaining).toHaveBeenCalledWith(
@@ -1277,6 +1288,7 @@ describe("v2 Pages", () => {
     await waitFor(() =>
       expect(api.createPurchase).toHaveBeenCalledWith(
         expect.objectContaining({ currency: "USD", unit_paid_price: "140000" }),
+        expect.any(String),
       ),
     );
     uDetail.unmount();
