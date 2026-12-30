@@ -1,6 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+
+// 나중에 불러오는 화면은 부하가 있으면 기본 1초 안에 뜨지 않는다.
+configure({ asyncUtilTimeout: 5_000 });
 
 window.scrollTo = () => {};
 

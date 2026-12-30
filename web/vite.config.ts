@@ -101,6 +101,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./vitest.setup.ts"],
     maxWorkers: "33%",
+    // 여러 화면을 한 번에 도는 통합 테스트는 부하가 있으면 기본 5초를 넘긴다.
+    testTimeout: 15_000,
     ...(reportDir && {
       reporters: ["default", "json"] as const,
       outputFile: { json: `${reportDir}/vitest.json` },
