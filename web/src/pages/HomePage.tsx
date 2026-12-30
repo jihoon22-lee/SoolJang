@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Camera, Clock, GlassWater, ScanBarcode, Sparkles, Wine } from "lucide-react";
 import { Link } from "react-router";
-import { api } from "@/api/client";
+import { api, type DrinkableBottleItem } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
+import { RowItem, RowList, RowSkeleton } from "@/components/RowList";
 import {
   Badge,
   BottleVisual,
@@ -12,7 +13,9 @@ import {
   QueryErrorState,
   Skeleton,
 } from "@/components/ui/primitives";
+import { ViewToggle } from "@/components/ViewToggle";
 import { formatCategoryPath, formatMoney, formatRating, formatVolume } from "@/format";
+import { useViewMode } from "@/lib/viewMode";
 
 export function HomePage({
   quickActions,
@@ -21,6 +24,7 @@ export function HomePage({
   quickActions: ShellQuickActions;
   onPourBottle: (bottleId: string) => void;
 }) {
+  const [viewMode, setViewMode] = useViewMode("home");
   const summaryQuery = useQuery({
     queryKey: ["stats", "summary"],
     queryFn: () => api.statsSummary(),
@@ -184,22 +188,30 @@ export function HomePage({
 
       {/* Open Bottles Section */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-lg font-bold">지금 열려 있는 병</h2>
-          <Link
-            to="/cellar?in_stock=true"
-            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-          >
-            내 셀러 전체 보기 <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              to="/cellar?in_stock=true"
+              aria-label="내 셀러 전체 보기"
+              className="inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap text-[var(--accent)] hover:underline"
+            >
+              내 셀러 <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            <ViewToggle mode={viewMode} onChange={setViewMode} />
+          </div>
         </div>
 
         {openBottlesQuery.isLoading ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2].map((k) => (
-              <Skeleton key={k} className="h-56" />
-            ))}
-          </div>
+          viewMode === "list" ? (
+            <RowSkeleton rows={3} />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {[0, 1, 2].map((k) => (
+                <Skeleton key={k} className="h-56" />
+              ))}
+            </div>
+          )
         ) : openBottlesQuery.isError && !opened.length ? (
           <QueryErrorState
             title="개봉한 병을 조회하지 못했습니다"
@@ -217,60 +229,70 @@ export function HomePage({
               </Button>
             }
           />
+        ) : viewMode === "list" ? (
+          <RowList label="열려 있는 병 목록">
+            {opened.map((bottle) => (
+              <RowItem
+                key={bottle.id}
+                title={bottle.product_name}
+                to={`/cellar/${bottle.product_id}`}
+                visual={{
+                  attachmentId: bottle.cover_attachment_id,
+                  categoryPath: bottle.category_path,
+                  fillRatio: fillRatioOf(bottle),
+                }}
+                meta={
+                  <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                    <ShelfLifeBadge bottle={bottle} />
+                    <span className="tabular-nums">
+                      잔량 {formatVolume(bottle.remaining_ml)} / {formatVolume(bottle.volume_ml)}
+                    </span>
+                    {bottle.storage_location_name && <span>· {bottle.storage_location_name}</span>}
+                  </span>
+                }
+                trailing={<PourButton onClick={() => onPourBottle(bottle.id)} />}
+              />
+            ))}
+          </RowList>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {opened.map((bottle) => {
-              const fillRatio =
-                bottle.remaining_ml !== null &&
-                bottle.remaining_ml !== undefined &&
-                bottle.volume_ml > 0
-                  ? bottle.remaining_ml / bottle.volume_ml
-                  : null;
-              const advice = bottle.shelf_life_advice;
-              return (
-                <Card key={bottle.id} className="group flex flex-col gap-3 p-3.5">
-                  <Link to={`/cellar/${bottle.product_id}`} className="block">
-                    <BottleVisual
-                      attachmentId={bottle.cover_attachment_id}
-                      categoryPath={bottle.category_path}
-                      fillRatio={fillRatio}
-                      alt={bottle.product_name}
-                    />
-                  </Link>
-                  <div className="flex-1 space-y-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <Link
-                        to={`/cellar/${bottle.product_id}`}
-                        className="font-display line-clamp-1 text-base font-bold hover:text-[var(--accent)]"
-                      >
-                        {bottle.product_name}
-                      </Link>
-                      {advice && advice.level !== "fresh" && (
-                        <Badge tone={advice.level === "drink_soon" ? "danger" : "warn"}>
-                          {advice.label}
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {formatCategoryPath(bottle.category_path)}
-                      {bottle.storage_location_name ? ` · ${bottle.storage_location_name}` : ""}
-                    </p>
+            {opened.map((bottle) => (
+              <Card key={bottle.id} className="group flex flex-col gap-3 p-3.5">
+                <Link to={`/cellar/${bottle.product_id}`} className="block">
+                  <BottleVisual
+                    attachmentId={bottle.cover_attachment_id}
+                    categoryPath={bottle.category_path}
+                    fillRatio={fillRatioOf(bottle)}
+                    alt={bottle.product_name}
+                  />
+                </Link>
+                <div className="flex-1 space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <Link
+                      to={`/cellar/${bottle.product_id}`}
+                      className="font-display line-clamp-1 text-base font-bold hover:text-[var(--accent)]"
+                    >
+                      {bottle.product_name}
+                    </Link>
+                    <ShelfLifeBadge bottle={bottle} />
                   </div>
-                  <div className="flex items-center justify-between border-t border-[var(--border)] pt-2.5">
-                    <div className="tabular-nums text-xs text-[var(--ink-muted)]">
-                      잔량{" "}
-                      <strong className="text-[var(--ink)]">
-                        {formatVolume(bottle.remaining_ml)}
-                      </strong>{" "}
-                      / {formatVolume(bottle.volume_ml)}
-                    </div>
-                    <Button size="sm" variant="secondary" onClick={() => onPourBottle(bottle.id)}>
-                      <GlassWater className="h-3.5 w-3.5 text-[var(--accent)]" />한 잔
-                    </Button>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    {formatCategoryPath(bottle.category_path)}
+                    {bottle.storage_location_name ? ` · ${bottle.storage_location_name}` : ""}
+                  </p>
+                </div>
+                <div className="flex items-center justify-between border-t border-[var(--border)] pt-2.5">
+                  <div className="tabular-nums text-xs text-[var(--ink-muted)]">
+                    잔량{" "}
+                    <strong className="text-[var(--ink)]">
+                      {formatVolume(bottle.remaining_ml)}
+                    </strong>{" "}
+                    / {formatVolume(bottle.volume_ml)}
                   </div>
-                </Card>
-              );
-            })}
+                  <PourButton onClick={() => onPourBottle(bottle.id)} />
+                </div>
+              </Card>
+            ))}
           </div>
         )}
         {openBottlesQuery.hasNextPage && (!summary || opened.length < summary.opened_count) && (
@@ -297,13 +319,44 @@ export function HomePage({
         </div>
 
         {recentTastingsQuery.isLoading ? (
-          <Skeleton className="h-32" />
+          viewMode === "list" ? (
+            <RowSkeleton rows={3} />
+          ) : (
+            <Skeleton className="h-32" />
+          )
         ) : (recentTastingsQuery.data?.items.length ?? 0) === 0 ? (
           <EmptyState
             icon={<GlassWater className="h-7 w-7" />}
             title="아직 시음 기록이 없습니다"
             description="한 잔 마실 때마다 평점과 향미 태그를 남겨 내 취향 프로필을 만들어 보세요."
           />
+        ) : viewMode === "list" ? (
+          <RowList label="최근 시음 목록">
+            {recentTastingsQuery.data?.items.map((t) => (
+              <RowItem
+                key={t.id}
+                title={t.product_name}
+                to={`/cellar/${t.product_id}`}
+                visual={{
+                  attachmentId: t.photo_attachment_id ?? t.cover_attachment_id,
+                  categoryPath: t.category_path,
+                }}
+                meta={
+                  <span className="tabular-nums">
+                    {t.tasted_on}
+                    {t.poured_ml ? ` · ${t.poured_ml}ml` : ""}
+                    {t.place ? ` · ${t.place}` : ""}
+                  </span>
+                }
+                note={t.note}
+                trailing={
+                  <span className="tabular-nums text-xs font-bold text-[var(--accent)]">
+                    {formatRating(t.rating)}
+                  </span>
+                }
+              />
+            ))}
+          </RowList>
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {recentTastingsQuery.data?.items.map((t) => (
@@ -349,5 +402,25 @@ export function HomePage({
         )}
       </section>
     </div>
+  );
+}
+
+function fillRatioOf(bottle: DrinkableBottleItem): number | null {
+  return bottle.remaining_ml != null && bottle.volume_ml > 0
+    ? bottle.remaining_ml / bottle.volume_ml
+    : null;
+}
+
+function ShelfLifeBadge({ bottle }: { bottle: DrinkableBottleItem }) {
+  const advice = bottle.shelf_life_advice;
+  if (!advice || advice.level === "fresh") return null;
+  return <Badge tone={advice.level === "drink_soon" ? "danger" : "warn"}>{advice.label}</Badge>;
+}
+
+function PourButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button size="sm" variant="secondary" onClick={onClick}>
+      <GlassWater className="h-3.5 w-3.5 text-[var(--accent)]" />한 잔
+    </Button>
   );
 }

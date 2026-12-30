@@ -6,6 +6,7 @@ import { ApiError, api, type ProductLookupResult, type WishlistItem } from "@/ap
 import { PurchaseInputs } from "@/components/drawers/PurchaseInputs";
 import { foreignAmount, purchaseFields, purchaseValues } from "@/components/drawers/purchaseForm";
 import { MarketEvidence, productLookupQuery } from "@/components/MarketEvidence";
+import { RowItem, RowList, RowSkeleton } from "@/components/RowList";
 import { ConfirmDialog, Modal } from "@/components/ui/ModalDrawer";
 import {
   Button,
@@ -19,9 +20,11 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
+import { ViewToggle } from "@/components/ViewToggle";
 import { FOREIGN_CURRENCIES } from "@/domain/purchaseFx";
 import { formatMoney, formatVolume, safeHttpUrl } from "@/format";
 import { isOffline, OFFLINE_MESSAGE } from "@/lib/recordDraft";
+import { useViewMode } from "@/lib/viewMode";
 
 function wishPrice(item: WishlistItem) {
   if (item.target_price == null) return "목표가 미기록";
@@ -30,11 +33,23 @@ function wishPrice(item: WishlistItem) {
     : `${item.target_price} ${item.currency}`;
 }
 
+function wishSpec(item: WishlistItem) {
+  return [
+    item.vintage ? `${item.vintage} 빈티지` : "",
+    item.age_years ? `${Number(item.age_years)}년 숙성` : "",
+    item.abv != null ? `${item.abv}%` : "",
+    item.volume_ml ? formatVolume(item.volume_ml) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function WishlistSection() {
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
 
+  const [viewMode, setViewMode] = useViewMode("wishlist");
   const [name, setName] = useState("");
   const [targetPrice, setTargetPrice] = useState("");
   const [targetCurrency, setTargetCurrency] = useState("KRW");
@@ -110,6 +125,33 @@ export function WishlistSection() {
     if (isOffline()) return toast.error(OFFLINE_MESSAGE);
     createMutation.mutate();
   };
+
+  const evidenceFor = (item: WishlistItem) =>
+    aiPreview?.itemId === item.id && (
+      <div className="mt-2 space-y-1.5 rounded-xl bg-[var(--accent-soft)] p-3 text-xs">
+        <p className="font-semibold text-[var(--accent)]">
+          AI 시세 요약 ({aiPreview.data.provider})
+        </p>
+        <MarketEvidence info={aiPreview.data} volumeMl={item.volume_ml} />
+      </div>
+    );
+  const actionsFor = (item: WishlistItem) => (
+    <>
+      <Button
+        size="sm"
+        variant="secondary"
+        loading={aiLookupMutation.isPending && aiLookupMutation.variables?.id === item.id}
+        onClick={() => aiLookupMutation.mutate(item)}
+      >
+        <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+        AI 시세 조회
+      </Button>
+      <Button size="sm" variant="primary" onClick={() => setConverting(item)}>
+        <ShoppingBag className="h-3.5 w-3.5" />
+        구매 전환
+      </Button>
+    </>
+  );
 
   return (
     <div className="space-y-5">
@@ -236,90 +278,78 @@ export function WishlistSection() {
           onRetry={() => void wishQuery.refetch()}
         />
       ) : wishQuery.isPending ? (
-        <Skeleton className="h-32" />
-      ) : (wishQuery.data?.length ?? 0) === 0 ? (
+        viewMode === "list" ? (
+          <RowSkeleton rows={3} />
+        ) : (
+          <Skeleton className="h-32" />
+        )
+      ) : wishQuery.data.length === 0 ? (
         <EmptyState
           icon={<Heart className="h-8 w-8" />}
           title="위시리스트가 비어 있습니다"
           description="눈여겨본 술과 목표가를 기록해 두면 매장에서 비교하고 바로 구매 전환할 수 있습니다."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {wishQuery.data?.map((item) => (
-            <Card key={item.id} className="space-y-3 p-4">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-base font-bold">{item.name}</h3>
-                  <p className="text-xs text-[var(--ink-muted)]">
-                    {[
-                      item.vintage ? `${item.vintage} 빈티지` : "",
-                      item.age_years ? `${Number(item.age_years)}년 숙성` : "",
-                      item.abv != null ? `${item.abv}%` : "",
-                      item.volume_ml ? formatVolume(item.volume_ml) : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                  {item.target_price != null && (
-                    <p className="tabular-nums text-xs font-semibold text-[var(--accent)]">
-                      목표가 {wishPrice(item)}
-                    </p>
-                  )}
-                </div>
-                <div className="flex items-center gap-1">
-                  {(() => {
-                    const safeHref = safeHttpUrl(item.reference_urls?.[0]);
-                    return safeHref ? (
-                      <a
-                        href={safeHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label="참고 링크 열기"
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--accent)]"
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                      </a>
-                    ) : null;
-                  })()}
-                  <button
-                    type="button"
-                    aria-label="위시 삭제"
-                    onClick={() => setDeletingWishId(item.id)}
-                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--danger)]"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-              {item.note && <p className="text-xs text-[var(--ink-muted)]">{item.note}</p>}
-
-              {aiPreview?.itemId === item.id && (
-                <div className="space-y-1.5 rounded-xl bg-[var(--accent-soft)] p-3 text-xs">
-                  <p className="font-semibold text-[var(--accent)]">
-                    AI 시세 요약 ({aiPreview.data.provider})
-                  </p>
-                  <MarketEvidence info={aiPreview.data} volumeMl={item.volume_ml} />
-                </div>
-              )}
-
-              <div className="flex flex-wrap gap-2 pt-1">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={aiLookupMutation.isPending && aiLookupMutation.variables?.id === item.id}
-                  onClick={() => aiLookupMutation.mutate(item)}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-bold">
+              담아 둔 술{" "}
+              <span className="text-sm font-normal text-[var(--ink-muted)]">
+                {wishQuery.data.length}종
+              </span>
+            </h2>
+            <ViewToggle mode={viewMode} onChange={setViewMode} />
+          </div>
+          {viewMode === "list" ? (
+            <RowList label="위시리스트 목록">
+              {wishQuery.data.map((item) => (
+                <RowItem
+                  key={item.id}
+                  title={item.name}
+                  meta={
+                    <>
+                      <span>{wishSpec(item)}</span>
+                      {item.target_price != null && (
+                        <p className="tabular-nums font-semibold text-[var(--accent)]">
+                          목표가 {wishPrice(item)}
+                        </p>
+                      )}
+                    </>
+                  }
+                  note={item.note}
+                  actions={actionsFor(item)}
+                  trailing={<WishTools item={item} onDelete={() => setDeletingWishId(item.id)} />}
                 >
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  AI 시세 조회
-                </Button>
-                <Button size="sm" variant="primary" onClick={() => setConverting(item)}>
-                  <ShoppingBag className="h-3.5 w-3.5" />
-                  구매 전환
-                </Button>
-              </div>
-            </Card>
-          ))}
-        </div>
+                  {evidenceFor(item)}
+                </RowItem>
+              ))}
+            </RowList>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {wishQuery.data.map((item) => (
+                <Card key={item.id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-base font-bold">{item.name}</h3>
+                      <p className="text-xs text-[var(--ink-muted)]">{wishSpec(item)}</p>
+                      {item.target_price != null && (
+                        <p className="tabular-nums text-xs font-semibold text-[var(--accent)]">
+                          목표가 {wishPrice(item)}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <WishTools item={item} onDelete={() => setDeletingWishId(item.id)} />
+                    </div>
+                  </div>
+                  {item.note && <p className="text-xs text-[var(--ink-muted)]">{item.note}</p>}
+                  {evidenceFor(item)}
+                  <div className="flex flex-wrap gap-2 pt-1">{actionsFor(item)}</div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {converting && (
@@ -353,6 +383,33 @@ export function WishlistSection() {
         }}
       />
     </div>
+  );
+}
+
+function WishTools({ item, onDelete }: { item: WishlistItem; onDelete: () => void }) {
+  const safeHref = safeHttpUrl(item.reference_urls?.[0]);
+  return (
+    <>
+      {safeHref && (
+        <a
+          href={safeHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="참고 링크 열기"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--accent)]"
+        >
+          <ExternalLink className="h-4 w-4" />
+        </a>
+      )}
+      <button
+        type="button"
+        aria-label="위시 삭제"
+        onClick={onDelete}
+        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-[var(--ink-muted)] hover:text-[var(--danger)]"
+      >
+        <Trash2 className="h-4 w-4" />
+      </button>
+    </>
   );
 }
 

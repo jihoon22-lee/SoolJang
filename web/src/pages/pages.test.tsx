@@ -305,9 +305,9 @@ describe("v2 Pages", () => {
     await waitFor(() => expect(api.bulkUpdateProducts).toHaveBeenCalledTimes(1));
 
     // Table view
-    fireEvent.click(screen.getByLabelText("테이블 보기"));
+    fireEvent.click(screen.getByLabelText("목록으로 보기"));
     expect(screen.getByRole("table")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("갤러리 카드 보기"));
+    fireEvent.click(screen.getByLabelText("카드로 보기"));
 
     // Search + Sort + Filters
     fireEvent.change(screen.getByPlaceholderText("이름, 영문명, 초성(ㄱㄹㅇㄹㅋ) 검색..."), {
