@@ -123,7 +123,7 @@ def test_export_keeps_references_and_deep_scan_identifies_missing_photos(
     result = api_client.get(f"{prefix}/exports/collection")
     assert result.status_code == 200, result.text
     data = result.json()
-    assert data["schema_version"] == "2.1.0"
+    assert data["schema_version"] == "2.2.0"
     assert data["bottles"][0]["note"] == "코르크 점검"
     assert data["bottles"][0]["storage_location_id"] == data["storage_locations"][0]["id"]
     assert data["products"][0]["search_aliases"] == ["합성"]

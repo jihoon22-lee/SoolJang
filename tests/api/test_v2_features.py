@@ -203,7 +203,9 @@ def test_non_owned_tasting_integrates_effective_rating_and_insights(
     assert insights["avg_tasting_rating"] == "9.0"
 
 
-def test_quality_summary_and_cover_photo_selection(api_client: TestClient, prefix: str) -> None:
+def test_quality_summary_lists_missing_price_and_category(
+    api_client: TestClient, prefix: str
+) -> None:
     p = api_client.post(
         f"{prefix}/products", json={"name": "품질점검 위스키", "skus": [{"volume_ml": 700}]}
     ).json()
@@ -214,26 +216,3 @@ def test_quality_summary_and_cover_photo_selection(api_client: TestClient, prefi
     body = quality.json()
     assert len(body["missing_price"]) == 1
     assert len(body["missing_category"]) == 1
-
-    # 이미지 2장 업로드 후 대표 사진 교체
-    img1 = api_client.post(
-        f"{prefix}/attachments",
-        files={"file": ("a.jpg", _sample_jpeg_bytes(), "image/jpeg")},
-        data={"kind": "label", "product_id": p["id"]},
-    ).json()
-    # 두 번째 이미지는 다른 픽셀 색으로 해시 분리
-    buf2 = io.BytesIO()
-    Image.new("RGB", (300, 300), color=(20, 80, 140)).save(buf2, format="JPEG")
-    img2 = api_client.post(
-        f"{prefix}/attachments",
-        files={"file": ("b.jpg", buf2.getvalue(), "image/jpeg")},
-        data={"kind": "bottle", "product_id": p["id"]},
-    ).json()
-    assert (
-        api_client.get(f"{prefix}/products/{p['id']}").json()["cover_attachment_id"] == img1["id"]
-    )
-
-    changed = api_client.patch(
-        f"{prefix}/products/{p['id']}/cover", json={"attachment_id": img2["id"]}
-    )
-    assert changed.status_code == 200 and changed.json()["cover_attachment_id"] == img2["id"]

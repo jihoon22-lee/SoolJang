@@ -90,5 +90,5 @@ def test_upgrade_reports_collisions_without_merging_and_downgrade_preserves_new_
             command.downgrade(config, "0023_v2_0_2_indexes")
         assert conn.execute("SELECT entity_id FROM create_receipt").fetchall() == [(first,)]
         assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0025_recommendation_feedback",
+            "0026_web_covers",
         )

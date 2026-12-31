@@ -40,6 +40,8 @@ class AttachmentKind(enum.StrEnum):
     BOTTLE = "bottle"
     RECEIPT = "receipt"
     OTHER = "other"
+    #: 인터넷에서 구한 대표 이미지. 서버가 출처와 함께 만들며 직접 올릴 수 없다.
+    COVER = "cover"
 
 
 class TastingSession(Base, EntityMixin):
@@ -138,6 +140,8 @@ class Attachment(Base, EntityMixin):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     etag: Mapped[str | None] = mapped_column(String(64), default=None)
     caption: Mapped[str | None] = mapped_column(Text, default=None)
+    #: 대표 이미지를 구한 곳(이미지·페이지 주소, 제목, 일치 정도, 받은 시각). 내 사진은 비운다.
+    source: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), default=None)
 
     product_id: Mapped[uuid.UUID | None] = mapped_column(
         PgUUID(as_uuid=True), ForeignKey("product.id", ondelete="CASCADE"), default=None
@@ -165,6 +169,17 @@ class Attachment(Base, EntityMixin):
             " + (purchase_id IS NOT NULL)::int"
             " + (tasting_session_id IS NOT NULL)::int = 1",
             name="attachment_has_exactly_one_owner",
+        ),
+        CheckConstraint(
+            "kind <> 'cover' OR (product_id IS NOT NULL"
+            " AND source ->> 'image_url' IS NOT NULL AND source ->> 'page_url' IS NOT NULL)",
+            name="cover_has_source",
+        ),
+        Index(
+            "uq_attachment_live_cover",
+            "product_id",
+            unique=True,
+            postgresql_where=text("kind = 'cover' AND deleted_at IS NULL"),
         ),
         Index(
             "uq_attachment_user_sha256_kind_owner",

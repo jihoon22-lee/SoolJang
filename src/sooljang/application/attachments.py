@@ -6,9 +6,11 @@ from typing import Any
 from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
+from starlette.concurrency import run_in_threadpool
 
 from sooljang.api.errors import NotFoundError
 from sooljang.application.tastings import tasting_conditions
+from sooljang.application.write_locks import lock_user_writes
 from sooljang.infrastructure.database.models import (
     Attachment,
     Bottle,
@@ -17,6 +19,54 @@ from sooljang.infrastructure.database.models import (
     Sku,
     TastingSession,
 )
+from sooljang.infrastructure.media import ProcessedImage
+from sooljang.infrastructure.storage import delete_stored_file, save_upload
+
+
+async def save_image_files(
+    upload_dir: str, user_id: uuid.UUID, image: ProcessedImage
+) -> tuple[str, str, str]:
+    """원본·미디엄·썸네일을 저장하고 상대 경로를 그 순서로 돌려준다."""
+
+    def save(data: bytes, extension: str, suffix: str = "") -> str:
+        return save_upload(
+            upload_dir,
+            user_id=user_id,
+            sha256=image.sha256,
+            extension=extension,
+            data=data,
+            suffix=suffix,
+        )
+
+    original = await run_in_threadpool(save, image.original_bytes, image.original_extension)
+    medium = original
+    if image.medium_bytes != image.original_bytes:
+        medium = await run_in_threadpool(save, image.medium_bytes, ".webp", "_med")
+    thumb = await run_in_threadpool(save, image.thumb_bytes, ".webp", "_thumb")
+    return original, medium, thumb
+
+
+async def cleanup_unreferenced(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    upload_dir: str,
+    sha256: str,
+    paths: tuple[str | None, ...],
+) -> None:
+    """커밋 후 새 잠금을 잡는다. 중간에 업로드가 끝났다면 그 파일은 보존한다."""
+    await lock_user_writes(session, user_id)
+    referenced = await session.scalar(
+        select(Attachment.id)
+        .where(
+            Attachment.user_id == user_id,
+            Attachment.sha256 == sha256,
+            Attachment.deleted_at.is_(None),
+        )
+        .limit(1)
+    )
+    if referenced is None:
+        for path in paths:
+            await run_in_threadpool(delete_stored_file, upload_dir, path)
 
 
 def _owners(user_id: uuid.UUID) -> dict[str, Select[Any]]:

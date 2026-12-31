@@ -13,12 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from sooljang.api.deps import IdempotencyKey, SessionDep, UserDep
-from sooljang.api.errors import NotFoundError, ValidationFailedError
+from sooljang.api.errors import ValidationFailedError
 from sooljang.api.pagination import Cursor, SortOrder, apply_cursor, normalize_limit
+from sooljang.api.schemas.attachments import AttachmentOut, GalleryPhotoOut, ProductGalleryOut
 from sooljang.api.schemas.product import (
     FilteredPricesOut,
     ProductBulkUpdate,
-    ProductCoverUpdate,
     ProductCreate,
     ProductMetricsOut,
     ProductOut,
@@ -39,6 +39,7 @@ from sooljang.application.collection_insights import (
     rate_recommendation,
     similar_products,
 )
+from sooljang.application.covers import GALLERY_LIMIT, live_cover, product_photos
 from sooljang.application.idempotency import Creation
 from sooljang.application.products import (
     ProductFilters,
@@ -74,8 +75,6 @@ from sooljang.infrastructure.database.metrics_sql import (
     single_product_metrics_query,
 )
 from sooljang.infrastructure.database.models import (
-    Attachment,
-    AttachmentKind,
     Product,
     ProductTag,
     ProductVariety,
@@ -511,29 +510,22 @@ async def update_product(
     return await _single_product_out(session, user_id=user_id, product=reloaded)
 
 
-@router.patch("/{product_id}/cover", response_model=ProductOut, summary="제품 대표 사진 설정")
-async def set_product_cover(
-    product_id: uuid.UUID, payload: ProductCoverUpdate, session: SessionDep, user_id: UserDep
-) -> ProductOut:
-    await lock_user_writes(session, user_id)
-    product = await load_product(session, user_id=user_id, product_id=product_id, for_update=True)
-    check_version(product.updated_at, payload.if_unmodified_since)
-    if payload.attachment_id is not None:
-        att = await session.scalar(
-            select(Attachment).where(
-                Attachment.id == payload.attachment_id,
-                Attachment.user_id == user_id,
-                Attachment.product_id == product_id,
-                Attachment.kind != AttachmentKind.RECEIPT,
-                Attachment.deleted_at.is_(None),
-            )
-        )
-        if att is None:
-            raise NotFoundError("이 제품에 속한 첨부 이미지를 찾을 수 없습니다")
-    product.cover_attachment_id = payload.attachment_id
-    await session.commit()
-    reloaded = await load_product(session, user_id=user_id, product_id=product_id)
-    return await _single_product_out(session, user_id=user_id, product=reloaded)
+@router.get("/{product_id}/photos", response_model=ProductGalleryOut, summary="제품 갤러리")
+async def product_gallery(
+    product_id: uuid.UUID, session: SessionDep, user_id: UserDep
+) -> ProductGalleryOut:
+    """대표 이미지와, 제품·병·시음에 붙은 내 사진을 함께 돌려준다. 영수증은 뺀다."""
+    await load_product(session, user_id=user_id, product_id=product_id)
+    cover = await live_cover(session, user_id=user_id, product_id=product_id)
+    photos = await product_photos(session, user_id=user_id, product_id=product_id)
+    return ProductGalleryOut(
+        cover=AttachmentOut.of(cover) if cover is not None else None,
+        photos=[
+            GalleryPhotoOut.of(row, tasted_on=tasted_on)
+            for row, tasted_on in photos[:GALLERY_LIMIT]
+        ],
+        total=len(photos),
+    )
 
 
 @router.post("/bulk-update", status_code=status.HTTP_200_OK, summary="제품 일괄 주종·태그 변경")

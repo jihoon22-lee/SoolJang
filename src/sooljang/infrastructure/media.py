@@ -15,11 +15,15 @@ from dataclasses import dataclass
 import pillow_heif
 from PIL import Image, ImageOps
 
+from sooljang.infrastructure.cutout import drop_small_parts, remove_plain_background
+
 pillow_heif.register_heif_opener()
 
 THUMB_MAX_PX = 400
 MEDIUM_MAX_PX = 1200
 ORIGINAL_MAX_PX = 2400
+#: 배경을 덜어내는 작업 해상도. 저장은 MEDIUM_MAX_PX 까지만 한다.
+COVER_WORK_PX = 1600
 MAX_IMAGE_PIXELS = 25_000_000
 MAX_IMAGE_DIMENSION = 10_000
 
@@ -107,6 +111,61 @@ def process_uploaded_image(raw_bytes: bytes) -> ProcessedImage:
         height=height,
         sha256=sha256,
         etag=sha256[:32],
+    )
+
+
+def process_cover_image(raw_bytes: bytes, *, isolate: bool = True) -> ProcessedImage:
+    """인터넷 상품 사진에서 배경과 여백을 덜어내 대표 이미지를 만든다.
+
+    배경이 고르지 않아 덜어낼 수 없으면 사진 전체를 그대로 쓴다. 배경을 미리 다듬은 이미지는
+    `isolate=False` 로 투명한 여백만 자른다. 화면에 필요한 크기만 저장하므로 원본과 미디엄은
+    같은 파일이다.
+    """
+    with closing(_decode_clean(raw_bytes)) as clean:
+        clean.thumbnail((COVER_WORK_PX, COVER_WORK_PX), Image.Resampling.LANCZOS)
+        cover = _trim(_isolate_bottle(clean) if isolate else clean)
+        full_bytes = _encode_webp_inplace(cover, max_px=MEDIUM_MAX_PX, quality=86, method=4)
+        width, height = cover.size
+        thumb_bytes = _encode_webp_inplace(cover, max_px=THUMB_MAX_PX, quality=80, method=4)
+    sha256 = hashlib.sha256(full_bytes).hexdigest()
+    return ProcessedImage(
+        original_bytes=full_bytes,
+        original_content_type="image/webp",
+        original_extension=".webp",
+        thumb_bytes=thumb_bytes,
+        medium_bytes=full_bytes,
+        width=width,
+        height=height,
+        sha256=sha256,
+        etag=sha256[:32],
+    )
+
+
+def _isolate_bottle(image: Image.Image) -> Image.Image:
+    if image.mode == "RGBA":
+        lowest, _ = image.getchannel("A").getextrema()
+        if isinstance(lowest, int) and lowest < 16:
+            return drop_small_parts(image)
+    cut = remove_plain_background(image)
+    return image.convert("RGB") if cut is None else cut
+
+
+def _trim(image: Image.Image) -> Image.Image:
+    """투명한 여백을 잘라 병이 화면을 채우게 한다."""
+    if image.mode != "RGBA":
+        return image
+    box = image.getchannel("A").point(lambda value: 255 if value > 24 else 0).getbbox()
+    if box is None:
+        raise InvalidImageError("이미지에 보이는 내용이 없습니다")
+    left, top, right, bottom = box
+    margin = max(2, max(right - left, bottom - top) // 100)
+    return image.crop(
+        (
+            max(0, left - margin),
+            max(0, top - margin),
+            min(image.width, right + margin),
+            min(image.height, bottom + margin),
+        )
     )
 
 

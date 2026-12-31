@@ -388,22 +388,13 @@ def test_missing_or_changed_disk_file_returns_generic_not_found(
         stored.unlink(missing_ok=True)
 
 
-def test_delete_attachment_clears_cover_and_removes_unused_files(
-    api_client: TestClient, prefix: str
-) -> None:
+def test_delete_attachment_removes_unused_files(api_client: TestClient, prefix: str) -> None:
     from pathlib import Path
 
     from sooljang.config import get_settings
 
     product = _seed_product(api_client, prefix)
     image = _upload(api_client, prefix, product_id=product["id"])
-    assert (
-        api_client.get(f"{prefix}/products/{product['id']}").json()["cover_attachment_id"]
-        == (image["id"])
-    )
     assert api_client.delete(f"{prefix}/attachments/{image['id']}").status_code == 204
     assert api_client.get(f"{prefix}/attachments/{image['id']}/content").status_code == 404
-    assert (
-        api_client.get(f"{prefix}/products/{product['id']}").json()["cover_attachment_id"] is None
-    )
     assert list(Path(get_settings().upload_dir).rglob("*.webp")) == []

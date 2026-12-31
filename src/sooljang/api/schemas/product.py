@@ -107,11 +107,6 @@ class ProductUpdate(BaseModel):
     producer_name: str | None = Field(default=None, max_length=200)
 
 
-class ProductCoverUpdate(BaseModel):
-    if_unmodified_since: AwareDatetime | None = None
-    attachment_id: uuid.UUID | None = None
-
-
 class ProductBulkUpdate(BaseModel):
     product_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
     category_id: uuid.UUID | None = None
