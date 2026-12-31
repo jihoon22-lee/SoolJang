@@ -3,6 +3,7 @@ import { Camera, Receipt, Sparkles } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api, type DuplicateProductCandidateOut } from "@/api/client";
+import { useCoverSearch } from "@/components/CoverFinder";
 import { Drawer } from "@/components/ui/ModalDrawer";
 import {
   Button,
@@ -13,6 +14,7 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
+import { useDeviceSetting } from "@/lib/deviceSetting";
 import { isOffline, OFFLINE_MESSAGE, type Submission, useRecordDraft } from "@/lib/recordDraft";
 import { type FailedPhoto, type Photo, PhotoRecovery, uploadPhotos } from "./PhotoRecovery";
 import { PurchaseInputs } from "./PurchaseInputs";
@@ -93,12 +95,16 @@ function IntakeForm({
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
+  const coverSearch = useCoverSearch();
+  // 술 정보를 밖으로 보내는 일이라 처음에는 꺼 두고, 켜면 다음 등록에도 이어 간다.
+  const [findCover, setFindCover] = useDeviceSetting("sooljang.intake.findCover");
   const [labelFile, setLabelFile] = useState<File | null>(null);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [recovery, setRecovery] = useState<{
     failed: FailedPhoto[];
     productId: string;
     done: boolean;
+    isNew: boolean;
   } | null>(null);
   const draft = useRecordDraft<IntakeFields, PurchaseProgress>(scope, initial, {});
   const { fields, update } = draft;
@@ -253,13 +259,14 @@ function IntakeForm({
       const done = draft.finish(submission);
       if (label) setLabelFile(null);
       if (receipt) setReceiptFile(null);
+      const isNew = !submission.fields.existingProductId;
       if (failed.length && draft.isMounted()) {
-        setRecovery({ failed, productId, done });
+        setRecovery({ failed, productId, done, isNew });
         return;
       }
       if (done) {
         toast.success("술장에 등록했습니다");
-        finishRegistration(productId);
+        finishRegistration(productId, isNew);
       }
     },
     onError: (err) => {
@@ -271,7 +278,8 @@ function IntakeForm({
     },
   });
 
-  function finishRegistration(productId: string) {
+  function finishRegistration(productId: string, isNew: boolean) {
+    if (isNew && findCover === "on") coverSearch.mutate(productId);
     onOpenChange(false);
     navigate(`/cellar/${productId}`);
   }
@@ -312,7 +320,7 @@ function IntakeForm({
         checkOwner={draft.checkOwner}
         onDone={() => {
           setRecovery(null);
-          if (recovery.done) finishRegistration(recovery.productId);
+          if (recovery.done) finishRegistration(recovery.productId, recovery.isNew);
         }}
       />
     );
@@ -572,6 +580,20 @@ function IntakeForm({
                 placeholder="배치 번호, 구매 이유 등"
               />
             </div>
+            <label className="flex min-h-11 items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={findCover === "on"}
+                onChange={(e) => setFindCover(e.target.checked ? "on" : "off")}
+                className="accent-[var(--accent)]"
+              />
+              <span>
+                <span className="font-semibold">대표 이미지도 찾기</span>
+                <span className="block text-[var(--ink-muted)]">
+                  이름·주종·빈티지를 Exa와 설정한 AI로 보냅니다
+                </span>
+              </span>
+            </label>
           </div>
         )}
 

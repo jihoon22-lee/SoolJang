@@ -800,6 +800,62 @@ describe("초안 저장 상태 안내", () => {
   });
 });
 
+describe("등록하며 대표 이미지도 찾기", () => {
+  const box = () => screen.getByRole("checkbox", { name: /대표 이미지도 찾기/ });
+
+  beforeEach(() => {
+    vi.spyOn(api, "findCover").mockResolvedValue({
+      status: "applied",
+      cover: null,
+      candidates: [],
+      judged_by: null,
+      notice: null,
+    });
+  });
+
+  it("처음에는 꺼져 있고, 켜면 새 술의 이미지를 찾으며 다음 등록에도 켜져 있다", async () => {
+    const first = intake();
+    expect(box()).not.toBeChecked();
+    enter("제품명 *", "찾지 않는 술");
+    click("술장에 등록");
+    await screen.findByText("술장에 등록했습니다");
+    expect(api.findCover).not.toHaveBeenCalled();
+    first.unmount();
+
+    const second = intake();
+    fireEvent.click(box());
+    enter("제품명 *", "찾는 술");
+    click("술장에 등록");
+    await waitFor(() => expect(api.findCover).toHaveBeenCalledExactlyOnceWith("p1"));
+    second.unmount();
+    intake();
+    expect(box()).toBeChecked();
+  });
+
+  it("이미 있는 술에 구매만 더할 때는 묻지도 찾지도 않는다", async () => {
+    localStorage.setItem("sooljang.intake.findCover", "on");
+    const prefill = { name: "표본", existingProductId: "p1", existingSkuId: "s1" };
+    show(<QuickIntakeDrawer open onOpenChange={vi.fn()} prefill={prefill} />);
+    expect(screen.queryByRole("checkbox", { name: /대표 이미지도 찾기/ })).toBeNull();
+    click("술장에 등록");
+    await screen.findByText("술장에 등록했습니다");
+    expect(api.findCover).not.toHaveBeenCalled();
+  });
+
+  it("사진 업로드를 복구한 뒤에도 켜 둔 대로 찾는다", async () => {
+    localStorage.setItem("sooljang.intake.findCover", "on");
+    vi.mocked(api.uploadAttachment).mockRejectedValueOnce(new Error("lost"));
+    intake();
+    enter("제품명 *", "사진이 늦은 술");
+    file(0);
+    click("술장에 등록");
+    await screen.findByText(/라벨 사진 업로드에 실패했습니다/);
+    expect(api.findCover).not.toHaveBeenCalled();
+    click("라벨 사진만 다시 보내기");
+    await waitFor(() => expect(api.findCover).toHaveBeenCalledExactlyOnceWith("p1"));
+  });
+});
+
 describe("사진 업로드 복구", () => {
   it("제품·구매 생성 뒤 영수증만 실패하면 재조회와 명시적 재시도는 영수증만 처리한다", async () => {
     vi.mocked(api.uploadAttachment)
