@@ -175,8 +175,8 @@ def test_certain_picture_becomes_the_cover_with_its_source(
     source = cover["source"]
     assert (source["match"], source["title"]) == ("exact", f"{NAME} 700ml")
     assert (source["image_url"], source["page_url"]) == (PICTURE, "https://shop.example/item")
-    # 등록한 이름과 AI 가 알려 준 라벨 표기로 한 번씩 찾는다.
-    assert len(internet.queries) == 2
+    # 등록한 이름과 AI 가 알려 준 라벨 표기로 한 번씩 찾는다. AI 에는 표기와 비교를 한 번씩 묻는다.
+    assert len(internet.queries) == len(internet.asked) == 2
     assert internet.queries[0].startswith(NAME) and "Imaginary 12 Years" in internet.queries[1]
 
 
