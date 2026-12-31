@@ -184,7 +184,7 @@ class Shelf:
         by_type = group_by((d for d in self.rated if d.path), path_of)
         self.spread = _spread(by_type.values())
         # 하위 종류를 나눠 쓰는 주종에 바로 적은 술은 어떤 종류인지 알 수 없어 종류로 세지 않는다.
-        self._vague = {path[:1] for path in by_type if len(path) > 1}
+        self._vague = {path[:depth] for path in by_type for depth in range(1, len(path))}
         self.types = self.known_types(self.rated)
         under: dict[Path, list[Drink]] = defaultdict(list)
         for drink in self.rated:

@@ -66,9 +66,12 @@ def test_a_difference_smaller_than_the_usual_spread_is_not_claimed() -> None:
     assert found.taste == ("어느 종류에 점수를 더 주는지는 아직 뚜렷하지 않습니다.",)
 
 
-def test_drinks_filed_only_under_an_umbrella_category_are_not_a_type() -> None:
-    found = story(drinks(LIKED, "맥주"), drinks(EVEN, "맥주", "스타우트"), drinks(EVEN, "사케"))
-    assert [t.name for t in found.types] == ["사케", "스타우트"]
+@pytest.mark.parametrize("umbrella", [("맥주",), ("양주", "위스키")])
+def test_drinks_filed_only_under_an_umbrella_category_are_not_a_type(
+    umbrella: tuple[str, ...],
+) -> None:
+    found = story(drinks(LIKED, *umbrella), drinks(EVEN, *umbrella, "세부"), drinks(EVEN, "사케"))
+    assert [t.name for t in found.types] == ["사케", "세부"]
 
 
 def test_type_rows_carry_the_category_and_words_used_unusually_often() -> None:

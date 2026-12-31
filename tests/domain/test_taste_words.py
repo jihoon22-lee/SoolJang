@@ -70,6 +70,7 @@ def test_ingredients_and_manners_of_drinking_are_not_tastes(text: str) -> None:
 
 def test_a_word_inside_another_taste_is_not_counted_twice() -> None:
     assert _levels("건포도와 버터스카치") == {"말린 과일": "mid", "바닐라·카라멜": "mid"}
+    assert _levels("말린 자두, 건살구") == {"말린 과일": "mid"}
 
 
 def test_a_long_note_quotes_only_around_the_word() -> None:
