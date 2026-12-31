@@ -9,17 +9,17 @@ import {
   type ProductGalleryData,
   type ProductItem,
 } from "@/api/client";
+import { CoverFinder, useCoverSearch } from "@/components/CoverFinder";
 import { PhotoViewer, photoLabel } from "@/components/PhotoViewer";
 import { ConfirmDialog } from "@/components/ui/ModalDrawer";
 import { BottleVisual, Button, QueryErrorState } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/cn";
 import { isOffline } from "@/lib/connectivity";
+import { useRefreshPhotos } from "@/lib/photos";
 
 /** 접었을 때 보이는 칸 수. 넘치면 마지막 칸이 '더 보기'가 된다. */
 const FOLDED = 8;
-/** 대표 이미지나 시음 사진을 함께 보여 주는 화면들. */
-const SHOWS_PHOTOS = ["attachments", "products", "bottles", "tastings", "quality"];
 
 interface FailedFile {
   file: File;
@@ -34,6 +34,8 @@ export function ProductGallery({
 }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const refresh = useRefreshPhotos();
+  const coverSearch = useCoverSearch();
   const [openId, setOpenId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<GalleryItem | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -48,9 +50,6 @@ export function ProductGallery({
   const items: GalleryItem[] = cover ? [cover, ...photos] : photos;
   const current = items.find((item) => item.id === openId);
   const shown = expanded || photos.length <= FOLDED ? photos : photos.slice(0, FOLDED - 1);
-
-  const refresh = () =>
-    Promise.all(SHOWS_PHOTOS.map((key) => qc.invalidateQueries({ queryKey: [key] })));
 
   const upload = useMutation({
     mutationFn: async (files: File[]) => {
@@ -142,6 +141,8 @@ export function ProductGallery({
         />
       )}
 
+      {query.data && <CoverFinder productId={product.id} hasCover={Boolean(cover)} />}
+
       {photos.length > 0 && (
         <ul aria-label="내 사진" className="grid grid-cols-4 gap-1.5">
           {shown.map((photo) => (
@@ -221,6 +222,10 @@ export function ProductGallery({
           onMove={setOpenId}
           onClose={() => setOpenId(null)}
           onDelete={setDeleting}
+          onReplaceCover={() => {
+            setOpenId(null);
+            coverSearch.mutate(product.id);
+          }}
         />
       )}
       <ConfirmDialog

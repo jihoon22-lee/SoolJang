@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronLeft, ChevronRight, ExternalLink, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, ImageDown, Trash2, X } from "lucide-react";
 import { type TouchEvent, useRef } from "react";
 import { attachmentUrl, type GalleryItem } from "@/api/client";
 import { safeHttpUrl, todayLocal } from "@/format";
@@ -30,6 +30,7 @@ export function PhotoViewer({
   onMove,
   onClose,
   onDelete,
+  onReplaceCover,
 }: {
   name: string;
   items: GalleryItem[];
@@ -37,6 +38,7 @@ export function PhotoViewer({
   onMove: (id: string) => void;
   onClose: () => void;
   onDelete: (item: GalleryItem) => void;
+  onReplaceCover: () => void;
 }) {
   const touch = useRef<{ x: number; y: number } | null>(null);
   // 닫은 뒤 키보드 초점을 되돌릴 자리. 트리거 없이 여는 Radix Dialog는 스스로 되돌리지 않는다.
@@ -150,6 +152,12 @@ export function PhotoViewer({
                   <ExternalLink className="h-4 w-4" />
                   출처 {new URL(page).hostname.replace(/^www\./, "")}
                 </a>
+              )}
+              {isCover && (
+                <button type="button" onClick={onReplaceCover} className={CONTROL}>
+                  <ImageDown className="h-4 w-4" />
+                  다른 이미지 찾기
+                </button>
               )}
               {!isCover && (
                 <a

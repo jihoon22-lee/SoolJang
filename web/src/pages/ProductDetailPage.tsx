@@ -420,7 +420,7 @@ function Detail({
 
       {/* Gallery + Core Specs + Primary Actions */}
       <Card className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-[220px_1fr]">
-        <ProductGallery product={product} />
+        <ProductGallery key={product.id} product={product} />
 
         <div className="flex flex-col justify-between gap-4">
           <div className="space-y-2">
