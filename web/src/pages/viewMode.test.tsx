@@ -137,8 +137,8 @@ describe("카드와 목록 전환", () => {
     mount();
     const table = await screen.findByRole("table");
     expect(within(table).getByRole("columnheader", { name: "사진" })).toBeInTheDocument();
-    expect(within(table).getByText("2병")).toBeInTheDocument();
-    expect(within(table).getByText("8 / 10")).toBeInTheDocument();
+    // 좁은 화면은 보유 칸을 접고 평점 아래에 병 수를 적는다.
+    expect(within(table).getByRole("cell", { name: /^8 \/ 10\s*보유\s*2병$/ })).toBeInTheDocument();
     fireEvent.click(within(table).getByLabelText("시험용 버번 선택"));
     expect(screen.getByText("1개 선택됨")).toBeInTheDocument();
   });

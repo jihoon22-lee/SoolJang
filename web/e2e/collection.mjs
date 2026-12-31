@@ -77,6 +77,48 @@ async function checkInsights(page, label) {
   result.steps.push(label);
 }
 
+/** 끝자리만 다른 술을 구별할 수 있게, 휴대폰의 목록·검색·고르기는 이름을 끝까지 보여 준다. */
+async function checkFullNames(page) {
+  const name = "합성 증류소 아메리칸 오크 캐스크 스트렝스 스몰 배치 한정판 열두 번째 겨울 B525";
+  const shown = async (scope, where) => {
+    const text = scope.getByText(name, { exact: true }).first();
+    await text.waitFor();
+    const whole = await text.evaluate(
+      (el) => el.scrollHeight <= el.clientHeight + 2 && el.scrollWidth <= el.clientWidth + 1,
+    );
+    assert.ok(whole, where);
+  };
+  const rename = (path, change) =>
+    page.route(api + path, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      change(json);
+      await route.fulfill({ response, json });
+    });
+  await rename("products?*", (json) => {
+    for (const item of json.items) item.name = name;
+  });
+  await rename("bottles/drinkable*", (json) => {
+    for (const row of json) row.product_name = name;
+  });
+  await page.evaluate(() => localStorage.setItem("sooljang.view.cellar", "list"));
+  await page.goto(`${base}/cellar`);
+  await shown(page.getByRole("table"), "셀러 목록");
+  await inspect(page, "mobile-long-names");
+  await button(page, "빠른 검색").click();
+  await page.getByRole("dialog").getByRole("searchbox").fill("합성");
+  await shown(page.getByRole("dialog"), "빠른 검색");
+  await page.goto(base);
+  await button(page, "한 잔 기록").click();
+  // 앞 단계에서 취소한 초안이 남아 있어 고른 술부터 바꾼다.
+  await button(page, "바꾸기").click();
+  await shown(page.getByRole("dialog"), "술 고르기");
+  await page.evaluate(() => localStorage.removeItem("sooljang.view.cellar"));
+  await page.unroute(`${api}products?*`);
+  await page.unroute(`${api}bottles/drinkable*`);
+  result.steps.push("full-names");
+}
+
 // OCR 응답만 고정하고 통화 입력, 원화 환산, 저장, 영수증 연결은 실제 API로 검증한다.
 async function checkReceipts(page, get) {
   await page.unroute(`${api}purchases`);
@@ -240,6 +282,7 @@ try {
   result.mobileTargets.push({ name: "한 잔", width: rect.width, height: rect.height });
   await inspect(p, "mobile-home");
   await checkInsights(p, "mobile-insights");
+  await checkFullNames(p);
   await checkReceipts(p, get);
   const state = await ctx.storageState();
   await ctx.close();

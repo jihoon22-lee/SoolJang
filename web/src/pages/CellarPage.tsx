@@ -205,7 +205,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
             {items.length}종 표시{productsQuery.hasNextPage ? " · 더 불러올 수 있습니다" : ""}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           <Button variant="secondary" size="sm" onClick={quickActions.openBarcodeScan}>
             <ScanBarcode className="h-4 w-4" />
             매장 스캔

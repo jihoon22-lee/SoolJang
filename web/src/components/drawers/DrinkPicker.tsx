@@ -163,7 +163,7 @@ export function ChosenDrink({
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="line-clamp-2 text-sm font-semibold">
+            <p className="text-sm font-semibold wrap-anywhere">
               {drink.name || "술 정보를 불러오는 중"}
             </p>
             <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{meta}</p>
@@ -501,7 +501,7 @@ function PickRow({
           size="sm"
         />
         <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-sm font-semibold">{name}</span>
+          <span className="block text-sm font-semibold wrap-anywhere">{name}</span>
           <span className="tabular-nums mt-0.5 block truncate text-xs text-[var(--ink-muted)]">
             {meta}
           </span>

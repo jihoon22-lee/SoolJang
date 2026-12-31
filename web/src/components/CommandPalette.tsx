@@ -161,7 +161,7 @@ export function CommandPalette({
                   className="h-11 w-11"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-[var(--ink)]">{item.name}</p>
+                  <p className="text-sm font-medium wrap-anywhere text-[var(--ink)]">{item.name}</p>
                   <p className="tabular-nums truncate text-xs text-[var(--ink-muted)]">
                     {[
                       formatCategoryPath(item.category_path?.slice(-1)),

@@ -64,9 +64,9 @@ function ProductTable({
             <th className={`${CELL} py-3`}>제품명</th>
             <th className={`${CELL} ${WIDE}`}>주종</th>
             <th className={`${NUMBER} ${WIDE}`}>도수</th>
-            <th className={NUMBER}>보유</th>
+            <th className={`${NUMBER} ${WIDE}`}>보유</th>
             <th className={`${NUMBER} ${WIDE}`}>실평단가</th>
-            <th className={`${NUMBER} max-lg:hidden`}>100ml당</th>
+            <th className={`${NUMBER} ${WIDE}`}>100ml당</th>
             <th className={NUMBER}>평점</th>
           </tr>
         </thead>
@@ -101,7 +101,7 @@ function ProductTable({
               <td className={`${CELL} wrap-anywhere`}>
                 <Link
                   to={`/cellar/${p.id}`}
-                  className="line-clamp-2 font-medium hover:text-[var(--accent)]"
+                  className="block font-medium hover:text-[var(--accent)]"
                 >
                   {p.name}
                 </Link>
@@ -123,15 +123,22 @@ function ProductTable({
                 {formatCategoryPath(p.category_path)}
               </td>
               <td className={`${NUMBER} ${WIDE}`}>{formatAbv(p.abv)}</td>
-              <td className={NUMBER}>{p.metrics?.in_stock_count ?? 0}병</td>
+              <td className={`${NUMBER} ${WIDE}`}>{p.metrics?.in_stock_count ?? 0}병</td>
               <td className={`${NUMBER} ${WIDE}`}>
                 {formatMoney(p.metrics?.avg_paid_price, { short: true })}
               </td>
-              <td className={`${NUMBER} max-lg:hidden`}>
+              <td className={`${NUMBER} ${WIDE}`}>
                 {formatMoney(p.metrics?.price_per_100ml, { short: true })}
               </td>
-              <td className={`${NUMBER} font-semibold text-[var(--accent)]`}>
-                {formatRating(p.effective_rating)}
+              <td className={NUMBER}>
+                <span className="font-semibold text-[var(--accent)]">
+                  {formatRating(p.effective_rating)}
+                </span>
+                {/* 좁은 화면에서는 보유 칸을 접어 이름이 그 폭을 쓴다. */}
+                <span className="mt-0.5 block text-[var(--ink-muted)] lg:hidden">
+                  <span className="sr-only">보유 </span>
+                  {p.metrics?.in_stock_count ?? 0}병
+                </span>
               </td>
             </tr>
           ))}
@@ -181,7 +188,7 @@ function ProductGridCard({
       <div className="flex-1 space-y-1">
         <Link
           to={`/cellar/${product.id}`}
-          className="font-display line-clamp-2 text-base font-bold wrap-anywhere hover:text-[var(--accent)]"
+          className="font-display block text-base font-bold wrap-anywhere hover:text-[var(--accent)]"
         >
           {product.name}
         </Link>

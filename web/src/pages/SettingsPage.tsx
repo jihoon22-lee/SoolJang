@@ -966,7 +966,7 @@ function MaintenanceTab() {
                         key={item.id}
                         className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface)] px-2.5 py-1.5"
                       >
-                        <span className="truncate font-medium">{item.label}</span>
+                        <span className="min-w-0 font-medium wrap-anywhere">{item.label}</span>
                         <Link
                           to={correctionUrl(activeQualitySection, item)}
                           className="shrink-0 font-semibold text-[var(--accent)] hover:underline"

@@ -56,12 +56,12 @@ export function RowItem({
           {to ? (
             <Link
               to={to}
-              className="line-clamp-2 text-sm font-semibold wrap-anywhere hover:text-[var(--accent)]"
+              className="block text-sm font-semibold wrap-anywhere hover:text-[var(--accent)]"
             >
               {title}
             </Link>
           ) : (
-            <h3 className="line-clamp-2 text-sm font-semibold wrap-anywhere">{title}</h3>
+            <h3 className="text-sm font-semibold wrap-anywhere">{title}</h3>
           )}
           {meta && (
             <div className="mt-0.5 text-xs wrap-anywhere text-[var(--ink-muted)]">{meta}</div>

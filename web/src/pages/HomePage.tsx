@@ -227,7 +227,7 @@ export function HomePage({
                 <div className="flex-1 space-y-1">
                   <Link
                     to={`/cellar/${bottle.product_id}`}
-                    className="font-display line-clamp-2 text-base font-bold wrap-anywhere hover:text-[var(--accent)]"
+                    className="font-display block text-base font-bold wrap-anywhere hover:text-[var(--accent)]"
                   >
                     {bottle.product_name}
                   </Link>
@@ -327,7 +327,7 @@ export function HomePage({
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-sm font-semibold">{t.product_name}</p>
+                    <p className="min-w-0 text-sm font-semibold wrap-anywhere">{t.product_name}</p>
                     <span className="tabular-nums shrink-0 text-xs font-bold text-[var(--accent)]">
                       {formatRating(t.rating)}
                     </span>
