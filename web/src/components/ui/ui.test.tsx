@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -168,5 +168,65 @@ describe("UI primitives, Toast, ModalDrawer, ErrorBoundary", () => {
     expect(screen.getByText("서버 연결 끊김")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("창을 닫은 뒤의 키보드 초점", () => {
+  function Page({ keepOpener = true }: { keepOpener?: boolean }) {
+    const [open, setOpen] = useState(false);
+    const [asking, setAsking] = useState(false);
+    const [done, setDone] = useState(false);
+    return (
+      <main tabIndex={-1}>
+        {!(done && !keepOpener) && (
+          <button type="button" onClick={() => setOpen(true)}>
+            열기
+          </button>
+        )}
+        <Drawer open={open} onOpenChange={setOpen} title="기록">
+          <button type="button" onClick={() => setAsking(true)}>
+            지우기
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDone(true);
+              setOpen(false);
+            }}
+          >
+            마치기
+          </button>
+        </Drawer>
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          title="지울까요?"
+          description="되돌릴 수 없습니다"
+          onConfirm={() => setAsking(false)}
+        />
+      </main>
+    );
+  }
+  function press(name: string) {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  }
+
+  it("연 버튼으로 돌아가고, 창 위에 뜬 확인 창은 창 안의 버튼으로 돌아간다", async () => {
+    render(<Page />);
+    press("열기");
+    press("지우기");
+    fireEvent.click(await screen.findByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "지우기" })).toHaveFocus());
+    press("마치기");
+    await waitFor(() => expect(screen.getByRole("button", { name: "열기" })).toHaveFocus());
+  });
+
+  it("연 버튼이 사라졌으면 본문으로 보낸다", async () => {
+    render(<Page keepOpener={false} />);
+    press("열기");
+    press("마치기");
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
   });
 });

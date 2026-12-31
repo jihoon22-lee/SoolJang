@@ -1,8 +1,29 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { cn } from "@/lib/cn";
 import { Button } from "./primitives";
+
+/**
+ * 닫은 뒤 키보드 초점을 연 자리로 돌려준다. 트리거 없이 여는 Radix Dialog는 스스로 되돌리지 않는다.
+ * 연 버튼이 사라졌으면 본문으로 보내 처음부터 다시 훑지 않게 한다.
+ */
+export function useReturnFocus() {
+  const opener = useRef<Element | null>(null);
+  return {
+    onOpenAutoFocus: () => {
+      opener.current = document.activeElement;
+    },
+    onCloseAutoFocus: (event: Event) => {
+      event.preventDefault();
+      const from = opener.current;
+      if (from instanceof HTMLElement && from !== document.body && from.isConnected)
+        from.focus({ preventScroll: true });
+      else if (document.activeElement === document.body)
+        document.querySelector("main")?.focus({ preventScroll: true });
+    },
+  };
+}
 
 export function Modal({
   open,
@@ -19,11 +40,13 @@ export function Modal({
   children: ReactNode;
   size?: "sm" | "md" | "lg";
 }) {
+  const focus = useReturnFocus();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]" />
         <Dialog.Content
+          {...focus}
           className={cn(
             "fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl focus:outline-none sm:p-6",
             size === "sm" && "max-w-md",
@@ -73,11 +96,15 @@ export function Drawer({
   description?: string;
   children: ReactNode;
 }) {
+  const focus = useReturnFocus();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed right-0 bottom-0 left-0 z-50 max-h-[92vh] overflow-y-auto rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl focus:outline-none md:top-0 md:left-auto md:max-h-screen md:w-full md:max-w-lg md:rounded-none md:border-t-0 md:border-l md:p-6">
+        <Dialog.Content
+          {...focus}
+          className="fixed right-0 bottom-0 left-0 z-50 max-h-[92vh] overflow-y-auto rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl focus:outline-none md:top-0 md:left-auto md:max-h-screen md:w-full md:max-w-lg md:rounded-none md:border-t-0 md:border-l md:p-6"
+        >
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)] md:hidden" />
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>

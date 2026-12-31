@@ -233,7 +233,10 @@ export function AppShell({
       )}
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 pt-5 pb-24 md:ml-60 md:px-8 md:pt-7 md:pb-10">
+      <main
+        tabIndex={-1}
+        className="mx-auto max-w-6xl px-4 pt-5 pb-24 focus:outline-none md:ml-60 md:px-8 md:pt-7 md:pb-10"
+      >
         {children ?? <Outlet />}
       </main>
 
