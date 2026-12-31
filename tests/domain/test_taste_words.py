@@ -42,6 +42,7 @@ def test_each_taste_keeps_its_own_strength_and_the_sentence_it_came_from() -> No
         ("매우 가벼운 술", {"바디": "low"}),
         ("약간 묵직하다", {"바디": "mid"}),
         ("배 향과 사과", {"사과·배": "mid"}),
+        ("꿀을 넣은 듯 달콤하다", {"꿀": "mid", "단맛": "mid"}),
     ],
 )
 def test_strength_follows_the_words_around_the_taste(text: str, expected: dict[str, str]) -> None:

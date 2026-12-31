@@ -19,6 +19,7 @@ from sooljang.api.schemas.stats import (
     RankingsOut,
     RebuyCandidateOut,
     StatsSummaryOut,
+    StoryOut,
     TimeSeriesPointOut,
 )
 from sooljang.application.stats import (
@@ -39,6 +40,7 @@ from sooljang.application.stats import (
     get_summary,
     get_timeseries,
 )
+from sooljang.application.story import get_story
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
@@ -148,6 +150,13 @@ async def timeseries(
 async def flavor_profile(session: SessionDep, user_id: UserDep) -> FlavorProfileOut:
     data = await get_flavor_profile(session, user_id=user_id)
     return FlavorProfileOut(**data)
+
+
+@router.get(
+    "/story", response_model=StoryOut, summary="기록에서 고른 취향·돈값·지금 마실 술과 그 근거"
+)
+async def story(session: SessionDep, user_id: UserDep) -> StoryOut:
+    return StoryOut.model_validate(await get_story(session, user_id=user_id))
 
 
 @router.get("/insights", response_model=PeriodInsightsOut, summary="기간별 인사이트 대시보드")

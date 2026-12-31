@@ -5,9 +5,11 @@ from __future__ import annotations
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+from sooljang.domain.metrics import quantize_money, quantize_rating, quantize_ratio
 
 
 class RankingEntryOut(BaseModel):
@@ -142,3 +144,106 @@ class RebuyCandidateOut(BaseModel):
     price_per_100ml: Decimal | None = None
     value_for_money: Decimal | None = None
     consumed_count: int = 0
+
+
+def _decimal(value: Any) -> Decimal:
+    return value if isinstance(value, Decimal) else Decimal(repr(value))
+
+
+StoryPoints = Annotated[Decimal, BeforeValidator(lambda v: quantize_rating(_decimal(v)))]
+StoryMoney = Annotated[Decimal, BeforeValidator(lambda v: quantize_money(_decimal(v)))]
+StoryShare = Annotated[Decimal, BeforeValidator(lambda v: quantize_ratio(_decimal(v)))]
+
+
+class StoryPart(BaseModel):
+    """`domain/story` 의 값을 그대로 옮긴다."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StoryDrinkOut(StoryPart):
+    id: uuid.UUID
+    name: str
+    path: list[str]
+    cover_id: uuid.UUID | None
+    rating: StoryPoints | None
+
+
+class StoryPickOut(StoryPart):
+    drink: StoryDrinkOut
+    reason: str = Field(description="고른 까닭 또는 내가 적은 문장")
+    bottle_id: uuid.UUID | None
+
+
+class StoryPicksOut(StoryPart):
+    total: int = Field(description="다 보내지 못해도 전체 수")
+    items: list[StoryPickOut]
+
+
+class StoryTypeOut(StoryPart):
+    name: str
+    path: list[str]
+    category_id: uuid.UUID | None
+    count: int
+    mean: StoryPoints
+    scores: list[int] = Field(description="0점부터 10점까지 준 술의 수")
+    stance: Literal["high", "low", "even"]
+    words: list[str]
+    favorites: list[StoryDrinkOut]
+
+
+class StoryWordOut(StoryPart):
+    word: str
+    count: int
+    gap: StoryPoints = Field(description="같은 종류의 다른 술과의 평균 차이")
+    picks: list[StoryPickOut]
+
+
+class StoryPriceStepOut(StoryPart):
+    low: StoryMoney | None = Field(description="100ml 값이 이보다 비싸다. 끝이 열려 있으면 null")
+    high: StoryMoney | None = Field(description="100ml 값이 이 값까지다. 끝이 열려 있으면 null")
+    count: int
+    mean: StoryPoints
+
+
+class StoryPriceOut(StoryPart):
+    name: str
+    path: list[str]
+    category_id: uuid.UUID | None
+    verdict: Literal["rises", "flat", "by_type"]
+    sentence: str
+    steps: list[StoryPriceStepOut]
+
+
+class StoryNowOut(StoryPart):
+    key: Literal["soon", "open", "unrated", "stocked", "beer"]
+    title: str
+    note: str | None
+    picks: StoryPicksOut
+
+
+class StorySpendingOut(StoryPart):
+    name: str
+    path: list[str]
+    category_id: uuid.UUID | None
+    paid: StoryMoney
+    left: StoryMoney = Field(description="그중 아직 가진 병의 산 값")
+    left_share: StoryShare
+
+
+class StoryOut(StoryPart):
+    rated_count: int
+    liked_count: int = Field(description="8점 이상을 준 술의 수")
+    mean: StoryPoints | None
+    taste: list[str] = Field(description="이어서 읽는 문장. 말할 근거가 모자라면 비어 있다")
+    types: list[StoryTypeOut]
+    words: list[StoryWordOut]
+    prices: list[StoryPriceOut]
+    compared_count: int = Field(description="비슷한 값의 술과 견줄 수 있었던 술의 수")
+    worth: StoryPicksOut
+    unworth: StoryPicksOut
+    rebuy: StoryPicksOut
+    same_money: list[str]
+    now: list[StoryNowOut]
+    spending: list[StorySpendingOut]
+    spending_note: str | None

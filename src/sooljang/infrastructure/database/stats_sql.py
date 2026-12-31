@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import Numeric, Select, and_, cast, desc, func, literal, select, union_all
 from sqlalchemy.sql.selectable import CTE, CompoundSelect, Subquery
 
+from sooljang.domain.metrics import ML_PER_UNIT
 from sooljang.infrastructure.database.metrics_sql import (
     product_bottle_tally_query,
     product_price_metrics_query,
@@ -99,6 +100,21 @@ def totals_query(
         ],
         vendors.label("vendor_count"),
     )
+
+
+def paid_prices_query(user_id: uuid.UUID) -> Select[Any]:
+    """돈을 치른 구매만으로 낸 제품의 100ml 값과 한 병 값. 선물(0원)과 미기록은 섞지 않는다."""
+    paid = (
+        purchase_stats_rows_query(user_id, include_rating=False)
+        .where(Purchase.unit_paid_price > 0)
+        .subquery("paid")
+    )
+    amount = func.sum(paid.c.paid_amount)
+    return select(
+        paid.c.product_id,
+        (amount * ML_PER_UNIT / func.sum(paid.c.paid_volume)).label("per_100ml"),
+        (amount / func.sum(paid.c.quantity)).label("per_bottle"),
+    ).group_by(paid.c.product_id)
 
 
 def _ranking_inputs(user_id: uuid.UUID) -> Select[Any]:

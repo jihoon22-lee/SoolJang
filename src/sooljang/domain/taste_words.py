@@ -204,7 +204,7 @@ _NONE = re.compile(
 )
 _ALMOST = re.compile(r"별로|크게|그다지|거의|그렇게|생각보다")
 # 재료나 기대를 적은 말은 맛본 것이 아니다.
-_NOT_TASTED = re.compile(r"[^.,]{0,7}(?:들어가|첨가|로 만|넣|함유|기대)")
+_NOT_TASTED = re.compile(r"[^.,]{0,7}(?:들어가|첨가|로 만|넣(?!은 (?:듯|것 같))|함유|기대)")
 
 _RANK: dict[Level, int] = {"high": 3, "low": 2, "mid": 1}
 _BEFORE, _AFTER = 16, 18

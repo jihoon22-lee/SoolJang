@@ -129,7 +129,9 @@ def spending_by_category(shelf: Shelf) -> tuple[tuple[Spending, ...], str | None
     rows = []
     for root, drinks in group_by(shelf.drinks, root_of).items():
         paid = sum((d.paid_total for d in drinks), Decimal(0))
-        left = sum((d.left_value for d in drinks), Decimal(0))
+        # 재고 원가는 값을 적은 구매의 평균으로 어림한다. 값을 적지 않은 병이 섞여 있어도
+        # 쓴 돈보다 많이 남았다고 하지 않는다.
+        left = sum((min(d.left_value, d.paid_total) for d in drinks), Decimal(0))
         if paid > 0:
             name = root[0] if root else UNCATEGORIZED
             rows.append(Spending(name, root, shelf.categories.get(root), paid, left))
