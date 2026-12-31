@@ -71,6 +71,7 @@ from sooljang.domain.flavor_taxonomy import (
     opened_shelf_life_advice,
 )
 from sooljang.domain.metrics import quantize_rating
+from sooljang.domain.taste_words import tag_patterns
 from sooljang.infrastructure.database.models import (
     Bottle,
     BottleStatus,
@@ -605,6 +606,7 @@ async def _enrich_tastings(
 async def get_tasting_taxonomy() -> TaxonomyOut:
     return TaxonomyOut(
         flavors={k: list(v) for k, v in FLAVOR_TAXONOMY.items()},
+        tag_patterns=tag_patterns(),
         sensory_axes=[
             {"key": key, "label": label, "low": low, "high": high}
             for key, label in SENSORY_AXES

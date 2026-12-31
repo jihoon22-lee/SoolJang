@@ -1,5 +1,7 @@
 """적은 글에서 맛 표현을 찾는 규칙."""
 
+import re
+
 import pytest
 
 from sooljang.domain.flavor_taxonomy import FLAVOR_TAXONOMY
@@ -8,7 +10,7 @@ from sooljang.domain.taste_words import (
     TasteHit,
     find_taste_words,
     merge_tastes,
-    tag_words,
+    tag_patterns,
     taste_labels,
     tastes_of_axes,
     tastes_of_tags,
@@ -76,11 +78,25 @@ def test_a_long_note_quotes_only_around_the_word() -> None:
     assert len(quote) <= 62
 
 
-def test_every_flavor_tag_can_be_suggested_and_counted() -> None:
+def _suggested(text: str) -> set[str]:
+    """화면과 같은 방법으로 찾은 태그."""
+    return {
+        tag
+        for tag, pattern in tag_patterns().items()
+        if any(match.group(1) for match in re.finditer(pattern, f" {text}"))
+    }
+
+
+def test_every_flavor_tag_can_be_suggested_from_its_words() -> None:
     tags = {tag for group in FLAVOR_TAXONOMY.values() for tag in group}
-    assert {tag for term in TASTE_TERMS for tag in term.tags} == tags
-    assert tag_words().keys() == tags and all(tag_words().values())
-    assert "자몽" in tag_words()["시트러스"] and "바나나" in tag_words()["바나나/정향"]
+    assert {tag for term in TASTE_TERMS for tag in term.tags} == tags == tag_patterns().keys()
+    for term in TASTE_TERMS:
+        for word in term.words:
+            assert set(term.tags) <= _suggested(word), word
+    # 정규식으로 읽힐 글자가 낱말에 섞이면 화면과 서버가 다르게 읽을 수 있다.
+    assert not any(re.search(r"[^\w ]", word) for t in TASTE_TERMS for word in t.words + t.but)
+    assert _suggested("오크통에서 꿀꺽") == set()
+    assert "시트러스" in _suggested("자몽 껍질") and "청사과/배" in _suggested("배향이 난다")
 
 
 def test_chosen_tags_count_under_the_same_names_as_written_words() -> None:
@@ -91,7 +107,7 @@ def test_chosen_tags_count_under_the_same_names_as_written_words() -> None:
         "감귤": TasteHit("mid"),
     }
     # 숙성통을 가리키는 말은 태그로 제안하지만 맛으로 세지 않는다.
-    assert _levels("셰리 캐스크") == {} and "셰리" in tag_words()["셰리/건포도"]
+    assert _levels("셰리 캐스크") == {} and "셰리/건포도" in _suggested("셰리 캐스크")
 
 
 def test_sensory_scores_become_strengths_except_the_middle() -> None:

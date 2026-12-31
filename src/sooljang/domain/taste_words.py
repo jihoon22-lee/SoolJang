@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from typing import Any, Literal
@@ -219,16 +219,16 @@ class TasteHit:
     quote: str = ""
 
 
+def _pattern(terms: Sequence[TasteTerm]) -> str:
+    """첫 묶음이 잡히면 맛을 가리키는 말이다. 맛이 아닌 말을 먼저 대 보아 그 안에서 찾지 않는다."""
+    but = "|".join(word for term in terms for word in term.but) or "(?!)"
+    words = "|".join(word for term in terms for word in term.words)
+    return f"(?:{but})|({words})"
+
+
 @cache
 def _patterns() -> tuple[tuple[TasteTerm, re.Pattern[str]], ...]:
-    found = []
-    for term in TASTE_TERMS:
-        if term.name:
-            # 맛이 아닌 말을 먼저 대 보아 그 안의 낱말을 세지 않는다.
-            but = "|".join(re.escape(word) for word in term.but) or "(?!)"
-            words = "|".join(re.escape(word) for word in term.words)
-            found.append((term, re.compile(f"(?:{but})|({words})")))
-    return tuple(found)
+    return tuple((term, re.compile(_pattern([term]))) for term in TASTE_TERMS if term.name)
 
 
 def _clause(text: str, start: int, end: int) -> tuple[str, str]:
@@ -354,12 +354,10 @@ def taste_labels(tastes: Mapping[str, TasteHit]) -> dict[str, str]:
 
 
 @cache
-def tag_words() -> dict[str, tuple[str, ...]]:
-    """향미 태그마다 글에서 찾을 낱말. 화면이 적은 말에 맞는 태그를 제안할 때 쓴다."""
-    words: dict[str, tuple[str, ...]] = {
-        tag: () for tags in FLAVOR_TAXONOMY.values() for tag in tags
-    }
+def tag_patterns() -> dict[str, str]:
+    """향미 태그마다 글에서 찾을 말의 정규식. 화면이 적은 말에 맞는 태그를 제안할 때 쓴다."""
+    terms: dict[str, list[TasteTerm]] = {}
     for term in TASTE_TERMS:
         for tag in term.tags:
-            words[tag] += term.words
-    return words
+            terms.setdefault(tag, []).append(term)
+    return {tag: _pattern(terms[tag]) for tags in FLAVOR_TAXONOMY.values() for tag in tags}

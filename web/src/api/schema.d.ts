@@ -1118,7 +1118,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 랭킹 5종 */
+        /** 랭킹 4종 */
         get: operations["list_rankings_api_v1_stats_rankings_get"];
         put?: never;
         post?: never;
@@ -1196,15 +1196,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/stats/flavors": {
+    "/api/v1/stats/story": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** 내 취향 향미·감각 프로필 */
-        get: operations["flavor_profile_api_v1_stats_flavors_get"];
+        /** 기록에서 고른 취향·돈값·지금 마실 술과 그 근거 */
+        get: operations["story_api_v1_stats_story_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1222,23 +1222,6 @@ export interface paths {
         };
         /** 기간별 인사이트 대시보드 */
         get: operations["period_insights_api_v1_stats_insights_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/stats/rebuy-candidates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 재구매 추천 후보 (평점 8점 이상 · 재고 0 · 다 마신 이력 있음) */
-        get: operations["rebuy_candidates_api_v1_stats_rebuy_candidates_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2403,24 +2386,6 @@ export interface components {
             /** Finished On */
             finished_on?: string | null;
         };
-        /** FlavorProfileOut */
-        FlavorProfileOut: {
-            /** Top Flavors */
-            top_flavors: components["schemas"]["FlavorStatOut"][];
-            /** Sensory Averages */
-            sensory_averages: components["schemas"]["SensoryAverageOut"][];
-            /** Total Tastings */
-            total_tastings: number;
-        };
-        /** FlavorStatOut */
-        FlavorStatOut: {
-            /** Tag */
-            tag: string;
-            /** Count */
-            count: number;
-            /** Avg Rating */
-            avg_rating?: string | null;
-        };
         /** FlavorSuggestOut */
         FlavorSuggestOut: {
             provider: components["schemas"]["ProviderKind"];
@@ -2892,6 +2857,11 @@ export interface components {
             poured_ml_total: number;
             /** Avg Tasting Rating */
             avg_tasting_rating: string | null;
+            /**
+             * Rated Tastings Count
+             * @description 평균에 넣은, 평점을 적은 시음 수
+             */
+            rated_tastings_count: number;
             /** Monthly Series */
             monthly_series: components["schemas"]["TimeSeriesPointOut"][];
             /**
@@ -2904,6 +2874,11 @@ export interface components {
              * @description 전체 구매 중 실구매가 미기록 건수
              */
             missing_price_purchases_count: number;
+            /**
+             * Undated Purchases Count
+             * @description 전체 구매 중 구매일 미기록 건수
+             */
+            undated_purchases_count: number;
         };
         /** PivotCellOut */
         PivotCellOut: {
@@ -3671,33 +3646,11 @@ export interface components {
             by_total_spend: components["schemas"]["RankingEntryOut"][];
             /** By Price Per 100Ml */
             by_price_per_100ml: components["schemas"]["RankingEntryOut"][];
-            /** By Personal Rating */
+            /**
+             * By Personal Rating
+             * @description 마지막 순위와 점수가 같은 술은 limit 을 넘어도 함께 보낸다
+             */
             by_personal_rating: components["schemas"]["RankingEntryOut"][];
-            /** By Value For Money */
-            by_value_for_money?: components["schemas"]["RankingEntryOut"][];
-        };
-        /** RebuyCandidateOut */
-        RebuyCandidateOut: {
-            /**
-             * Product Id
-             * Format: uuid
-             */
-            product_id: string;
-            /** Product Name */
-            product_name: string;
-            /** Effective Rating */
-            effective_rating: string;
-            /** Avg Paid Price */
-            avg_paid_price?: string | null;
-            /** Price Per 100Ml */
-            price_per_100ml?: string | null;
-            /** Value For Money */
-            value_for_money?: string | null;
-            /**
-             * Consumed Count
-             * @default 0
-             */
-            consumed_count: number;
         };
         /** RecommendationFeedbackOut */
         RecommendationFeedbackOut: {
@@ -3762,20 +3715,6 @@ export interface components {
             definition?: {
                 [key: string]: unknown;
             } | null;
-        };
-        /** SensoryAverageOut */
-        SensoryAverageOut: {
-            /** Axis */
-            axis: string;
-            /** Label */
-            label: string;
-            /** Average */
-            average?: string | null;
-            /**
-             * Sample Count
-             * @default 0
-             */
-            sample_count: number;
         };
         /** SetRemainingRequest */
         SetRemainingRequest: {
@@ -4043,6 +3982,189 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** StoryDrinkOut */
+        StoryDrinkOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string[];
+            /** Cover Id */
+            cover_id: string | null;
+            /** Rating */
+            rating: string | null;
+        };
+        /** StoryNowOut */
+        StoryNowOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "soon" | "open" | "unrated" | "stocked" | "beer";
+            /** Title */
+            title: string;
+            /** Note */
+            note: string | null;
+            picks: components["schemas"]["StoryPicksOut"];
+        };
+        /** StoryOut */
+        StoryOut: {
+            /** Rated Count */
+            rated_count: number;
+            /**
+             * Liked Count
+             * @description 8점 이상을 준 술의 수
+             */
+            liked_count: number;
+            /** Mean */
+            mean: string | null;
+            /**
+             * Taste
+             * @description 이어서 읽는 문장. 말할 근거가 모자라면 비어 있다
+             */
+            taste: string[];
+            /** Types */
+            types: components["schemas"]["StoryTypeOut"][];
+            /** Words */
+            words: components["schemas"]["StoryWordOut"][];
+            /** Prices */
+            prices: components["schemas"]["StoryPriceOut"][];
+            /**
+             * Compared Count
+             * @description 비슷한 값의 술과 견줄 수 있었던 술의 수
+             */
+            compared_count: number;
+            worth: components["schemas"]["StoryPicksOut"];
+            unworth: components["schemas"]["StoryPicksOut"];
+            rebuy: components["schemas"]["StoryPicksOut"];
+            /** Same Money */
+            same_money: string[];
+            /** Now */
+            now: components["schemas"]["StoryNowOut"][];
+            /** Spending */
+            spending: components["schemas"]["StorySpendingOut"][];
+            /** Spending Note */
+            spending_note: string | null;
+        };
+        /** StoryPickOut */
+        StoryPickOut: {
+            drink: components["schemas"]["StoryDrinkOut"];
+            /**
+             * Reason
+             * @description 고른 까닭 또는 내가 적은 문장
+             */
+            reason: string;
+            /** Bottle Id */
+            bottle_id: string | null;
+        };
+        /** StoryPicksOut */
+        StoryPicksOut: {
+            /**
+             * Total
+             * @description 다 보내지 못해도 전체 수
+             */
+            total: number;
+            /** Items */
+            items: components["schemas"]["StoryPickOut"][];
+        };
+        /** StoryPriceOut */
+        StoryPriceOut: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string[];
+            /** Category Id */
+            category_id: string | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "rises" | "flat" | "by_type";
+            /** Sentence */
+            sentence: string;
+            /** Steps */
+            steps: components["schemas"]["StoryPriceStepOut"][];
+        };
+        /** StoryPriceStepOut */
+        StoryPriceStepOut: {
+            /**
+             * Low
+             * @description 100ml 값이 이보다 비싸다. 끝이 열려 있으면 null
+             */
+            low: string | null;
+            /**
+             * High
+             * @description 100ml 값이 이 값까지다. 끝이 열려 있으면 null
+             */
+            high: string | null;
+            /** Count */
+            count: number;
+            /** Mean */
+            mean: string;
+        };
+        /** StorySpendingOut */
+        StorySpendingOut: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string[];
+            /** Category Id */
+            category_id: string | null;
+            /** Paid */
+            paid: string;
+            /**
+             * Left
+             * @description 그중 아직 가진 병의 산 값
+             */
+            left: string;
+            /** Left Share */
+            left_share: string;
+        };
+        /** StoryTypeOut */
+        StoryTypeOut: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string[];
+            /** Category Id */
+            category_id: string | null;
+            /** Count */
+            count: number;
+            /** Mean */
+            mean: string;
+            /**
+             * Scores
+             * @description 0점부터 10점까지 준 술의 수
+             */
+            scores: number[];
+            /**
+             * Stance
+             * @enum {string}
+             */
+            stance: "high" | "low" | "even";
+            /** Words */
+            words: string[];
+            /** Favorites */
+            favorites: components["schemas"]["StoryDrinkOut"][];
+        };
+        /** StoryWordOut */
+        StoryWordOut: {
+            /** Word */
+            word: string;
+            /** Count */
+            count: number;
+            /**
+             * Gap
+             * @description 같은 종류의 다른 술과의 평균 차이
+             */
+            gap: string;
+            /** Picks */
+            picks: components["schemas"]["StoryPickOut"][];
+        };
         /** TagBrief */
         TagBrief: {
             /**
@@ -4277,6 +4399,13 @@ export interface components {
             /** Flavors */
             flavors: {
                 [key: string]: string[];
+            };
+            /**
+             * Tag Patterns
+             * @description 태그마다 글에서 찾을 말의 정규식. 첫 묶음이 잡히면 그 태그에 맞는 말이다
+             */
+            tag_patterns: {
+                [key: string]: string;
             };
             /** Sensory Axes */
             sensory_axes: {
@@ -11510,7 +11639,7 @@ export interface operations {
             };
         };
     };
-    flavor_profile_api_v1_stats_flavors_get: {
+    story_api_v1_stats_story_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -11525,7 +11654,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FlavorProfileOut"];
+                    "application/json": components["schemas"]["StoryOut"];
                 };
             };
             /** @description 잘못된 요청 */
@@ -11612,91 +11741,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PeriodInsightsOut"];
-                };
-            };
-            /** @description 잘못된 요청 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 인증이 필요함 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description CSRF 토큰 불일치 등 권한 문제 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 대상을 찾을 수 없음 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 현재 상태와 충돌 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 요청 값 검증 실패 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 요청이 너무 많음 */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-        };
-    };
-    rebuy_candidates_api_v1_stats_rebuy_candidates_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RebuyCandidateOut"][];
                 };
             };
             /** @description 잘못된 요청 */

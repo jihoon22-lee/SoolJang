@@ -201,4 +201,7 @@ class TastingSummaryOut(BaseModel):
 
 class TaxonomyOut(BaseModel):
     flavors: dict[str, list[str]]
+    tag_patterns: dict[str, str] = Field(
+        description="태그마다 글에서 찾을 말의 정규식. 첫 묶음이 잡히면 그 태그에 맞는 말이다"
+    )
     sensory_axes: list[dict[str, str]]
