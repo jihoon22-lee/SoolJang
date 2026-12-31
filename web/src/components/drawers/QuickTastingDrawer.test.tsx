@@ -134,7 +134,11 @@ beforeEach(() => {
     async (id) => PRODUCTS.find((p) => p.id === id) ?? ({ ...gone, id } as ProductItem),
   );
   vi.spyOn(api, "listTastings").mockResolvedValue({ items: [], next_cursor: null });
-  vi.spyOn(api, "tastingTaxonomy").mockResolvedValue({ flavors: {}, sensory_axes: [] });
+  vi.spyOn(api, "tastingTaxonomy").mockResolvedValue({
+    flavors: {},
+    tag_patterns: {},
+    sensory_axes: [],
+  });
   vi.spyOn(api, "createProduct").mockResolvedValue({ ...gone, id: "p-new" });
   vi.spyOn(api, "createTasting").mockResolvedValue({ id: "t1" } as TastingItem);
   vi.spyOn(api, "finishBottle").mockResolvedValue({ id: "b1", status: "finished" } as never);
@@ -480,6 +484,43 @@ describe("곁들여 남기는 것", () => {
     });
     show({ bottleId: "b1", productId: "p1" });
     expect(await screen.findByText("내 총평 · 7 / 10 · 총평 메모")).toBeInTheDocument();
+  });
+
+  it("메모에 적은 말에 맞는 태그를 보여 주기만 하고, 누른 것만 붙여 저장한다", async () => {
+    const tags = ["바닐라", "꿀", "피트"];
+    vi.mocked(api.tastingTaxonomy).mockResolvedValue({
+      flavors: { whisky: tags, beer: ["홉"] },
+      tag_patterns: Object.fromEntries([...tags, "홉"].map((tag) => [tag, `(?:(?!))|(${tag})`])),
+      sensory_axes: [],
+    });
+    show({ bottleId: "b1" });
+    await screen.findByText("병에 420ml 남습니다.");
+    expect(api.tastingTaxonomy).not.toHaveBeenCalled();
+    enter("시음 메모", "꿀 뒤에 바닐라. 홉은 아니다");
+    const found = await screen.findByRole("group", { name: "메모에 맞는 태그" });
+    const chips = within(found).getAllByRole("button");
+    expect(chips.map((chip) => chip.textContent)).toEqual(["#꿀", "#바닐라"]);
+    for (const chip of chips) expect(chip).toHaveAttribute("aria-pressed", "false");
+
+    for (const chip of chips) fireEvent.click(chip);
+    fireEvent.click(within(found).getByRole("button", { name: "#꿀" }));
+    expect(screen.getByRole("button", { name: /^향·맛·여운 자세히1개 적음/ })).toBeInTheDocument();
+    // 말을 지워도 이미 붙인 태그는 남는다.
+    enter("시음 메모", "좋았다");
+    expect(screen.queryByRole("group", { name: "메모에 맞는 태그" })).toBeNull();
+    click("기록 저장");
+    await waitFor(() => expect(sent()).toMatchObject({ note: "좋았다", flavor_tags: ["바닐라"] }));
+  });
+
+  it("맛을 고를 목록을 읽지 못해도 메모는 그대로 저장한다", async () => {
+    vi.mocked(api.tastingTaxonomy).mockRejectedValue(new ApiError({ status: 422 }));
+    show({ bottleId: "b1" });
+    await screen.findByText("병에 420ml 남습니다.");
+    enter("시음 메모", "꿀 향");
+    await waitFor(() => expect(api.tastingTaxonomy).toHaveBeenCalled());
+    expect(screen.queryByRole("group", { name: "메모에 맞는 태그" })).toBeNull();
+    click("기록 저장");
+    await waitFor(() => expect(sent()).toMatchObject({ note: "꿀 향", flavor_tags: [] }));
   });
 
   it("사진을 여러 장 붙이고, 실패한 장만 하나씩 다시 보낸다", async () => {

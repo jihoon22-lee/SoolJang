@@ -13,6 +13,7 @@ import {
   pourOf,
   recentValues,
   spokenDate,
+  tagsInText,
   tastingBody,
   upgradeEdit,
   upgradeTasting,
@@ -318,5 +319,31 @@ describe("날짜와 최근 값", () => {
       "호텔",
       "역 앞",
     ]);
+  });
+});
+
+describe("메모에 맞는 태그", () => {
+  const patterns = {
+    꿀: "(?:꿀꺽)|(꿀|조청)",
+    바닐라: "(?:(?!))|(바닐라)",
+    "청사과/배": "(?:(?!))|(사과| 배향)",
+  };
+  const find = (text: string) => tagsInText(text, ["바닐라", "꿀", "청사과/배"], patterns);
+
+  it("고를 수 있는 태그 가운데 적은 말에 맞는 것을 나온 차례로 고른다", () => {
+    expect(find("조청 뒤에 바닐라, 다시 꿀")).toEqual(["꿀", "바닐라"]);
+    expect(tagsInText("바닐라와 꿀", ["꿀", "셰리"], patterns)).toEqual(["꿀"]);
+    expect(find("")).toEqual([]);
+  });
+
+  it("맛이 아닌 말 안에서는 찾지 않는다", () => {
+    expect(find("꿀꺽 넘어간다")).toEqual([]);
+    expect(find("꿀꺽 넘어가는 꿀물")).toEqual(["꿀"]);
+  });
+
+  it("띄어 쓴 말은 글머리와 줄머리에서도 찾는다", () => {
+    expect(find("배향이 난다")).toEqual(["청사과/배"]);
+    expect(find("부드럽다\n배향이 난다")).toEqual(["청사과/배"]);
+    expect(find("선배향초")).toEqual([]);
   });
 });

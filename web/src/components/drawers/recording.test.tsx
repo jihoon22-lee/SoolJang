@@ -117,7 +117,11 @@ beforeEach(() => {
   vi.spyOn(api, "listCategories").mockResolvedValue({ items: [], max_depth: 0, depth_limit: 8 });
   vi.spyOn(api, "listVendors").mockResolvedValue([]);
   vi.spyOn(api, "listDrinkableBottles").mockResolvedValue([bottle]);
-  vi.spyOn(api, "tastingTaxonomy").mockResolvedValue({ flavors: {}, sensory_axes: [] });
+  vi.spyOn(api, "tastingTaxonomy").mockResolvedValue({
+    flavors: {},
+    tag_patterns: {},
+    sensory_axes: [],
+  });
   vi.spyOn(api, "listProducts").mockResolvedValue({ items: [product], next_cursor: null });
   vi.spyOn(api, "getProduct").mockResolvedValue(product);
   vi.spyOn(api, "purchaseBasis").mockResolvedValue([]);

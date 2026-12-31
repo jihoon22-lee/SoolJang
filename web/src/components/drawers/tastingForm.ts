@@ -345,3 +345,22 @@ export function recentValues(rows: TastingItem[], field: "place" | "companions")
   const values = rows.map((row) => row[field]?.trim() ?? "").filter(Boolean);
   return [...new Set(values)].slice(0, RECENT);
 }
+
+/** 적은 글에 맞는 향미 태그를 말이 나온 차례로 고른다. 무늬의 첫 묶음이 잡힌 말만 맛을 가리킨다. */
+export function tagsInText(
+  text: string,
+  tags: string[],
+  patterns: Record<string, string>,
+): string[] {
+  // " 배향"처럼 앞을 띄운 말을 글머리와 줄머리에서도 찾는다.
+  const spaced = ` ${text}`.replace(/\s/g, " ");
+  return tags
+    .flatMap((tag) => {
+      const pattern = patterns[tag];
+      if (!pattern) return [];
+      const hit = [...spaced.matchAll(new RegExp(pattern, "g"))].find((match) => match[1]);
+      return hit ? [{ tag, at: hit.index }] : [];
+    })
+    .sort((a, b) => a.at - b.at)
+    .map(({ tag }) => tag);
+}

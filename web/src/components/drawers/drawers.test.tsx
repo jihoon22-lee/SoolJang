@@ -82,6 +82,7 @@ describe("v2 Drawers", () => {
     } as never);
     vi.mocked(api.tastingTaxonomy).mockResolvedValue({
       flavors: { whisky: ["바닐라", "꿀", "셰리"] },
+      tag_patterns: {},
       sensory_axes: [{ key: "body", label: "바디감", low: "가벼움", high: "묵직함" }],
     });
     vi.mocked(api.aiSuggestFlavors).mockResolvedValue({
@@ -674,7 +675,11 @@ describe("v2 Drawers", () => {
   it("handles drawer validation and error branches cleanly", async () => {
     vi.mocked(api.listDrinkableBottles).mockResolvedValue([]);
     vi.mocked(api.listProducts).mockResolvedValue({ items: [], next_cursor: null });
-    vi.mocked(api.tastingTaxonomy).mockResolvedValue({ flavors: {}, sensory_axes: [] });
+    vi.mocked(api.tastingTaxonomy).mockResolvedValue({
+      flavors: {},
+      tag_patterns: {},
+      sensory_axes: [],
+    });
 
     const u1 = wrap(<QuickTastingDrawer open onOpenChange={vi.fn()} />);
     expect(await screen.findByText(/보유한 병이 없습니다/)).toBeInTheDocument();

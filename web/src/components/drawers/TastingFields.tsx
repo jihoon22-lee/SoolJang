@@ -30,6 +30,7 @@ import {
   recentValues,
   spokenDate,
   type TastingValues,
+  tagsInText,
 } from "./tastingForm";
 
 const MAX_TAGS = 20;
@@ -63,6 +64,25 @@ interface FieldsProps {
 }
 
 type Panel = "date" | "place" | "companions";
+
+function useTaxonomy(enabled: boolean) {
+  return useQuery({
+    queryKey: ["tastings", "taxonomy"],
+    queryFn: () => api.tastingTaxonomy(),
+    staleTime: 3600000,
+    enabled,
+  }).data;
+}
+
+function useAddTags({ values, update }: Pick<FieldsProps, "values" | "update">) {
+  const toast = useToast();
+  return (names: string[]) => {
+    const next = [...new Set([...values.flavorTags, ...names])];
+    if (next.length > MAX_TAGS)
+      return toast.error(`향미 태그는 최대 ${MAX_TAGS}개까지 선택할 수 있습니다.`);
+    update({ flavorTags: next });
+  };
+}
 
 /** 눌러서 편 칸이 저장 줄 아래에 숨지 않게 한다. 처음부터 펴진 칸은 창을 움직이지 않는다. */
 function useRevealed(shown: string) {
@@ -124,6 +144,7 @@ export function TastingFields({
           onChange={(e) => update({ note: e.target.value })}
           placeholder="오늘의 한 잔을 한 줄로 남겨 보세요"
         />
+        <NoteTags values={values} update={update} categoryPath={categoryPath} />
       </div>
 
       <div className="space-y-2">
@@ -234,6 +255,48 @@ export function TastingFields({
       />
     </>
   );
+}
+
+/** 메모에 적은 말에 맞는 향미 태그. 저절로 붙이지 않고 눌러서 고르게 한다. */
+function NoteTags({
+  values,
+  update,
+  categoryPath,
+}: Pick<FieldsProps, "values" | "update" | "categoryPath">) {
+  const taxonomy = useTaxonomy(values.note.trim() !== "");
+  const known = taxonomy?.flavors[categoryAccentOf(categoryPath)] ?? [];
+  const found = tagsInText(values.note, known, taxonomy?.tag_patterns ?? {}).slice(0, 6);
+  if (found.length === 0) return null;
+  return (
+    <fieldset className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
+      <legend className="float-left mr-1 text-xs text-[var(--ink-muted)]">메모에 맞는 태그</legend>
+      <TagChips tags={found} values={values} update={update} />
+    </fieldset>
+  );
+}
+
+function TagChips({
+  tags,
+  values,
+  update,
+}: Pick<FieldsProps, "values" | "update"> & { tags: string[] }) {
+  const addTags = useAddTags({ values, update });
+  return tags.map((tag) => {
+    const pressed = values.flavorTags.includes(tag);
+    return (
+      <Chip
+        key={tag}
+        pressed={pressed}
+        onClick={() =>
+          pressed
+            ? update({ flavorTags: values.flavorTags.filter((chosen) => chosen !== tag) })
+            : addTags([tag])
+        }
+      >
+        #{tag}
+      </Chip>
+    );
+  });
 }
 
 function dayBefore(days: number) {
@@ -489,14 +552,10 @@ function SenseDetails({
   const [open, setOpen] = useState(written > 0);
   const revealed = useRevealed(open ? "open" : "");
   const [typed, setTyped] = useState("");
-  const taxonomy = useQuery({
-    queryKey: ["tastings", "taxonomy"],
-    queryFn: () => api.tastingTaxonomy(),
-    staleTime: 3600000,
-    enabled: open,
-  });
+  const taxonomy = useTaxonomy(open);
+  const addTags = useAddTags({ values, update });
   const group = categoryAccentOf(categoryPath);
-  const suggested = taxonomy.data?.flavors[group] ?? [];
+  const suggested = taxonomy?.flavors[group] ?? [];
   const words = [values.nose, values.palate, values.finish, values.note].filter(Boolean).join(" ");
   // 위스키와 증류주에서는 산미를 거의 재지 않는다. 이미 적은 값은 숨기지 않는다.
   const skips = (axis: string) =>
@@ -527,12 +586,6 @@ function SenseDetails({
       toast.error(error instanceof ApiError ? error.detail : "AI 향미 추천에 실패했습니다"),
   });
 
-  function addTags(names: string[]) {
-    const next = [...new Set([...values.flavorTags, ...names])];
-    if (next.length > MAX_TAGS)
-      return toast.error(`향미 태그는 최대 ${MAX_TAGS}개까지 선택할 수 있습니다.`);
-    update({ flavorTags: next });
-  }
   function commitTyped() {
     const names = typed
       .split(",")
@@ -577,7 +630,7 @@ function SenseDetails({
                 />
               </div>
               {sense.axes.map((key) => {
-                const axis = taxonomy.data?.sensory_axes.find((row) => row.key === key);
+                const axis = taxonomy?.sensory_axes.find((row) => row.key === key);
                 if (!axis || skips(key)) return null;
                 return (
                   <SenseScale
@@ -610,22 +663,11 @@ function SenseDetails({
               </Button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {[...new Set([...suggested, ...values.flavorTags])].map((tag) => {
-                const pressed = values.flavorTags.includes(tag);
-                return (
-                  <Chip
-                    key={tag}
-                    pressed={pressed}
-                    onClick={() =>
-                      pressed
-                        ? update({ flavorTags: values.flavorTags.filter((t) => t !== tag) })
-                        : addTags([tag])
-                    }
-                  >
-                    #{tag}
-                  </Chip>
-                );
-              })}
+              <TagChips
+                tags={[...new Set([...suggested, ...values.flavorTags])]}
+                values={values}
+                update={update}
+              />
             </div>
             <Input
               id={`${id}-tag`}

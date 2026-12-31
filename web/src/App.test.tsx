@@ -254,7 +254,11 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
     vi.mocked(api.listProducts).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(api.listCategories).mockResolvedValue({ items: [], max_depth: 0, depth_limit: 4 });
     vi.mocked(api.listVendors).mockResolvedValue([]);
-    vi.mocked(api.tastingTaxonomy).mockResolvedValue({ flavors: {}, sensory_axes: [] });
+    vi.mocked(api.tastingTaxonomy).mockResolvedValue({
+      flavors: {},
+      tag_patterns: {},
+      sensory_axes: [],
+    });
 
     wrap(<App />, ["/"]);
     expect(await screen.findByText("오늘 어떤 한 잔으로 시작할까요?")).toBeInTheDocument();
