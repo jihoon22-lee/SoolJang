@@ -34,18 +34,22 @@ export function DrinkNow({ story, onPourBottle }: { story: Story; onPourBottle: 
                 label={group.title}
                 picks={group.picks}
                 first={3}
-                trailing={({ drink, bottle_id: bottleId }) => (
+                meta={({ drink, reason }) => (
                   <>
                     {drink.rating !== null && (
-                      <span className="tabular-nums mr-1 text-sm font-bold">
-                        {formatPoints(drink.rating)}
-                      </span>
+                      <>
+                        <strong className="text-[var(--ink)]">{formatPoints(drink.rating)}</strong>
+                        {" · "}
+                      </>
                     )}
-                    {bottleId && (
-                      <PourButton onClick={() => onPourBottle(bottleId, { productId: drink.id })} />
-                    )}
+                    {reason}
                   </>
                 )}
+                trailing={({ drink, bottle_id: bottleId }) =>
+                  bottleId && (
+                    <PourButton onClick={() => onPourBottle(bottleId, { productId: drink.id })} />
+                  )
+                }
               />
             </div>
           ))}

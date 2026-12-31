@@ -1,5 +1,5 @@
 import type { DrinkableBottleItem, Schemas, TastingItem } from "@/api/client";
-import { categoryAccentOf, formatVolume, todayLocal } from "@/format";
+import { categoryAccentOf, formatVolume, spokenDate, todayLocal } from "@/format";
 
 /** 새 기록과 고치기가 함께 쓰는 칸. */
 export interface TastingValues {
@@ -208,15 +208,6 @@ export function pourOf(
     return { pouredMl: fields.pouredMl, left: leftNow(fields.left, target) };
   if (target && fields.left === "0") return wholeOf(target);
   return defaultPour(path, abv, target);
-}
-
-/** 오늘·어제·12월 3일·2025년 12월 3일 */
-export function spokenDate(iso: string, today = todayLocal()): string {
-  if (iso === today) return "오늘";
-  const [ty = 0, tm = 1, td = 1] = today.split("-").map(Number);
-  if (iso === todayLocal(new Date(ty, tm - 1, td - 1))) return "어제";
-  const [y = 0, m = 0, d = 0] = iso.split("-").map(Number);
-  return `${y === ty ? "" : `${y}년 `}${m}월 ${d}일`;
 }
 
 export interface AfterPour {

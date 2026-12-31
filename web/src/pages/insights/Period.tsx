@@ -3,14 +3,22 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api, type PeriodInsights, type Schemas, type TimeSeriesPoint } from "@/api/client";
 import { Columns } from "@/components/Columns";
-import { Card, Chip, QueryErrorState, SelectField, Skeleton } from "@/components/ui/primitives";
-import { formatMoney, formatPoints, formatRating, formatVolume, todayLocal } from "@/format";
-import { Fold, NotYet, Section } from "./parts";
+import { Card, Chip, SelectField, Skeleton } from "@/components/ui/primitives";
+import {
+  formatMoney,
+  formatPoints,
+  formatRating,
+  formatVolume,
+  spokenDate,
+  todayLocal,
+} from "@/format";
+import { Fold, Loaded, NotYet, Section } from "./parts";
 
 const PERIODS = { all: "전체 기간", year: "올해", "6m": "최근 6개월" } as const;
+export type PeriodKey = keyof typeof PERIODS;
 type Range = { date_from: string; date_to: string } | undefined;
 
-function rangeOf(period: keyof typeof PERIODS, now = new Date()): Range {
+function rangeOf(period: PeriodKey, now = new Date()): Range {
   if (period === "all") return undefined;
   const from =
     period === "year"
@@ -20,8 +28,13 @@ function rangeOf(period: keyof typeof PERIODS, now = new Date()): Range {
 }
 
 /** 날짜를 적은 기록을 기간으로 나눠 본다. */
-export function Period() {
-  const [period, setPeriod] = useState<keyof typeof PERIODS>("all");
+export function Period({
+  period,
+  onChange,
+}: {
+  period: PeriodKey;
+  onChange: (period: PeriodKey) => void;
+}) {
   const range = rangeOf(period);
   const query = useQuery({
     queryKey: ["stats", "insights", range ?? "all"],
@@ -30,30 +43,18 @@ export function Period() {
   return (
     <Section
       title="기간별 기록"
-      basis={range && `${range.date_from}부터 ${range.date_to}까지 산 날과 마신 날 기준`}
+      basis={range && `${spokenDate(range.date_from)}부터 산 날과 마신 날 기준`}
     >
       <div className="flex flex-wrap gap-1.5">
         {Object.entries(PERIODS).map(([key, label]) => (
-          <Chip
-            key={key}
-            pressed={key === period}
-            onClick={() => setPeriod(key as keyof typeof PERIODS)}
-          >
+          <Chip key={key} pressed={key === period} onClick={() => onChange(key as PeriodKey)}>
             {label}
           </Chip>
         ))}
       </div>
-      {query.data ? (
-        <Figures insights={query.data} />
-      ) : query.isError ? (
-        <QueryErrorState
-          title="기간별 기록을 불러오지 못했습니다"
-          error={query.error}
-          onRetry={() => void query.refetch()}
-        />
-      ) : (
-        <Skeleton className="h-64" />
-      )}
+      <Loaded query={query} what="기간별 기록을" waiting={<Skeleton className="h-64" />}>
+        {(insights) => <Figures insights={insights} within={range !== undefined} />}
+      </Loaded>
       <Fold className="inline-flex" summary={<span>직접 나눠 보기</span>}>
         <Pivot range={range} />
       </Fold>
@@ -71,9 +72,10 @@ function Figure({ label, value, basis }: { label: string; value: string; basis: 
   );
 }
 
-function Figures({ insights }: { insights: PeriodInsights }) {
+/** `within`이면 고른 기간만의 기록이다. 산 날을 적지 않은 구매는 전체 기간의 합계에만 든다. */
+function Figures({ insights, within }: { insights: PeriodInsights; within: boolean }) {
   const steps = stepsOf(insights.monthly_series);
-  const { undated_purchases_count: undated, missing_price_purchases_count: unpriced } = insights;
+  const { undated_purchases_count: undated, unpriced_purchases_count: unpriced } = insights;
   return (
     <div className="space-y-4">
       <Card>
@@ -96,7 +98,11 @@ function Figures({ insights }: { insights: PeriodInsights }) {
         </dl>
       </Card>
       {steps.length === 0 ? (
-        <NotYet>산 날이나 마신 날을 적으면 달마다 쓴 돈과 마신 횟수를 보여 줍니다.</NotYet>
+        <NotYet>
+          {within
+            ? "이 기간에 산 날이나 마신 날을 적은 기록이 없습니다."
+            : "산 날이나 마신 날을 적으면 달마다 쓴 돈과 마신 횟수를 보여 줍니다."}
+        </NotYet>
       ) : (
         <>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -105,12 +111,20 @@ function Figures({ insights }: { insights: PeriodInsights }) {
               steps={steps}
               value={(step) => step.paid ?? 0}
               text={paidIn}
+              none={
+                steps.every((step) => step.bottles === 0)
+                  ? "산 날을 적은 구매가 없습니다."
+                  : steps.every((step) => step.paid === null)
+                    ? "산 날과 값을 함께 적은 구매가 없습니다."
+                    : "산 날을 적은 구매는 모두 0원입니다."
+              }
             />
             <StepColumns
               title="시음 횟수"
               steps={steps}
               value={(step) => step.tastings}
               text={(step) => `${step.tastings}회`}
+              none="시음 기록이 없습니다."
             />
           </div>
           <Fold className="inline-flex" summary={<span>그래프의 숫자 보기</span>}>
@@ -120,7 +134,12 @@ function Figures({ insights }: { insights: PeriodInsights }) {
       )}
       {undated + unpriced > 0 && (
         <ul className="tabular-nums space-y-1 text-xs break-keep text-[var(--ink-muted)]">
-          {undated > 0 && <li>산 날을 적지 않은 구매 {undated}건은 그래프에 없습니다.</li>}
+          {undated > 0 && (
+            <li>
+              산 날을 적지 않은 구매 {undated}건은{" "}
+              {within ? "어느 기간에도 넣지 않았습니다." : "그래프에 없습니다."}
+            </li>
+          )}
           {unpriced > 0 && (
             <li>
               값을 적지 않은 구매 {unpriced}건은 쓴 돈에 없습니다.{" "}
@@ -144,11 +163,14 @@ function StepColumns({
   steps,
   value,
   text,
+  none,
 }: {
   title: string;
   steps: Step[];
   value: (step: Step) => number;
   text: (step: Step) => string;
+  /** 그릴 막대가 하나도 없는 까닭. */
+  none: string;
 }) {
   const every = Math.ceil(steps.length / 6);
   const top = steps.reduce((best, step) => (value(step) > value(best) ? step : best));
@@ -156,9 +178,7 @@ function StepColumns({
     <Card className="min-w-0">
       <h3 className="text-sm font-semibold">{title}</h3>
       <p className="tabular-nums text-xs text-[var(--ink-muted)]">
-        {value(top) > 0
-          ? `가장 많은 때는 ${top.name}, ${text(top)}입니다.`
-          : "날짜를 적은 기록이 없습니다."}
+        {value(top) > 0 ? `가장 많은 때는 ${top.name}, ${text(top)}입니다.` : none}
       </p>
       {value(top) > 0 && (
         <div className="pt-6">
@@ -285,9 +305,6 @@ function Pivot({ range }: { range: Range }) {
     queryKey: ["stats", "pivot", body],
     queryFn: () => api.statsPivot(body),
   });
-  // 연대는 차례대로, 나머지는 큰 것부터 본다.
-  const cells = [...(query.data ?? [])];
-  if (row !== "vintage_decade") cells.sort((a, b) => Number(b.value ?? -1) - Number(a.value ?? -1));
   return (
     <Card className="space-y-3">
       <div className="flex flex-wrap gap-2">
@@ -316,50 +333,67 @@ function Pivot({ range }: { range: Range }) {
           ))}
         </SelectField>
       </div>
-      {query.isPending ? (
-        <Skeleton className="h-32" />
-      ) : !query.data ? (
-        <QueryErrorState
-          title="나눠 본 결과를 불러오지 못했습니다"
-          error={query.error}
-          onRetry={() => void query.refetch()}
-        />
-      ) : cells.length === 0 ? (
-        <p className="py-4 text-center text-xs text-[var(--ink-muted)]">
-          이 기간에 산 날을 적은 구매가 없습니다.
-        </p>
-      ) : (
-        <table className="tabular-nums w-full text-xs">
-          <thead className="border-b border-[var(--border)] text-[var(--ink-muted)]">
-            <tr>
-              <th scope="col" className="py-2 pr-3 text-left font-medium">
-                구분
-              </th>
-              <th scope="col" className="px-3 py-2 text-right font-medium">
-                병수
-              </th>
-              <th scope="col" className="py-2 pl-3 text-right font-medium">
-                {METRICS[metric]}
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border)]">
-            {cells.map((cell) => (
-              <tr key={cell.row_key ?? cell.row_label}>
-                <th scope="row" className="py-2 pr-3 text-left font-medium">
-                  {cell.row_label}
-                </th>
-                <td className="px-3 py-2 text-right text-[var(--ink-muted)]">
-                  {cell.bottle_count}병
-                </td>
-                <td className="py-2 pl-3 text-right font-semibold">
-                  {metricOf(metric, cell.value)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <Loaded query={query} what="나눠 본 결과를" waiting={<Skeleton className="h-32" />}>
+        {(found) =>
+          found.length === 0 ? (
+            <p className="py-4 text-center text-xs text-[var(--ink-muted)]">
+              {range ? "이 기간에 산 날을 적은 구매가 없습니다." : "구매 기록이 없습니다."}
+            </p>
+          ) : (
+            <PivotTable
+              // 연대는 차례대로, 나머지는 큰 것부터 본다.
+              cells={
+                row === "vintage_decade"
+                  ? found
+                  : found.toSorted((a, b) => Number(b.value ?? -1) - Number(a.value ?? -1))
+              }
+              metric={metric}
+            />
+          )
+        }
+      </Loaded>
     </Card>
+  );
+}
+
+function PivotTable({
+  cells,
+  metric,
+}: {
+  cells: Schemas["PivotCellOut"][];
+  metric: keyof typeof METRICS;
+}) {
+  return (
+    <table className="tabular-nums w-full text-xs">
+      <thead className="border-b border-[var(--border)] text-[var(--ink-muted)]">
+        <tr>
+          <th scope="col" className="py-2 pr-3 text-left font-medium">
+            구분
+          </th>
+          <th scope="col" className="px-3 py-2 text-right font-medium">
+            병수
+          </th>
+          <th scope="col" className="py-2 pl-3 text-right font-medium">
+            {METRICS[metric]}
+          </th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-[var(--border)]">
+        {cells.map((cell) => (
+          // 이름이 "미상"인 곳과 적지 않은 곳을 구별한다.
+          <tr key={String(cell.row_key)}>
+            <th scope="row" className="py-2 pr-3 text-left font-medium wrap-anywhere">
+              {cell.row_label}
+            </th>
+            <td className="px-3 py-2 text-right whitespace-nowrap text-[var(--ink-muted)]">
+              {cell.bottle_count}병
+            </td>
+            <td className="py-2 pl-3 text-right font-semibold whitespace-nowrap">
+              {metricOf(metric, cell.value)}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

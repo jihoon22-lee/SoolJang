@@ -18,7 +18,9 @@ export function Taste({ story }: { story: Story }) {
         </p>
       ) : (
         <NotYet>
-          같은 종류의 술 다섯 가지에 점수를 남기면, 어떤 종류와 맛에 후했는지 여기에 적습니다.
+          {types.length === 0
+            ? "같은 종류의 술 다섯 가지에 점수를 남기면, 어떤 종류와 맛에 후했는지 여기에 적습니다."
+            : "아직 견줄 다른 종류가 없습니다. 다른 종류의 술 다섯 가지에도 점수를 남기면, 어디에 후했는지 여기에 적습니다."}{" "}
           메모에 맛을 적어 두면 맛도 함께 견줍니다.
         </NotYet>
       )}
@@ -39,7 +41,7 @@ export function Taste({ story }: { story: Story }) {
   );
 }
 
-const CHART_WIDTH = "w-28 shrink-0";
+const CHART_WIDTH = "w-20 shrink-0 min-[360px]:w-28";
 const MEAN_WIDTH = "w-10 shrink-0 text-right";
 
 function Types({ types }: { types: Schemas["StoryTypeOut"][] }) {
@@ -78,13 +80,16 @@ function Types({ types }: { types: Schemas["StoryTypeOut"][] }) {
 }
 
 function TypeRow({ type }: { type: Schemas["StoryTypeOut"] }) {
-  const given = type.scores.flatMap((count, score) => (count > 0 ? [`${score}점 ${count}종`] : []));
+  // 점수와 술의 수가 다른 줄로 갈리지 않게 붙여 둔다.
+  const given = type.scores.flatMap((count, score) =>
+    count > 0 ? [`${score}점\u00a0${count}종`] : [],
+  );
   return (
     <Fold
       summary={
         <>
           <span className="min-w-0 flex-1">
-            <span className="block font-semibold break-keep">{type.name}</span>
+            <span className="block font-semibold break-keep wrap-anywhere">{type.name}</span>
             <span className="tabular-nums block text-xs text-[var(--ink-muted)]">
               {type.count}종
             </span>
@@ -119,7 +124,7 @@ function TypeRow({ type }: { type: Schemas["StoryTypeOut"] }) {
       }
     >
       <div className="space-y-2 pb-3">
-        <p className="tabular-nums text-xs leading-relaxed text-[var(--ink-muted)]">
+        <p className="tabular-nums text-xs leading-relaxed break-keep text-[var(--ink-muted)]">
           {given.reverse().join(" · ")}
         </p>
         {type.words.length > 0 && (
@@ -163,12 +168,17 @@ function Words({ words }: { words: Schemas["StoryWordOut"][] }) {
                 summary={
                   <>
                     <span className="min-w-0 flex-1">
-                      <span className="block font-semibold break-keep">{word.word}</span>
+                      <span className="block font-semibold break-keep wrap-anywhere">
+                        {word.word}
+                      </span>
                       <span className="tabular-nums block text-xs text-[var(--ink-muted)]">
                         {word.count}종
                       </span>
                     </span>
-                    <span aria-hidden="true" className="relative block h-6 w-24 shrink-0">
+                    <span
+                      aria-hidden="true"
+                      className="relative block h-6 w-16 shrink-0 min-[360px]:w-24"
+                    >
                       <span
                         className="absolute inset-y-0 w-px bg-[var(--border-strong)]"
                         style={{ left: `${at(0)}%` }}

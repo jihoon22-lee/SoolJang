@@ -86,7 +86,8 @@ export function Spending({ story }: { story: Story }) {
             {spending.map((row) => {
               const share = Number(row.left_share);
               return (
-                <li key={row.path.join("/") || row.name} className="space-y-1.5">
+                // 묶은 "기타"와 이름이 "기타"인 주종은 다른 줄이다.
+                <li key={row.category_id ?? row.name} className="space-y-1.5">
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="text-sm font-semibold break-keep">
                       {row.category_id ? (

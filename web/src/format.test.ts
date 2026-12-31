@@ -16,8 +16,20 @@ import {
   MAX_RATING,
   NO_PRICE_LABEL,
   NO_PRICE_SHORT,
+  spokenDate,
   todayLocal,
 } from "@/format";
+
+it("가까운 날은 말로, 먼 날은 해까지 읽는다", () => {
+  const dates = ["2026-12-31", "2026-12-30", "2026-12-03", "2025-01-09"];
+  expect(dates.map((date) => spokenDate(date, "2026-12-31"))).toEqual([
+    "오늘",
+    "어제",
+    "12월 3일",
+    "2025년 1월 9일",
+  ]);
+  expect(spokenDate("2026-12-31", "2027-01-01")).toBe("어제");
+});
 
 describe("formatMoney", () => {
   it("금액에 천 단위 구분과 원 단위를 붙인다", () => {

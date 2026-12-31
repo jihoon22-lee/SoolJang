@@ -4,8 +4,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { ApiError, api, type DrinkableBottleItem, type ProductItem } from "@/api/client";
 import { BottleVisual, Button, Input, SelectField, Skeleton } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import { formatCategoryPath, formatVolume } from "@/format";
-import { spokenDate, type TastingDraft } from "./tastingForm";
+import { formatCategoryPath, formatVolume, spokenDate } from "@/format";
+import type { TastingDraft } from "./tastingForm";
 
 const PAGE_SIZE = 100;
 /** 골랐던 병이 사라졌을 때 ‘병 없이’를 고른 것처럼 보이지 않게 하는 빈 자리. */

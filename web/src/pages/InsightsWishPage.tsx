@@ -1,14 +1,15 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useQuery } from "@tanstack/react-query";
 import { Wine } from "lucide-react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { api } from "@/api/client";
+import { api, type Story } from "@/api/client";
 import type { PourBottle } from "@/components/drawers/tastingForm";
-import { EmptyState, QueryErrorState, Skeleton } from "@/components/ui/primitives";
+import { EmptyState, Skeleton } from "@/components/ui/primitives";
 import { DrinkNow } from "./insights/DrinkNow";
 import { NextBuys, Spending, Worth } from "./insights/Money";
-import { Period } from "./insights/Period";
-import { Fold } from "./insights/parts";
+import { Period, type PeriodKey } from "./insights/Period";
+import { Fold, Loaded } from "./insights/parts";
 import { Rankings } from "./insights/Rankings";
 import { Taste } from "./insights/Taste";
 import { WishlistSection } from "./WishlistSection";
@@ -19,6 +20,8 @@ const TAB_CLASS =
 export function InsightsWishPage({ onPourBottle }: { onPourBottle: PourBottle }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get("tab") === "wishlist" ? "wishlist" : "insights";
+  // 위시리스트를 보고 와도 고른 기간을 그대로 둔다.
+  const [period, setPeriod] = useState<PeriodKey>("all");
 
   return (
     <div className="space-y-6">
@@ -44,7 +47,7 @@ export function InsightsWishPage({ onPourBottle }: { onPourBottle: PourBottle })
 
         <Tabs.Content value="insights" className="space-y-12">
           <StoryPart onPourBottle={onPourBottle} />
-          <Period />
+          <Period period={period} onChange={setPeriod} />
           <Fold summary={<h2 className="text-xl font-bold">순위</h2>} className="inline-flex">
             <Rankings />
           </Fold>
@@ -60,22 +63,23 @@ export function InsightsWishPage({ onPourBottle }: { onPourBottle: PourBottle })
 
 function StoryPart({ onPourBottle }: { onPourBottle: PourBottle }) {
   const query = useQuery({ queryKey: ["stats", "story"], queryFn: () => api.statsStory() });
-  if (query.isPending)
-    return (
-      <div className="space-y-4" aria-busy="true">
-        <Skeleton className="h-32 max-w-3xl" />
-        <Skeleton className="h-72" />
-      </div>
-    );
-  if (!query.data)
-    return (
-      <QueryErrorState
-        title="취향과 술 이야기를 불러오지 못했습니다"
-        error={query.error}
-        onRetry={() => void query.refetch()}
-      />
-    );
-  const story = query.data;
+  return (
+    <Loaded
+      query={query}
+      what="취향과 술 이야기를"
+      waiting={
+        <div className="space-y-4" aria-busy="true">
+          <Skeleton className="h-32 max-w-3xl" />
+          <Skeleton className="h-72" />
+        </div>
+      }
+    >
+      {(story) => <Told story={story} onPourBottle={onPourBottle} />}
+    </Loaded>
+  );
+}
+
+function Told({ story, onPourBottle }: { story: Story; onPourBottle: PourBottle }) {
   if (story.rated_count + story.now.length + story.spending.length === 0)
     return (
       <EmptyState
@@ -83,7 +87,10 @@ function StoryPart({ onPourBottle }: { onPourBottle: PourBottle }) {
         title="아직 들려줄 이야기가 없습니다"
         description="산 술을 등록하고 점수를 남기면 내 취향과 돈값을 한 술, 지금 마시면 좋은 술을 여기에서 골라 줍니다."
         action={
-          <Link to="/cellar" className="text-sm underline underline-offset-4">
+          <Link
+            to="/cellar"
+            className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+          >
             내 셀러로 가기
           </Link>
         }

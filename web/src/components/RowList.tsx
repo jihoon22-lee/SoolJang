@@ -56,14 +56,18 @@ export function RowItem({
           {to ? (
             <Link
               to={to}
-              className="line-clamp-2 text-sm font-semibold break-keep hover:text-[var(--accent)]"
+              className="line-clamp-2 text-sm font-semibold break-keep wrap-anywhere hover:text-[var(--accent)]"
             >
               {title}
             </Link>
           ) : (
-            <h3 className="line-clamp-2 text-sm font-semibold break-keep">{title}</h3>
+            <h3 className="line-clamp-2 text-sm font-semibold break-keep wrap-anywhere">{title}</h3>
           )}
-          {meta && <div className="mt-0.5 text-xs break-keep text-[var(--ink-muted)]">{meta}</div>}
+          {meta && (
+            <div className="mt-0.5 text-xs break-keep wrap-anywhere text-[var(--ink-muted)]">
+              {meta}
+            </div>
+          )}
           {note && <p className="mt-0.5 truncate text-xs">{note}</p>}
         </div>
         {actions && <div className="flex gap-2 max-md:order-last max-md:w-full">{actions}</div>}

@@ -1,5 +1,5 @@
-import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -61,6 +61,7 @@ const QUIET: PeriodInsights = {
   purchases_count: 0,
   bottles_bought: 0,
   spend_total: "0",
+  unpriced_purchases_count: 0,
   tastings_count: 0,
   poured_ml_total: 0,
   avg_tasting_rating: null,
@@ -90,8 +91,9 @@ const cell = (name: string, value: string | null, bottles = 2) => ({
 function tell(story: Partial<Story>) {
   vi.mocked(api.statsStory).mockResolvedValue({ ...NOTHING, rated_count: 1, ...story });
 }
+let qc: QueryClient;
 function show() {
-  const qc = createQueryClient();
+  qc = createQueryClient();
   qc.setDefaultOptions({ queries: { retry: false } });
   const onPour = vi.fn();
   render(
@@ -208,6 +210,28 @@ describe("내 취향", () => {
     expect(bitter.querySelector("q")).toBeNull();
   });
 
+  it("맛 막대는 0점을 사이에 두고 차이만큼 양쪽으로 뻗는다", async () => {
+    const word = (name: string, gap: string) => ({
+      word: name,
+      count: 5,
+      gap,
+      picks: [pick(name)],
+    });
+    tell({ words: [word("꿀", "3.0"), word("알코올 느낌", "-1.0")] });
+    show();
+    const taste = await part("내 취향");
+    const bar = (name: string) => {
+      const [zero, gap] =
+        within(taste)
+          .getByText(name)
+          .closest("summary")
+          ?.querySelectorAll<HTMLElement>("[aria-hidden] > span") ?? [];
+      return [zero?.style.left, gap?.style.left, gap?.style.width];
+    };
+    expect(bar("꿀")).toEqual(["25%", "25%", "75%"]);
+    expect(bar("알코올 느낌")).toEqual(["25%", "0%", "25%"]);
+  });
+
   it("값의 구간마다 평균 점수와 술의 수를 표로 보인다", async () => {
     tell({
       prices: [
@@ -293,12 +317,17 @@ describe("지금 마시면 좋은 술", () => {
             ],
           },
         },
-        { key: "beer", title: "많이 남은 맥주", note: "안 딴 맥주 12병", picks: picks(1) },
+        {
+          key: "beer",
+          title: "많이 남은 맥주",
+          note: "안 딴 맥주는 모두 12병입니다.",
+          picks: picks(1),
+        },
       ],
     });
     const onPour = show();
     const now = await part("지금 마시면 좋은 술");
-    expect(now).toHaveTextContent("안 딴 맥주 12병");
+    expect(now).toHaveTextContent("안 딴 맥주는 모두 12병입니다.");
     const opened = within(now).getByRole("list", { name: "열어 둔 좋아하는 술" });
     expect(within(opened).getAllByRole("listitem")).toHaveLength(3);
     expect(within(opened).getAllByText("9점")).toHaveLength(2);
@@ -330,6 +359,31 @@ describe("쓴 돈과 남은 술", () => {
       "/cellar?category_id=c9&in_stock=true",
     );
     expect(within(spending).getByText("기타").closest("a")).toBeNull();
+    // 막대의 길이는 쓴 돈, 그 안의 칠은 남은 몫이다.
+    const bars = within(spending)
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector<HTMLElement>("[aria-hidden]"));
+    expect(bars.map((bar) => bar?.style.width)).toEqual(["100%", "100%", "0.5%"]);
+    expect(
+      bars.map((bar) =>
+        [...(bar?.children ?? [])].map((part) => (part as HTMLElement).style.flexGrow),
+      ),
+    ).toEqual([["0.25", "0.75"], ["1"], ["1"]]);
+  });
+
+  it("이름이 기타인 주종과 묶은 기타를 다른 줄로 보인다", async () => {
+    const complain = vi.spyOn(console, "error").mockImplementation(() => {});
+    const row = { name: "기타", paid: "9000", left: "0", left_share: "0" };
+    tell({
+      spending: [
+        { ...row, path: ["기타"], category_id: "c7" },
+        { ...row, path: [], category_id: null },
+      ],
+    });
+    show();
+    const spending = await part("쓴 돈과 남은 술");
+    expect(within(spending).getAllByRole("listitem")).toHaveLength(2);
+    expect(complain).not.toHaveBeenCalled();
   });
 });
 
@@ -359,6 +413,32 @@ describe("기록이 적을 때", () => {
       ["쓴 돈과 남은 술", "산 값을 적으면"],
     ] as const)
       expect(await part(name)).toHaveTextContent(hint);
+  });
+
+  it("이미 남긴 점수를 또 남기라고 하지 않고, 견줄 종류가 없다고 적는다", async () => {
+    tell({ rated_count: 5, types: [type("사케")] });
+    show();
+    const taste = await part("내 취향");
+    expect(taste).toHaveTextContent("아직 견줄 다른 종류가 없습니다.");
+    expect(taste).not.toHaveTextContent("같은 종류의 술 다섯 가지에 점수를 남기면");
+  });
+
+  it("새로 읽지 못하면 앞서 본 내용을 남기고 옛 내용임을 알린다", async () => {
+    tell({ taste: ["사케에 점수를 후하게 줬습니다."] });
+    show();
+    await screen.findByText("사케에 점수를 후하게 줬습니다.");
+    vi.mocked(api.statsStory).mockRejectedValueOnce(new Error("서버가 응답하지 않습니다"));
+    await act(() => qc.invalidateQueries({ queryKey: ["stats", "story"] }));
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent(
+      "취향과 술 이야기를 새로 불러오지 못해 앞서 본 내용을 보여 줍니다",
+    );
+    expect(notice).toHaveTextContent("서버가 응답하지 않습니다");
+    expect(screen.getByText("사케에 점수를 후하게 줬습니다.")).toBeInTheDocument();
+    tell({ taste: ["맥주에는 점수를 박하게 줬습니다."] });
+    press("다시 시도");
+    expect(await screen.findByText("맥주에는 점수를 박하게 줬습니다.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("불러오지 못한 단락만 까닭을 밝히고 다시 불러온다", async () => {
@@ -396,9 +476,9 @@ describe("기간별 기록", () => {
         expect.objectContaining({ purchased_on_min: null, purchased_on_max: null }),
       ),
     );
-    for (const [label, from] of [
-      ["최근 6개월", "2025-08-01"],
-      ["올해", "2026-01-01"],
+    for (const [label, from, spoken] of [
+      ["최근 6개월", "2025-08-01", "2025년 8월 1일"],
+      ["올해", "2026-01-01", "1월 1일"],
     ] as const) {
       press(label);
       await waitFor(() =>
@@ -410,7 +490,7 @@ describe("기간별 기록", () => {
       expect(api.statsPivot).toHaveBeenLastCalledWith(
         expect.objectContaining({ purchased_on_min: from, purchased_on_max: "2026-01-31" }),
       );
-      expect(period).toHaveTextContent(`${from}부터 2026-01-31까지`);
+      expect(period).toHaveTextContent(`${spoken}부터 산 날과 마신 날 기준`);
     }
     press("전체 기간");
     expect(screen.getByRole("button", { name: "전체 기간" })).toHaveAttribute(
@@ -432,7 +512,8 @@ describe("기간별 기록", () => {
       avg_tasting_rating: "7.5",
       rated_tastings_count: 2,
       undated_purchases_count: 3,
-      missing_price_purchases_count: 1,
+      missing_price_purchases_count: 9,
+      unpriced_purchases_count: 1,
       monthly_series: [
         month("2025-12", { bottle_count: 2, paid_total: "240000" }),
         month("2026-01"),
@@ -474,7 +555,7 @@ describe("기간별 기록", () => {
     });
     show();
     const period = await part("기간별 기록");
-    expect(await within(period).findByText("날짜를 적은 기록이 없습니다.")).toBeInTheDocument();
+    expect(await within(period).findByText("산 날을 적은 구매가 없습니다.")).toBeInTheDocument();
     expect(period).toHaveTextContent("가장 많은 때는 2026년 2월, 1회입니다.");
   });
 
@@ -548,11 +629,45 @@ describe("기간별 기록", () => {
     await waitFor(async () => expect(await names()).toEqual(["가", "나", "다", "라"]));
   });
 
-  it("고른 기간에 산 날을 적은 구매가 없으면 나눠 보기가 비었다고 알린다", async () => {
+  it("고른 기간에 기록이 없으면 날짜를 적으라는 대신 이 기간에 없다고 알린다", async () => {
+    vi.mocked(api.statsInsights).mockResolvedValue({ ...QUIET, undated_purchases_count: 3 });
+    show();
+    const period = await part("기간별 기록");
+    unfold("직접 나눠 보기");
+    expect(await screen.findByText("구매 기록이 없습니다.")).toBeInTheDocument();
+    expect(period).toHaveTextContent("산 날을 적지 않은 구매 3건은 그래프에 없습니다.");
+    press("올해");
+    expect(await screen.findByText("이 기간에 산 날을 적은 구매가 없습니다.")).toBeInTheDocument();
+    expect(period).toHaveTextContent("이 기간에 산 날이나 마신 날을 적은 기록이 없습니다.");
+    expect(period).toHaveTextContent("산 날을 적지 않은 구매 3건은 어느 기간에도 넣지 않았습니다.");
+  });
+
+  it.each([
+    [{ paid_total: null }, "산 날과 값을 함께 적은 구매가 없습니다."],
+    [{ paid_total: "0" }, "산 날을 적은 구매는 모두 0원입니다."],
+  ])("산 날은 적었는데 그릴 값이 없으면 그 까닭을 적는다 (%o)", async (paid, reason) => {
+    vi.mocked(api.statsInsights).mockResolvedValue({
+      ...QUIET,
+      purchases_count: 1,
+      monthly_series: [month("2026-01", { bottle_count: 1, ...paid }), month("2026-02")],
+    });
+    show();
+    const period = await part("기간별 기록");
+    expect(await within(period).findByText(reason)).toBeInTheDocument();
+    expect(within(period).getByText("시음 기록이 없습니다.")).toBeInTheDocument();
+  });
+
+  it("위시리스트를 보고 와도 고른 기간을 그대로 둔다", async () => {
+    vi.spyOn(api, "listWishlist").mockResolvedValue([]);
     show();
     await part("기간별 기록");
-    unfold("직접 나눠 보기");
-    expect(await screen.findByText("이 기간에 산 날을 적은 구매가 없습니다.")).toBeInTheDocument();
+    press("올해");
+    const tab = (name: string) => fireEvent.mouseDown(screen.getByRole("tab", { name }));
+    tab("위시리스트");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "기간별 기록" })).toBeNull());
+    tab("인사이트 · 취향");
+    await part("기간별 기록");
+    expect(screen.getByRole("button", { name: "올해" })).toHaveAttribute("aria-pressed", "true");
   });
 });
 

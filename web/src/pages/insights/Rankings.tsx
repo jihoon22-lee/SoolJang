@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, type Schemas } from "@/api/client";
-import { Card, QueryErrorState, Skeleton } from "@/components/ui/primitives";
+import { Card, Skeleton } from "@/components/ui/primitives";
 import { formatMoney, formatPoints } from "@/format";
 import { cn } from "@/lib/cn";
-import { NotYet } from "./parts";
+import { Loaded, NotYet } from "./parts";
 
 type Entry = Schemas["RankingEntryOut"];
 /** 점수마다 이름을 이만큼만 늘어놓는다. */
@@ -12,26 +12,21 @@ const NAMES = 12;
 /** 사진 없이 이름만 있는 링크라 휴대폰에서는 누를 자리를 넓힌다. */
 const TAP = "inline-flex min-h-11 min-w-0 items-center break-keep md:min-h-0";
 
-/** 점수가 같은 술은 순서를 매기지 않고 함께 보인다. */
 export function Rankings() {
   const query = useQuery({
     queryKey: ["stats", "rankings"],
     queryFn: () => api.statsRankings(10),
   });
-  if (query.isPending) return <Skeleton className="h-40" />;
-  if (!query.data)
-    return (
-      <QueryErrorState
-        title="순위를 불러오지 못했습니다"
-        error={query.error}
-        onRetry={() => void query.refetch()}
-      />
-    );
-  const {
-    by_personal_rating: rated,
-    by_bottle_price: bottle,
-    by_price_per_100ml: per,
-  } = query.data;
+  return (
+    <Loaded query={query} what="순위를" waiting={<Skeleton className="h-40" />}>
+      {(rankings) => <Ranked rankings={rankings} />}
+    </Loaded>
+  );
+}
+
+/** 점수가 같은 술은 순서를 매기지 않고 함께 보인다. */
+function Ranked({ rankings }: { rankings: Schemas["RankingsOut"] }) {
+  const { by_personal_rating: rated, by_bottle_price: bottle, by_price_per_100ml: per } = rankings;
   if (rated.length + bottle.length === 0)
     return <NotYet>점수나 산 값을 적은 술이 생기면 순위를 보여 줍니다.</NotYet>;
   const scores = [...new Set(rated.map((entry) => entry.value))];

@@ -1,9 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/App";
-import { ApiError, api, type ProductPage } from "@/api/client";
+import {
+  ApiError,
+  api,
+  type DrinkableBottleItem,
+  type ProductPage,
+  type Story,
+} from "@/api/client";
 import { AppShell } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { CommandPalette } from "@/components/CommandPalette";
@@ -278,5 +284,76 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /매장 스캔/ }));
     expect(await screen.findByText("매장 바코드 스캔 · 빠른 비교")).toBeInTheDocument();
+  });
+
+  it("records a glass from the insights page and reads the story again", async () => {
+    vi.mocked(api.setupStatus).mockResolvedValue({ needs_setup: false });
+    vi.mocked(api.me).mockResolvedValue(USER);
+    vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(api.listProducts).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(api.listCategories).mockResolvedValue({ items: [], max_depth: 0, depth_limit: 4 });
+    vi.mocked(api.tastingTaxonomy).mockResolvedValue({
+      flavors: {},
+      tag_patterns: {},
+      sensory_axes: [],
+    });
+    const bottle = {
+      id: "b1",
+      purchase_id: "pu1",
+      label_no: 1,
+      product_id: "p1",
+      product_name: "표본 위스키",
+      category_path: ["위스키"],
+      abv: "46.0",
+      status: "open",
+      volume_ml: 700,
+      remaining_ml: 450,
+      updated_at: "2026-12-01T00:00:00Z",
+    } as DrinkableBottleItem;
+    vi.mocked(api.listDrinkableBottles).mockResolvedValue([bottle]);
+    const none = { total: 0, items: [] };
+    const drink = {
+      id: "p1",
+      name: "표본 위스키",
+      path: ["위스키"],
+      cover_id: null,
+      rating: "9.0",
+    };
+    const quiet: Story = {
+      rated_count: 1,
+      liked_count: 1,
+      mean: "9.0",
+      taste: [],
+      types: [],
+      words: [],
+      prices: [],
+      compared_count: 0,
+      worth: none,
+      unworth: none,
+      rebuy: none,
+      same_money: [],
+      now: [],
+      spending: [],
+      spending_note: null,
+    };
+    const picks = { total: 1, items: [{ drink, reason: "개봉 200일", bottle_id: "b1" }] };
+    const read = vi
+      .spyOn(api, "statsStory")
+      .mockResolvedValueOnce({
+        ...quiet,
+        now: [{ key: "open", title: "열어 둔", note: null, picks }],
+      })
+      .mockResolvedValue(quiet);
+    vi.spyOn(api, "statsInsights").mockRejectedValue(new Error("이 테스트와 상관없음"));
+    const save = vi.spyOn(api, "createTasting").mockResolvedValue({ id: "t1" } as never);
+
+    wrap(<App />, ["/insights"]);
+    fireEvent.click(await screen.findByRole("button", { name: "한 잔" }));
+    const dialog = await screen.findByRole("dialog", { name: "한 잔 기록" });
+    await within(dialog).findByText(/표본 위스키/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "기록 저장" }));
+    expect(await screen.findByText(/지금 권할 병이 없습니다/)).toBeInTheDocument();
+    expect(save.mock.calls[0]?.[0]).toMatchObject({ bottle_id: "b1" });
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

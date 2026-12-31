@@ -12,9 +12,9 @@ import {
 } from "@/api/client";
 import { createQueryClient } from "@/api/queryClient";
 import { ToastProvider } from "@/components/ui/Toast";
-import { todayLocal } from "@/format";
+import { spokenDate, todayLocal } from "@/format";
 import { QuickTastingDrawer } from "./QuickTastingDrawer";
-import { spokenDate, type TastingTarget } from "./tastingForm";
+import type { TastingTarget } from "./tastingForm";
 
 const stamp = "2026-12-01T00:00:00Z";
 const whisky = {

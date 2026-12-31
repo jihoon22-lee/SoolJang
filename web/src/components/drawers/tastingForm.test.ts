@@ -12,7 +12,6 @@ import {
   pourChoices,
   pourOf,
   recentValues,
-  spokenDate,
   tagsInText,
   tastingBody,
   upgradeEdit,
@@ -298,14 +297,7 @@ describe("고치기", () => {
   });
 });
 
-describe("날짜와 최근 값", () => {
-  it("가까운 날은 말로, 먼 날은 해까지 적는다", () => {
-    expect(
-      ["2026-12-31", "2026-12-30", "2026-12-03", "2025-01-09"].map((d) => spokenDate(d, today)),
-    ).toEqual(["오늘", "어제", "12월 3일", "2025년 1월 9일"]);
-    expect(spokenDate("2026-12-31", "2027-01-01")).toBe("어제");
-  });
-
+describe("최근 값", () => {
   it("최근에 적은 순서로 겹치지 않게 모은다", () => {
     const rows = ["집", null, "단골 바", " 집 ", "", "친구네", "호텔", "역 앞", "여섯째"].map(
       (place) => ({
@@ -339,6 +331,12 @@ describe("메모에 맞는 태그", () => {
   it("맛이 아닌 말 안에서는 찾지 않는다", () => {
     expect(find("꿀꺽 넘어간다")).toEqual([]);
     expect(find("꿀꺽 넘어가는 꿀물")).toEqual(["꿀"]);
+  });
+
+  it("그 맛이 없었다고 적은 말은 지나친다", () => {
+    const honey = { 꿀: "(?:(?!))|(?:꿀)(?:[^.,!?\\n]{0,5}없(?!이))|(꿀)" };
+    expect(tagsInText("꿀 향은 없다", ["꿀"], honey)).toEqual([]);
+    expect(tagsInText("꿀 향은 없다. 뒤늦게 꿀", ["꿀"], honey)).toEqual(["꿀"]);
   });
 
   it("띄어 쓴 말은 글머리와 줄머리에서도 찾는다", () => {

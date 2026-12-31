@@ -20,7 +20,7 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import { categoryAccentOf, formatVolume, todayLocal } from "@/format";
+import { categoryAccentOf, formatVolume, spokenDate, todayLocal } from "@/format";
 import { cn } from "@/lib/cn";
 import {
   type AfterPour,
@@ -28,7 +28,6 @@ import {
   type PourTarget,
   pourChoices,
   recentValues,
-  spokenDate,
   type TastingValues,
   tagsInText,
 } from "./tastingForm";

@@ -4,7 +4,7 @@ import { ApiError, api, type CategoryNode } from "@/api/client";
 import { ConfirmDialog, Drawer, DrawerFooter } from "@/components/ui/ModalDrawer";
 import { Button, FieldLabel, SelectField } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import { formatRating } from "@/format";
+import { formatRating, spokenDate } from "@/format";
 import { isOffline, OFFLINE_MESSAGE, type Submission, useRecordDraft } from "@/lib/recordDraft";
 import { ChosenDrink, type Drink, DrinkPicker, useDrink } from "./DrinkPicker";
 import { type FailedPhoto, PhotoRecovery, uploadPhotos } from "./PhotoRecovery";
@@ -16,7 +16,6 @@ import {
   newTasting,
   pourOf,
   pourTargetOf,
-  spokenDate,
   type TastingDraft,
   type TastingTarget,
   tastingBody,

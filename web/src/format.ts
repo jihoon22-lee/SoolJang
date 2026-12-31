@@ -60,6 +60,15 @@ export function todayLocal(now: Date = new Date()): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
+/** 오늘·어제·12월 3일·2025년 12월 3일 */
+export function spokenDate(iso: string, today = todayLocal()): string {
+  if (iso === today) return "오늘";
+  const [ty = 0, tm = 1, td = 1] = today.split("-").map(Number);
+  if (iso === todayLocal(new Date(ty, tm - 1, td - 1))) return "어제";
+  const [y = 0, m = 0, d = 0] = iso.split("-").map(Number);
+  return `${y === ty ? "" : `${y}년 `}${m}월 ${d}일`;
+}
+
 export function formatDate(date: string | null | undefined): string {
   if (!date) return "날짜 미기록";
   return date;

@@ -1,8 +1,9 @@
+import type { UseQueryResult } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Schemas, StoryPick } from "@/api/client";
 import { RowItem, RowList } from "@/components/RowList";
-import { Button } from "@/components/ui/primitives";
+import { Button, QueryErrorState } from "@/components/ui/primitives";
 import { formatPoints } from "@/format";
 import { cn } from "@/lib/cn";
 
@@ -26,6 +27,38 @@ export function Section({
       </div>
       {children}
     </section>
+  );
+}
+
+/** 불러온 내용. 새로 읽지 못했으면 앞서 읽은 내용을 지우지 않고, 그 위에 옛 내용임을 알린다. */
+export function Loaded<T>({
+  query,
+  what,
+  waiting,
+  children,
+}: {
+  query: UseQueryResult<T>;
+  /** "순위를"처럼 조사까지 붙인 이름. */
+  what: string;
+  waiting: ReactNode;
+  children: (data: T) => ReactNode;
+}) {
+  const { data } = query;
+  return (
+    <>
+      {query.isError && (
+        <QueryErrorState
+          title={
+            data
+              ? `${what} 새로 불러오지 못해 앞서 본 내용을 보여 줍니다`
+              : `${what} 불러오지 못했습니다`
+          }
+          error={query.error}
+          onRetry={() => void query.refetch()}
+        />
+      )}
+      {data ? children(data) : !query.isError && waiting}
+    </>
   );
 }
 
@@ -93,11 +126,13 @@ export function PickList({
   label,
   picks,
   first = 4,
+  meta = (pick) => pick.reason,
   trailing,
 }: {
   label: string;
   picks: Schemas["StoryPicksOut"];
   first?: number;
+  meta?: (pick: StoryPick) => ReactNode;
   trailing: (pick: StoryPick) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -108,7 +143,7 @@ export function PickList({
           <PickRow
             key={pick.drink.id}
             drink={pick.drink}
-            meta={pick.reason}
+            meta={meta(pick)}
             trailing={trailing(pick)}
           />
         ))}
