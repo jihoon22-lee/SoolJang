@@ -13,7 +13,7 @@ from contextlib import closing
 from dataclasses import dataclass
 
 import pillow_heif
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from sooljang.infrastructure.cutout import drop_small_parts, remove_plain_background
 
@@ -22,6 +22,8 @@ pillow_heif.register_heif_opener()
 THUMB_MAX_PX = 400
 MEDIUM_MAX_PX = 1200
 ORIGINAL_MAX_PX = 2400
+#: AI 가 라벨을 읽을 수 있으면서 토큰을 아끼는 크기.
+TILE_MAX_PX = 640
 #: 배경을 덜어내는 작업 해상도. 저장은 MEDIUM_MAX_PX 까지만 한다.
 COVER_WORK_PX = 1600
 MAX_IMAGE_PIXELS = 25_000_000
@@ -139,6 +141,41 @@ def process_cover_image(raw_bytes: bytes, *, isolate: bool = True) -> ProcessedI
         sha256=sha256,
         etag=sha256[:32],
     )
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateViews:
+    """내려받은 후보 한 장의 크기와 두 가지 보기."""
+
+    width: int
+    height: int
+    #: 화면에서 고를 때 보이는 작은 그림.
+    preview: bytes
+    #: AI 가 비교할 그림. 위쪽 흰 띠에 번호가 있다.
+    tile: bytes
+
+
+def process_candidate_image(raw_bytes: bytes, *, number: int) -> CandidateViews:
+    """대표 이미지 후보를 한 번만 해독해 비교용 그림과 미리보기를 만든다."""
+    with closing(_decode_clean(raw_bytes)) as clean:
+        width, height = clean.size
+        clean.thumbnail((TILE_MAX_PX, TILE_MAX_PX), Image.Resampling.LANCZOS)
+        flat = Image.new("RGB", clean.size, "white")
+        flat.paste(clean, mask=clean.getchannel("A") if clean.mode == "RGBA" else None)
+    with closing(flat):
+        # 모델이 순서를 세다 번호를 밀리지 않도록 그림마다 번호를 새긴다.
+        tile = Image.new("RGB", (max(flat.width, 96), flat.height + 48), "white")
+        tile.paste(flat, ((tile.width - flat.width) // 2, 48))
+        ImageDraw.Draw(tile).text(
+            (8, 4), str(number), fill="black", font=ImageFont.load_default(36)
+        )
+        tile_bytes = _encode_webp_inplace(tile, max_px=TILE_MAX_PX + 48, quality=82)
+        return CandidateViews(
+            width=width,
+            height=height,
+            preview=_encode_webp_inplace(flat, max_px=THUMB_MAX_PX, quality=76),
+            tile=tile_bytes,
+        )
 
 
 def _isolate_bottle(image: Image.Image) -> Image.Image:

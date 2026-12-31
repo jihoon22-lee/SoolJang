@@ -14,6 +14,7 @@ from PIL import Image
 from sooljang.infrastructure.media import (
     MAX_IMAGE_DIMENSION,
     InvalidImageError,
+    process_candidate_image,
     process_uploaded_image,
     process_vision_image,
 )
@@ -129,6 +130,28 @@ def test_corrupt_oversized_and_impossible_dimensions_fail_before_conversion() ->
             convert(small[:-50])
     with pytest.raises(InvalidImageError):
         process_vision_image(small, max_px=0)
+
+
+def test_candidate_views_number_the_picture_and_put_transparency_on_white() -> None:
+    with Image.new("RGBA", (900, 1800)) as bottle:
+        bottle.paste("navy", (300, 0, 600, 1800))
+        raw = _raw(bottle)
+    one, many = (process_candidate_image(raw, number=number) for number in (1, 12))
+    assert (one.width, one.height) == (900, 1800)
+    with Image.open(io.BytesIO(one.preview)) as preview:
+        assert preview.mode == "RGB" and preview.size == (200, 400)
+        corner, middle = preview.getpixel((5, 5)), preview.getpixel((100, 200))
+    assert isinstance(corner, tuple) and min(corner) > 245
+    assert isinstance(middle, tuple) and middle[2] > 100 and middle[0] < 30
+
+    def ink(encoded: bytes) -> int:
+        with Image.open(io.BytesIO(encoded)) as tile:
+            assert tile.size == (320, 688)
+            return sum(tile.crop((0, 0, 320, 44)).convert("L").histogram()[:80])
+
+    # 번호는 그림을 가리지 않게 위쪽 흰 띠에만 있고, 번호마다 다르다.
+    assert 0 < ink(one.tile) < ink(many.tile)
+    assert one.preview == many.preview
 
 
 def test_encoder_failure_does_not_return_partial_images(monkeypatch: pytest.MonkeyPatch) -> None:
