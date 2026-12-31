@@ -117,6 +117,15 @@ v2.0부터 핵심 기록과 사용자별 설정을 중심으로 테이블을 단
 200장 돌려준다(영수증 제외). 이미지 본문 읽기는 쓰기 잠금을 잡지 않으므로 카드 60장이 동시에
 불러도 줄을 서지 않는다. 배경 지우기는 `infrastructure/cutout.py`가 Pillow만으로 처리한다.
 
+앱에서 찾기(`application/cover_search.py`)는 이름을 다른 문자로도 적어 Exa에서 두 번 찾고, 순위가
+높은 12장까지 받아 AI에게 같은 술인지 묻는다. 순위와 확실함의 규칙은 순수 모듈
+`domain/cover_match.py`에, 요청문과 답 해석은 `infrastructure/ai/cover_judge.py`에 있다. 이미지는
+`infrastructure/external/web_images.py`가 robots.txt, 호스트별 간격, 크기 상한, 연결 주소 검사를
+거쳐 받는다. `POST /products/{id}/cover-search`는 확실하면 바로 넣고 아니면 후보를 미리보기와 함께
+돌려주며, `PUT /products/{id}/cover`는 고르거나 붙여 넣은 주소를 다시 받아 넣는다. 찾기는 한 번에
+하나만 돌고, 밖을 기다리는 동안 트랜잭션과 쓰기 잠금을 쥐지 않는다. 넣기 직전에 잠그고 이름·
+빈티지·대표가 그대로인지 다시 본다.
+
 ### 2.1 ERD
 
 ```mermaid
