@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -203,6 +203,21 @@ describe("무엇을 마셨는지 고르기", () => {
     expect(score(8)).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("안 딴 병을 찾는 동안 다른 술을 고르면 늦게 온 답이 그 술을 바꾸지 않는다", async () => {
+    const answer = Promise.withResolvers<DrinkableBottleItem[]>();
+    const list = vi.mocked(api.listDrinkableBottles).getMockImplementation();
+    vi.mocked(api.listDrinkableBottles).mockImplementation(async (params) =>
+      params?.product_id === "p2" ? answer.promise : (list?.(params) ?? []),
+    );
+    show();
+    await pick(/^표본 맥주/);
+    await pick(/^표본 위스키450ml/);
+    await screen.findByText("병에 420ml 남습니다.");
+    await act(async () => answer.resolve(cans));
+    expect(screen.getByLabelText("어느 병")).toHaveValue("b1");
+    expect(screen.getByText("병에 420ml 남습니다.")).toBeInTheDocument();
+  });
+
   it("고른 병을 병 없이로 바꾸면 장소를 묻고 제품만 적는다", async () => {
     show({ bottleId: "b1" });
     const select = await screen.findByLabelText("어느 병");
@@ -365,6 +380,40 @@ describe("마신 양과 병 상태", () => {
     expect(localStorage.length).toBe(0);
   });
 
+  it("다 마심 창에서 병이나 술을 바꿔도 다 마신 것으로 적는다", async () => {
+    show({ bottleId: "b1", productId: "p1", finishing: true });
+    await screen.findByRole("option", { name: /새 병 700ml/ });
+    fireEvent.change(screen.getByLabelText("어느 병"), { target: { value: "b3" } });
+    expect(await screen.findByText("오늘 따서 다 마신 병으로 옮깁니다.")).toBeInTheDocument();
+    expect(screen.getByLabelText("마신 양 (ml)")).toHaveValue(700);
+    click("바꾸기");
+    await pick(/^표본 위스키450ml/);
+    expect(await screen.findByText("다 마신 병으로 옮깁니다.")).toBeInTheDocument();
+    // 병 없이 적으면 비울 병이 없다.
+    fireEvent.change(screen.getByLabelText("어느 병"), { target: { value: "" } });
+    expect(screen.queryByRole("button", { name: "기록 없이 비움만 표시" })).toBeNull();
+    expect(screen.getByRole("button", { name: "취소" })).toBeInTheDocument();
+    click("기록 저장");
+    await waitFor(() => expect(sent()).toMatchObject({ bottle_id: null, product_id: "p1" }));
+    expect(sent()).not.toHaveProperty("bottle_remaining_ml");
+  });
+
+  it("평점이나 메모를 적은 뒤 비움만 표시하면 지워도 되는지 먼저 묻는다", async () => {
+    show({ bottleId: "b1", productId: "p1", finishing: true });
+    await screen.findByText("다 마신 병으로 옮깁니다.");
+    enter("시음 메모", "마지막 잔");
+    click("기록 없이 비움만 표시");
+    expect(await screen.findByText("적은 내용은 저장하지 않을까요?")).toBeInTheDocument();
+    expect(api.finishBottle).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.getByLabelText("시음 메모")).toHaveValue("마지막 잔"));
+    click("기록 없이 비움만 표시");
+    await pick("저장하지 않고 비우기");
+    await screen.findByText("다 마신 병으로 옮겼습니다");
+    expect(api.finishBottle).toHaveBeenCalledTimes(1);
+    expect(api.createTasting).not.toHaveBeenCalled();
+  });
+
   it("이미 다 마신 병에는 마신 날 그대로 시음만 더한다", async () => {
     vi.spyOn(api, "getBottle").mockResolvedValue({
       id: "b8",
@@ -461,6 +510,74 @@ describe("곁들여 남기는 것", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(false));
     expect(names()).toEqual(["1.jpg", "2.jpg", "3.jpg", "2.jpg", "3.jpg"]);
     expect(api.createTasting).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("답을 받지 못한 저장", () => {
+  it("병이 그사이 비었어도 저장 버튼은 보냈던 내용을 그대로 다시 보낸다", async () => {
+    vi.mocked(api.createTasting).mockRejectedValueOnce(new Error("timeout"));
+    const first = show({ bottleId: "c1", productId: "p2" });
+    await screen.findByText("오늘 따서 다 마신 병으로 옮깁니다.");
+    click("기록 저장");
+    await screen.findByText(/이전 요청의 저장 결과/);
+    first.unmount();
+    // 첫 요청은 저장됐다. 다시 열면 병은 이미 다 마신 상태다.
+    vi.mocked(api.listDrinkableBottles).mockResolvedValue([]);
+    vi.spyOn(api, "getBottle").mockResolvedValue({
+      ...cans[0],
+      status: "finished",
+      remaining_ml: 0,
+    } as unknown as BottleItem);
+    show({ bottleId: "c1", productId: "p2" });
+    await screen.findByText("이미 다 마신 병이라 잔량은 바뀌지 않습니다.");
+    click("기록 저장");
+    await screen.findByText("시음 기록을 저장했습니다");
+    const [one, two] = vi.mocked(api.createTasting).mock.calls;
+    expect(one?.[0]).toMatchObject({ poured_ml: 500, bottle_remaining_ml: 0 });
+    expect(two).toEqual(one);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("남은 양이 이미 줄어 모자라 보여도 막지 않고 다시 확인한다", async () => {
+    vi.mocked(api.createTasting).mockRejectedValueOnce(new Error("timeout"));
+    const first = show({ bottleId: "b1", productId: "p1" });
+    await screen.findByText("병에 420ml 남습니다.");
+    enter("마신 양 (ml)", "300");
+    click("기록 저장");
+    await screen.findByText(/이전 요청의 저장 결과/);
+    first.unmount();
+    vi.mocked(api.listDrinkableBottles).mockResolvedValue([{ ...opened, remaining_ml: 150 }]);
+    show({ bottleId: "b1", productId: "p1" });
+    await screen.findByRole("option", { name: /150ml 남음/ });
+    click("기록 저장");
+    await screen.findByText("시음 기록을 저장했습니다");
+    const [one, two] = vi.mocked(api.createTasting).mock.calls;
+    expect(two).toEqual(one);
+  });
+
+  it("저장하는 동안 창을 닫아도 올리지 못한 사진을 알린다", async () => {
+    const saved = Promise.withResolvers<TastingItem>();
+    vi.mocked(api.createTasting).mockReturnValueOnce(saved.promise);
+    vi.mocked(api.uploadAttachment).mockRejectedValueOnce(new Error("lost"));
+    const qc = createQueryClient();
+    qc.setQueryData(["auth", "me"], { id: "u1" });
+    const page = (open: boolean) => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <QuickTastingDrawer open={open} target={{ bottleId: "b1" }} onOpenChange={vi.fn()} />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(page(true));
+    await screen.findByText("병에 420ml 남습니다.");
+    choose([photo("1.jpg")]);
+    click("기록 저장");
+    await waitFor(() => expect(api.createTasting).toHaveBeenCalled());
+    view.rerender(page(false));
+    await act(async () => saved.resolve({ id: "t1" } as TastingItem));
+    expect(await screen.findByText(/사진 1장은 올리지 못했습니다/)).toBeInTheDocument();
   });
 });
 

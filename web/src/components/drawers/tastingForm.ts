@@ -189,6 +189,14 @@ export function defaultPour(
   return pourChoices(path, abv, target)[0] ?? { pouredMl: "", left: "" };
 }
 
+/** 적어 둔 남은 양이 지금 병에도 맞는 말일 때만 쓴다. 초안을 쓰는 사이 병이 바뀌었을 수 있다. */
+function leftNow(left: string, target: PourTarget | null): string {
+  if (!target || left === "") return left;
+  if (target.status === "finished") return "";
+  const unknown = target.status === "open" && target.remainingMl === null;
+  return left === "0" || unknown ? left : "";
+}
+
 /** 화면에 보이고 저장할 양. 직접 고른 값이 없으면 병에 맞춘다. */
 export function pourOf(
   fields: Pick<TastingDraft, "pouredMl" | "left">,
@@ -197,11 +205,7 @@ export function pourOf(
   target: PourTarget | null,
 ): Pour {
   if (fields.pouredMl !== null)
-    return {
-      pouredMl: fields.pouredMl,
-      // 그사이 다 마신 병이 됐다면 더 비울 것이 없다.
-      left: target?.status === "finished" ? "" : fields.left,
-    };
+    return { pouredMl: fields.pouredMl, left: leftNow(fields.left, target) };
   if (target && fields.left === "0") return wholeOf(target);
   return defaultPour(path, abv, target);
 }

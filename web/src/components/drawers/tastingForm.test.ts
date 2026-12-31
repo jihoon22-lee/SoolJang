@@ -120,6 +120,12 @@ describe("술에 맞는 한 잔", () => {
       pouredMl: "45",
       left: "",
     });
+    // 어림해 둔 남은 양은 잔량을 모르는 병에만 뜻이 있다. 비웠다는 표시는 잔량을 알아도 남긴다.
+    const half = { ...fields, pouredMl: "30", left: "350" };
+    expect(pourOf(half, WHISKY, "46", open(700, null)).left).toBe("350");
+    expect(pourOf(half, WHISKY, "46", open(700, 400)).left).toBe("");
+    expect(pourOf(half, WHISKY, "46", unopened(700)).left).toBe("");
+    expect(pourOf({ ...half, left: "0" }, WHISKY, "46", open(700, 400)).left).toBe("0");
     const finishing = newTasting({ bottleId: "b1", finishing: true }, today);
     expect(pourOf(finishing, WHISKY, "46", open(700, 120))).toMatchObject({
       pouredMl: "120",

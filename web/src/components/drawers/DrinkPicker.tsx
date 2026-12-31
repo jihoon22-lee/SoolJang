@@ -263,19 +263,23 @@ export function DrinkPicker({ onPick }: { onPick: (choice: Choice) => void }) {
   const absent = q ? found.filter((p) => !p.metrics?.in_stock_count) : [];
   const exact = found.some((p) => p.name.trim().toLowerCase() === q.toLowerCase());
 
-  const pickStocked = useMutation({
+  const lookup = useMutation({
     mutationFn: (product: ProductItem) => qc.fetchQuery({ ...productBottles(product.id) }),
-    onSuccess: (bottles, product) => {
-      const next = bottles.find((b) => b.status === "unopened") ?? bottles[0];
-      choose(
-        next
-          ? { mode: "bottle", bottleId: next.id, productId: product.id }
-          : { mode: "bar", bottleId: "", productId: product.id },
-      );
-    },
-    onError: (error) =>
-      toast.error(error instanceof ApiError ? error.detail : "마실 병을 찾지 못했습니다"),
   });
+  // 찾는 동안 다른 술을 골랐다면 이 목록은 닫혔고, 여기 적은 콜백은 불리지 않는다.
+  const pickStocked = (product: ProductItem) =>
+    lookup.mutate(product, {
+      onSuccess: (bottles) => {
+        const next = bottles.find((b) => b.status === "unopened") ?? bottles[0];
+        choose(
+          next
+            ? { mode: "bottle", bottleId: next.id, productId: product.id }
+            : { mode: "bar", bottleId: "", productId: product.id },
+        );
+      },
+      onError: (error) =>
+        toast.error(error instanceof ApiError ? error.detail : "마실 병을 찾지 못했습니다"),
+    });
   const choose = (choice: Omit<Choice, "newName" | "newCategoryId">, newName = "") =>
     onPick({ ...choice, newName, newCategoryId: "" });
 
@@ -376,9 +380,9 @@ export function DrinkPicker({ onPick }: { onPick: (choice: Choice) => void }) {
             ])}
             coverId={product.cover_attachment_id}
             categoryPath={product.category_path}
-            busy={pickStocked.isPending && pickStocked.variables?.id === product.id}
-            disabled={pickStocked.isPending}
-            onClick={() => pickStocked.mutate(product)}
+            busy={lookup.isPending && lookup.variables?.id === product.id}
+            disabled={lookup.isPending}
+            onClick={() => pickStocked(product)}
           />
         )}
       </Section>

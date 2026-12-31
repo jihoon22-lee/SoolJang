@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, api, type CategoryNode } from "@/api/client";
-import { Drawer, DrawerFooter } from "@/components/ui/ModalDrawer";
+import { ConfirmDialog, Drawer, DrawerFooter } from "@/components/ui/ModalDrawer";
 import { Button, FieldLabel, SelectField } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { formatRating } from "@/format";
@@ -68,6 +68,7 @@ function TastingForm({
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
   const [recovery, setRecovery] = useState<{ failed: FailedPhoto[]; done: boolean } | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [askDrop, setAskDrop] = useState(false);
   // 병 없이 적는 술은 대개 밖에서 마신 것이라 장소부터 묻는다.
   const [askPlace, setAskPlace] = useState(initial.mode === "bar");
   const keep = useRef(false);
@@ -145,6 +146,11 @@ function TastingForm({
         setRecovery({ failed, done });
         return;
       }
+      // 저장하는 사이 창을 닫았다면 다시 보낼 화면이 없다. 모르고 지나가지 않게 알린다.
+      if (failed.length)
+        toast.error(
+          `시음은 저장했지만 사진 ${failed.length}장은 올리지 못했습니다. 술 상세의 ‘사진 추가’에서 다시 올려 주세요.`,
+        );
       if (done) {
         toast.success(
           emptied ? "시음 기록을 저장하고 다 마신 병으로 옮겼습니다" : "시음 기록을 저장했습니다",
@@ -189,9 +195,14 @@ function TastingForm({
     if (untouched) draft.discard();
     onOpenChange(false);
   }
+  // 다 마심으로 연 창은 병을 바꿔도 그 병을 비운 것으로 적는다.
+  const emptying = { pouredMl: null, left: "0" };
   function pickBottle(bottleId: string) {
     // 병을 바꾸면 그 병에 맞춰 다시 셈한다. 직접 적은 양만 남긴다.
-    const amount = { pouredMl: fields.left === "" ? fields.pouredMl : null, left: "" };
+    const amount =
+      finishing && bottleId
+        ? emptying
+        : { pouredMl: fields.left === "" ? fields.pouredMl : null, left: "" };
     setAskPlace(!bottleId);
     update({
       ...amount,
@@ -225,8 +236,16 @@ function TastingForm({
   }
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    submit();
+    // 답을 받지 못한 요청은 병이 그사이 바뀌었어도 보냈던 내용 그대로 다시 확인한다.
+    submit(Boolean(draft.pending));
   };
+  function emptyOnly() {
+    if (isOffline()) return toast.error("오프라인입니다. 연결한 뒤 다시 눌러 주세요.");
+    if (drink.bottle) finishOnly.mutate({ id: drink.bottle.id, version: drink.bottle.updated_at });
+  }
+  // 날짜는 비운 날로 쓰므로 잃는 것이 아니다.
+  const written =
+    photoFiles.length > 0 || isWorthKeeping({ ...fields, tastedOn: initial.tastedOn }, initial);
 
   if (recovery)
     return (
@@ -293,7 +312,12 @@ function TastingForm({
             onPick={(choice) => {
               setChoosing(false);
               setAskPlace(choice.mode === "bar");
-              update({ ...choice, pouredMl: null, left: "" });
+              update({
+                ...choice,
+                ...(finishing && choice.mode === "bottle"
+                  ? emptying
+                  : { pouredMl: null, left: "" }),
+              });
             }}
           />
         )}
@@ -323,18 +347,13 @@ function TastingForm({
         )}
         {showFields && (
           <DrawerFooter>
-            {finishing && drink.bottle?.status !== "finished" ? (
+            {finishing && fields.mode === "bottle" && drink.bottle?.status !== "finished" ? (
               <Button
                 variant="ghost"
                 size="lg"
                 loading={finishOnly.isPending}
                 disabled={busy || !drink.bottle || Boolean(draft.pending)}
-                onClick={() => {
-                  if (isOffline())
-                    return toast.error("오프라인입니다. 연결한 뒤 다시 눌러 주세요.");
-                  if (drink.bottle)
-                    finishOnly.mutate({ id: drink.bottle.id, version: drink.bottle.updated_at });
-                }}
+                onClick={() => (written ? setAskDrop(true) : emptyOnly())}
               >
                 기록 없이 비움만 표시
               </Button>
@@ -361,6 +380,17 @@ function TastingForm({
           </DrawerFooter>
         )}
       </form>
+      <ConfirmDialog
+        open={askDrop}
+        onOpenChange={setAskDrop}
+        title="적은 내용은 저장하지 않을까요?"
+        description="평점과 메모, 고른 사진을 지우고 병만 다 마신 것으로 표시합니다."
+        confirmLabel="저장하지 않고 비우기"
+        onConfirm={() => {
+          setAskDrop(false);
+          emptyOnly();
+        }}
+      />
     </Drawer>
   );
 }
