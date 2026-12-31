@@ -758,6 +758,7 @@ const qualityLabels = {
   missing_price: "가격 미기록",
   missing_vendor: "구매처 미지정",
   missing_volume: "규격 미등록",
+  missing_cover: "대표 이미지 없음",
   duplicate_vendors: "중복 구매처 후보",
   invalid_remaining: "잔량 모순",
   duplicate_products: "중복 제품 후보",

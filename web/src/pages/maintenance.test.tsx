@@ -184,3 +184,18 @@ it("백업이 늦거나 복원 시험에 실패한 뒤 상태 조회까지 끊�
   await screen.findByText("복원 검증 완료");
   expect(document.querySelectorAll("time")).toHaveLength(4);
 });
+
+it("대표 이미지가 없는 술을 모아 보이고 그 술로 바로 간다", async () => {
+  vi.mocked(api.qualityReport).mockResolvedValue({
+    ...quality,
+    missing_cover: [{ id: "p7", product_id: "p7", reason: "cover", label: "그림뿐인 술" }],
+    totals: { missing_cover: 1 },
+  });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /대표 이미지 없음\s*1건/ }));
+  expect(screen.getByText("그림뿐인 술")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /정리|열기|수정|보기/ })).toHaveAttribute(
+    "href",
+    "/cellar/p7",
+  );
+});
