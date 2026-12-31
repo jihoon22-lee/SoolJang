@@ -19,6 +19,7 @@ def found(title: str, page: str = "https://shop.example/item", image: str = "") 
         (WHISKY, "Glen Example 12y", "Glen Example 12 years bottle product photo"),
         (WINE, "샤토 엑상플", "샤토 엑상플 2016 레드와인 와인 병 제품 사진"),
         (WINE, "Château Exemple", "Château Exemple 2016 bottle product photo"),
+        (WINE, "Château Exemple 2016", "Château Exemple 2016 bottle product photo"),
         (Drink("예시주", kind="전통주"), "예시주", "예시주 전통주 병 제품 사진"),
         (Drink("예시주"), "예시주", "예시주 병 제품 사진"),
     ],

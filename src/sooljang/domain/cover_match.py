@@ -77,7 +77,8 @@ class Reading:
 def search_query(drink: Drink, name: str) -> str:
     korean = is_korean(name)
     name = re.sub(r"(\d+)\s*y\b", r"\1년" if korean else r"\1 years", name)
-    words = [name, str(drink.vintage or "")]
+    year = str(drink.vintage or "")
+    words = [name] if year in name else [name, year]
     if korean:
         path = [part.strip() for part in drink.kind.split(">")]
         words += [*reversed(path[:1] + path[1:][-1:]), "병 제품 사진"]
