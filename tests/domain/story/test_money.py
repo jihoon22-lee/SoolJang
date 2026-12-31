@@ -50,6 +50,13 @@ def test_only_paid_prices_and_real_ratings_enter_the_comparison() -> None:
     assert story(peers, replace(gift, unit_price=10_000.0)).compared_count == 6
 
 
+def test_a_small_lead_over_similar_drinks_is_not_called_worth_it() -> None:
+    peers = drinks([6] * 5, "와인", unit_price=2_000.0)
+    near = drink("조금 나음", "와인", rating=7.4, unit_price=2_000.0)
+    assert story(peers, near).worth.total == 0
+    assert _names(story(peers, replace(near, rating=7.5)).worth) == ["조금 나음"]
+
+
 def test_a_low_rating_is_never_called_worth_its_price() -> None:
     peers = drinks([3] * 5, "와인", unit_price=2_000.0)
     six = drink("여섯", "와인", rating=6, unit_price=2_000.0)
@@ -70,6 +77,14 @@ def test_types_are_compared_at_the_same_bottle_price() -> None:
     assert found.same_money == (
         "한 병 3만~6만 원이면 가 평균이 8.4점으로 높았고, 나 평균은 4.8점이었습니다.",
     )
+
+
+def test_the_same_price_is_not_enough_without_others_or_a_real_difference() -> None:
+    # 견줄 나머지가 다섯 종이 안 되면 말하지 않는다.
+    assert story(_band([9] * 6, "가", 40_000), _band([3] * 4, "나", 40_000)).same_money == ()
+    # 수가 많아 뚜렷해도 1점이 안 되는 차이는 고를 때 도움이 되지 않는다.
+    close = story(_band([6.9] * 40, "가", 40_000), _band([6] * 40, "나", 40_000))
+    assert close.same_money == ()
 
 
 @pytest.mark.parametrize(
@@ -134,6 +149,20 @@ def test_spending_keeps_large_categories_and_folds_small_ones() -> None:
     assert found.spending_note == (
         "가장 많이 남은 주종은 위스키(90%), 가장 적게 남은 주종은 맥주(20%)입니다."
     )
+
+
+def test_the_spending_sentence_agrees_with_the_rows_it_sits_on() -> None:
+    found = story(_bought("위스키", 900, 450), _bought("맥주", 60, 6), _bought("백주", 40, 40))
+    assert found.spending_note == (
+        "가장 많이 남은 주종은 백주(100%), 가장 적게 남은 주종은 맥주(10%)입니다."
+    )
+
+
+def test_what_is_left_never_costs_more_than_what_was_paid() -> None:
+    # 한 병만 값을 적고 두 병은 적지 않았으면 재고를 평균으로 어림한 값이 쓴 돈을 넘는다.
+    unpriced = drink("값 모름", "위스키", bottles=(bottle(1),))
+    [row] = story(_bought("위스키", 30_000, 90_000), unpriced).spending
+    assert (row.paid, row.left) == (30_000, 30_000)
 
 
 def test_spending_says_nothing_when_categories_are_left_alike() -> None:

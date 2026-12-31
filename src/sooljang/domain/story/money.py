@@ -12,6 +12,7 @@ from itertools import pairwise
 from sooljang.domain.story.records import (
     LIKED,
     Drink,
+    Gap,
     Path,
     Pick,
     Picks,
@@ -22,6 +23,7 @@ from sooljang.domain.story.records import (
     points,
     rating_of,
     root_of,
+    stand_out,
     won,
 )
 
@@ -31,9 +33,8 @@ WORTH_RATING = 7
 #: 한 병 값이 비슷한 술끼리 묶는 경계(원)와, 그 안에서 말할 만한 종류의 점수 차이.
 BANDS = (0, 5_000, 15_000, 30_000, 60_000, 100_000, 200_000, math.inf)
 BAND_GAP = 1.0
-#: 지출에서 따로 보여 줄 주종의 최소 몫과, 남은 몫을 견줄 만한 주종의 최소 몫과 차이.
+#: 지출에서 따로 보여 줄 주종의 최소 몫과, 남은 몫을 견줘 말할 만한 차이.
 SMALL_SHARE = Decimal("0.03")
-LARGE_SHARE = Decimal("0.05")
 LEFT_GAP = Decimal("0.3")
 UNCATEGORIZED = "주종 미지정"
 
@@ -83,16 +84,23 @@ def _band_name(low: float, high: float) -> str:
 
 def same_money(shelf: Shelf) -> tuple[str, ...]:
     """한 병 값이 비슷한 술 가운데 유독 점수가 높거나 낮았던 종류."""
-    said = []
+    gaps: dict[tuple[float, float, Path], Gap] = {}
+    means: dict[tuple[float, float, Path], float] = {}
     for low, high in pairwise(BANDS):
         band = [d for d in shelf.rated if d.bottle_price and low <= d.bottle_price < high]
-        gaps = [
-            (gap[0], path[-1], points(mean_of(drinks)), points(gap[1]))
-            for path, drinks in shelf.known_types(band).items()
-            if (gap := shelf.gap(drinks, band)) and abs(gap[0]) >= BAND_GAP
+        for path, drinks in shelf.known_types(band).items():
+            if gap := shelf.gap([(drinks, band)]):
+                gaps[low, high, path], means[low, high, path] = gap, mean_of(drinks)
+    clear = {key: gap for key, gap in stand_out(gaps).items() if abs(gap.size) >= BAND_GAP}
+    said = []
+    for low, high in pairwise(BANDS):
+        here = [
+            (gap.size, shelf.name_of(key[-1]), points(means[key]), points(means[key] - gap.size))
+            for key, gap in clear.items()
+            if key[:2] == (low, high)
         ]
-        best = max((g for g in gaps if g[0] > 0), default=None)
-        worst = min((g for g in gaps if g[0] < 0), default=None)
+        best = max((g for g in here if g[0] > 0), default=None)
+        worst = min((g for g in here if g[0] < 0), default=None)
         where = _band_name(low, high)
         if best and worst:
             said.append(
@@ -129,15 +137,12 @@ def spending_by_category(shelf: Shelf) -> tuple[tuple[Spending, ...], str | None
     rows = []
     for root, drinks in group_by(shelf.drinks, root_of).items():
         paid = sum((d.paid_total for d in drinks), Decimal(0))
-        # 재고 원가는 값을 적은 구매의 평균으로 어림한다. 값을 적지 않은 병이 섞여 있어도
-        # 쓴 돈보다 많이 남았다고 하지 않는다.
-        left = sum((min(d.left_value, d.paid_total) for d in drinks), Decimal(0))
+        left = sum((d.left_cost or Decimal(0) for d in drinks), Decimal(0))
         if paid > 0:
             name = root[0] if root else UNCATEGORIZED
             rows.append(Spending(name, root, shelf.categories.get(root), paid, left))
     rows.sort(key=lambda row: (-row.paid, row.name))
     total = sum((row.paid for row in rows), Decimal(0))
-    large = [row for row in rows if row.path and row.paid >= total * LARGE_SHARE]
     small = [row for row in rows if row.paid < total * SMALL_SHARE]
     if len(small) > 1:
         paid = sum((row.paid for row in small), Decimal(0))
@@ -145,9 +150,9 @@ def spending_by_category(shelf: Shelf) -> tuple[tuple[Spending, ...], str | None
         rows = [row for row in rows if row not in small]
         rows.append(Spending("기타", (), None, paid, left))
     note = None
-    if large:
-        most = max(large, key=lambda row: row.left_share)
-        least = min(large, key=lambda row: row.left_share)
+    if named := [row for row in rows if row.path]:
+        most = max(named, key=lambda row: row.left_share)
+        least = min(named, key=lambda row: row.left_share)
         if most.left_share - least.left_share >= LEFT_GAP:
             note = (
                 f"가장 많이 남은 주종은 {most.name}({most.left_share:.0%}), "

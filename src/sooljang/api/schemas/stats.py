@@ -110,6 +110,9 @@ class PeriodInsightsOut(BaseModel):
     purchases_count: int
     bottles_bought: int
     spend_total: Decimal | None
+    unpriced_purchases_count: int = Field(
+        description="기간 안의 구매 중 실구매가를 적지 않아 지출에 넣지 못한 건수"
+    )
     tastings_count: int
     poured_ml_total: int
     avg_tasting_rating: Decimal | None

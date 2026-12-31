@@ -2851,6 +2851,11 @@ export interface components {
             bottles_bought: number;
             /** Spend Total */
             spend_total: string | null;
+            /**
+             * Unpriced Purchases Count
+             * @description 기간 안의 구매 중 실구매가를 적지 않아 지출에 넣지 못한 건수
+             */
+            unpriced_purchases_count: number;
             /** Tastings Count */
             tastings_count: number;
             /** Poured Ml Total */

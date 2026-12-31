@@ -7,7 +7,7 @@ from collections.abc import Set
 from datetime import date
 from typing import Any
 
-from sqlalchemy import Numeric, Select, and_, cast, desc, func, literal, select, union_all
+from sqlalchemy import Numeric, Select, and_, case, cast, desc, func, literal, select, union_all
 from sqlalchemy.sql.selectable import CTE, CompoundSelect, Subquery
 
 from sooljang.domain.metrics import ML_PER_UNIT
@@ -102,17 +102,23 @@ def totals_query(
 
 
 def paid_prices_query(user_id: uuid.UUID) -> Select[Any]:
-    """돈을 치른 구매만으로 낸 제품의 100ml 값과 한 병 값. 선물(0원)과 미기록은 섞지 않는다."""
+    """돈을 치른 구매만으로 낸 제품의 100ml 값과 한 병 값.
+
+    선물(0원)과 미기록은 섞지 않는다. 용량이 다른 병을 섞어 샀으면 한 병 값은 ``NULL`` 이다.
+    """
     paid = (
         purchase_stats_rows_query(user_id, include_rating=False)
         .where(Purchase.unit_paid_price > 0)
         .subquery("paid")
     )
     amount = func.sum(paid.c.paid_amount)
+    volume = paid.c.paid_volume / paid.c.quantity
     return select(
         paid.c.product_id,
         (amount * ML_PER_UNIT / func.sum(paid.c.paid_volume)).label("per_100ml"),
-        (amount / func.sum(paid.c.quantity)).label("per_bottle"),
+        case(
+            (func.min(volume) == func.max(volume), amount / func.sum(paid.c.quantity)),
+        ).label("per_bottle"),
     ).group_by(paid.c.product_id)
 
 
@@ -265,6 +271,7 @@ def monthly_query(
             func.count().label("purchases_count"),
             func.sum(p.c.quantity).label("bottle_count"),
             func.sum(p.c.paid_amount).label("paid_total"),
+            func.count().filter(p.c.paid_amount.is_(None)).label("unpriced_count"),
         )
         .group_by("month")
         .subquery("bought")
@@ -276,6 +283,7 @@ def monthly_query(
             bought.c.purchases_count,
             bought.c.bottle_count,
             bought.c.paid_total,
+            bought.c.unpriced_count,
             tasted.c.tasting_count,
             tasted.c.poured_ml,
             tasted.c.rated_count,

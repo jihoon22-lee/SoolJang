@@ -143,6 +143,47 @@ def test_only_paid_purchases_set_the_price_of_a_drink(api_client: TestClient, pr
     )
 
 
+def test_price_of_a_bottle_is_told_only_when_the_bottles_are_the_same_size(
+    api_client: TestClient, prefix: str
+) -> None:
+    for name, sizes in (("한 가지 용량", (500, 500)), ("다른 용량", (500, 1000))):
+        product = _post(
+            api_client,
+            f"{prefix}/products",
+            {
+                "name": name,
+                "personal_rating": 9,
+                "skus": [{"volume_ml": size} for size in sorted(set(sizes))],
+            },
+        )
+        skus = {sku["volume_ml"]: sku["id"] for sku in product["skus"]}
+        for size, price in zip(sizes, ("20000", "30000"), strict=True):
+            _add_purchase(api_client, prefix, sku_id=skus[size], unit_paid_price=price)
+        for bottle in api_client.get(
+            f"{prefix}/bottles", params={"product_id": product["id"]}
+        ).json():
+            finished = api_client.post(f"{prefix}/bottles/{bottle['id']}:finish", json={})
+            assert finished.status_code == 200, finished.text
+
+    picks = _story(api_client, prefix)["rebuy"]["items"]
+    assert {pick["drink"]["name"]: pick["reason"] for pick in picks} == {
+        "한 가지 용량": "2병 마심 · 한 병 25,000원",
+        "다른 용량": "2병 마심",
+    }
+
+
+def test_free_bottles_count_as_recorded_but_blank_prices_do_not(
+    api_client: TestClient, prefix: str
+) -> None:
+    for name, price in (("산 술", "15000"), ("받은 술", "0"), ("값을 모르는 술", None)):
+        _drink(api_client, prefix, name, price, price)
+    [unrated] = _story(api_client, prefix)["now"]
+    assert unrated["note"] == (
+        "점수가 없는 보유 술 3종(값을 적은 2종의 산 값 30,000원) 가운데 "
+        "두 병 이상 있거나 열어 둔 술입니다."
+    )
+
+
 def test_bottles_in_hand_are_offered_with_the_one_to_pour(
     api_client: TestClient, prefix: str
 ) -> None:
@@ -160,10 +201,12 @@ def test_bottles_in_hand_are_offered_with_the_one_to_pour(
     groups = {group["key"]: group for group in _story(api_client, prefix)["now"]}
     assert set(groups) == {"open", "unrated"}
     [pour] = groups["open"]["picks"]["items"]
-    assert (pour["bottle_id"], pour["reason"]) == (stock[0]["id"], "연 지 200일")
+    assert (pour["bottle_id"], pour["reason"]) == (stock[0]["id"], "개봉 200일")
     [unrated] = groups["unrated"]["picks"]["items"]
     assert (unrated["drink"]["id"], unrated["reason"]) == (waiting["id"], "2병")
-    assert groups["unrated"]["note"] == "점수가 없는 보유 술 2종 · 산 값 130,000원"
+    assert groups["unrated"]["note"] == (
+        "점수가 없는 보유 술 2종(산 값 130,000원) 가운데 두 병 이상 있거나 열어 둔 술입니다."
+    )
 
     # 잔량이 1/4 아래로 내려가면 홈과 같은 안내로 옮겨 간다.
     url = f"{prefix}/bottles/{stock[0]['id']}:remaining"

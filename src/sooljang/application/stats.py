@@ -33,8 +33,8 @@ from sooljang.infrastructure.database.stats_sql import (
 DEFAULT_RANKING_LIMIT = 10
 UNCATEGORIZED_LABEL = "주종 미지정"
 UNKNOWN_LABEL = "미상"
-#: 빈 달을 채우는 최대 범위. 먼 옛날 날짜가 하나 섞여도 빈 칸이 끝없이 늘지 않게 한다.
-MAX_FILLED_MONTHS = 120
+#: 빈 달을 채우는 최대 범위(50년). 잘못 적은 먼 옛날 날짜가 섞여도 빈 칸이 끝없이 늘지 않게 한다.
+MAX_FILLED_MONTHS = 600
 
 GroupDimension = Literal["category", "vendor", "country", "vintage_decade"]
 PivotMetric = Literal[
@@ -382,6 +382,7 @@ async def get_period_insights(
         "purchases_count": sum(int(m.purchases_count or 0) for m in months),
         "bottles_bought": sum(int(m.bottle_count or 0) for m in months),
         "spend_total": _money(_sum_decimal(m.paid_total for m in months)),
+        "unpriced_purchases_count": sum(int(m.unpriced_count or 0) for m in months),
         "tastings_count": sum(int(m.tasting_count or 0) for m in months),
         "poured_ml_total": sum(int(m.poured_ml or 0) for m in months),
         "avg_tasting_rating": (

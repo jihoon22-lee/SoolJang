@@ -48,12 +48,19 @@ def _to_pour(drink: Drink) -> StockBottle:
     return min(drink.bottles, key=order)
 
 
+def _spoken(day: datetime.date, today: datetime.date) -> str:
+    """``4월 25일``. 해가 다르면 ``2025년 4월 25일``."""
+    year = "" if day.year == today.year else f"{day.year}년 "
+    return f"{year}{day.month}월 {day.day}일"
+
+
 def _closed(drink: Drink) -> int:
     return sum(not bottle.is_open for bottle in drink.bottles)
 
 
 def _soon(shelf: Shelf, drink: Drink) -> _Chosen:
     """연 날을 아는 병. 홈의 "먼저 마시면 좋은 병"과 같은 참고 기준을 쓴다."""
+    found = []
     for bottle in drink.bottles:
         days = (shelf.today - bottle.opened_on).days if bottle.opened_on else 0
         advice = opened_shelf_life_advice(
@@ -64,16 +71,16 @@ def _soon(shelf: Shelf, drink: Drink) -> _Chosen:
         )
         if advice and advice.level != "fresh":
             order = (advice.level != "drink_soon", -days, drink.name)
-            return order, Pick(drink, advice.label, bottle.id)
-    return None
+            found.append((order, Pick(drink, advice.label, bottle.id)))
+    return min(found, key=lambda chosen: chosen[0]) if found else None
 
 
 def _open_liked(shelf: Shelf, drink: Drink) -> _Chosen:
     bottle = _to_pour(drink)
     if not bottle.is_open or rating_of(drink) < LIKED:
         return None
-    days = (shelf.today - bottle.opened_on).days if bottle.opened_on else None
-    reason = "열어 둔 병" if days is None else f"연 지 {days}일" if days > 0 else "오늘 연 병"
+    days = (shelf.today - bottle.opened_on).days if bottle.opened_on else -1
+    reason = f"개봉 {days}일" if days > 0 else "오늘 개봉" if days == 0 else "열어 둔 병"
     return best_first(drink), Pick(drink, reason, bottle.id)
 
 
@@ -96,18 +103,21 @@ def _stocked(_shelf: Shelf, drink: Drink) -> _Chosen:
     return order, Pick(drink, f"{count}병", _to_pour(drink).id)
 
 
-def _many_beers(_shelf: Shelf, drink: Drink) -> _Chosen:
+def _many_beers(shelf: Shelf, drink: Drink) -> _Chosen:
     count, bottle = _closed(drink), _to_pour(drink)
     if count < MANY_BEERS or resolve_flavor_group(drink.path) != "beer":
         return None
-    since = f" · {bottle.purchased_on}에 산 병부터" if bottle.purchased_on else ""
+    day = bottle.purchased_on
+    since = f" · {_spoken(day, shelf.today)}에 산 병부터" if day else ""
     return (-count, drink.name), Pick(drink, f"{count}병{since}", bottle.id)
 
 
 def _unrated_note(shelf: Shelf) -> str:
     waiting = [d for d in shelf.drinks if d.bottles and d.rating is None]
-    value = sum((d.left_value for d in waiting), Decimal(0))
-    return f"점수가 없는 보유 술 {len(waiting)}종 · 산 값 {won(value)}"
+    costs = [cost for d in waiting if (cost := d.left_cost) is not None]
+    known = "" if len(costs) == len(waiting) else f"값을 적은 {len(costs)}종의 "
+    value = f"({known}산 값 {won(sum(costs, Decimal(0)))})" if costs else ""
+    return f"점수가 없는 보유 술 {len(waiting)}종{value} 가운데 두 병 이상 있거나 열어 둔 술입니다."
 
 
 def _beer_note(shelf: Shelf) -> str:
@@ -119,14 +129,19 @@ def _beer_note(shelf: Shelf) -> str:
         if not bottle.is_open
     ]
     known = [day for day in days if day]
-    since = f" · 산 날을 아는 {len(known)}병은 {min(known)}부터 샀습니다" if known else ""
-    return f"안 딴 맥주 {len(days)}병{since}"
+    if not known:
+        return f"안 딴 맥주는 모두 {len(days)}병입니다."
+    first = _spoken(min(known), shelf.today)
+    return (
+        f"안 딴 맥주는 모두 {len(days)}병입니다. "
+        f"산 날을 아는 {len(known)}병은 {first}부터 산 것입니다."
+    )
 
 
 _RULES = (
     ("soon", "먼저 비울 술", _soon, None),
     ("open", "열어 둔 좋아하는 술", _open_liked, None),
-    ("unrated", "사 두고 점수를 남기지 않은 술", _unrated, _unrated_note),
+    ("unrated", "아직 점수를 남기지 않은 술", _unrated, _unrated_note),
     ("stocked", "좋아하는데 여러 병 남은 술", _stocked, None),
     ("beer", "많이 남은 맥주", _many_beers, _beer_note),
 )

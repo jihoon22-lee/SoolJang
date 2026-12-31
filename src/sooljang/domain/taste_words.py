@@ -12,8 +12,6 @@ from dataclasses import dataclass
 from functools import cache, lru_cache
 from typing import Any, Literal
 
-from sooljang.domain.flavor_taxonomy import FLAVOR_TAXONOMY
-
 Level = Literal["high", "mid", "low"]
 
 
@@ -35,15 +33,20 @@ TASTE_TERMS: tuple[TasteTerm, ...] = (
     TasteTerm(
         "단맛",
         ("단맛", "단 맛", "달달", "달큰", "달큼", "달콤", "달짝", "달착", "당도", "잔당")
-        + ("달고", "달지", "달게", "달면", "달았"),
-        but=("달지나", "달고나"),
+        + ("달고", "달다", "달지", "달게", "달면", "달았"),
+        but=("달지나", "달고나", "매달", "일단 맛", "식당도", "해당도"),
     ),
-    TasteTerm("산미", ("산미", "산도", "새콤", "상큼", "신맛", "신 맛"), ("산미/요거트",)),
+    TasteTerm(
+        "산미",
+        ("산미", "산도", "새콤", "상큼", "신맛", "신 맛"),
+        ("산미/요거트",),
+        but=("탄산도", "마신맛", "마신 맛"),
+    ),
     TasteTerm("산미", ("시큼", "사워"), ("사워/펑키", "산미/요거트")),
     TasteTerm("쓴맛", ("쓴맛", "쓴 맛", "씁쓸", "씁쓰", "쌉싸", "쌉쌀", "쓰게", "쓰고")),
     TasteTerm("알코올", ("알코올", "알콜", "부즈", "타격감")),
-    TasteTerm("탄산", ("탄산", "톡쏘", "톡 쏘"), but=("탄산수",)),
-    TasteTerm("탄산", ("청량", "크리스프"), ("크리스프",)),
+    TasteTerm("탄산", ("탄산", "톡쏘", "톡 쏘"), but=("탄산수", "무탄산")),
+    TasteTerm("탄산", ("청량", "크리스프"), ("크리스프",), but=("청량리",)),
     TasteTerm("탄닌", ("탄닌", "타닌", "떫")),
     TasteTerm("바디", ("바디",)),
     TasteTerm("바디", ("묵직", "무거운", "무겁"), level="high"),
@@ -52,6 +55,7 @@ TASTE_TERMS: tuple[TasteTerm, ...] = (
     TasteTerm("부드러움", ("부드러", "부드럽")),
     TasteTerm("부드러움", ("크리미",), ("크리미",)),
     TasteTerm("여운", ("피니시", "피니쉬", "여운", "잔향")),
+    TasteTerm("여운", ("긴 피니시", "긴 피니쉬", "긴 여운", "긴 잔향"), level="high"),
     TasteTerm(
         "깔끔함",
         ("깔끔", "드라이", "담백"),
@@ -89,11 +93,13 @@ TASTE_TERMS: tuple[TasteTerm, ...] = (
         "감귤",
         ("시트러스", "레몬", "오렌지", "자몽", "라임", "감귤", "유자"),
         ("시트러스", "시트러스/자몽"),
+        but=("오렌지 와인", "오렌지와인", "프라임", "라임스톤", "보유자", "소유자"),
     ),
     TasteTerm(
         "사과·배",
         ("사과", "서양배", " 배향", " 배 향", " 배맛", " 배 맛"),
         ("청사과/배", "배/사과"),
+        but=(" 배 맛있",),
     ),
     TasteTerm(
         "복숭아·살구",
@@ -111,13 +117,19 @@ TASTE_TERMS: tuple[TasteTerm, ...] = (
     TasteTerm(
         "포도",
         ("포도",),
-        but=("건포도", "포도주", "포도로", "포도가", "포도를", "포도 품종", "포도품종"),
+        but=("건포도", "포도주", "포도밭", "포도로", "포도가", "포도를", "포도 품종", "포도품종"),
     ),
-    TasteTerm("꽃", ("꽃", "플로럴", "화사", "장미"), ("플로럴", "꽃향")),
+    TasteTerm(
+        "꽃",
+        ("꽃", "플로럴", "화사", "장미"),
+        ("플로럴", "꽃향"),
+        but=("불꽃", "눈꽃", "꽃등심", "꽃게"),
+    ),
     TasteTerm(
         "견과",
         ("견과", "너티", "아몬드", "땅콩", "호두", "헤이즐넛", "밤맛", "밤 맛"),
         ("견과류", "고소한 견과"),
+        but=("밤 맛있",),
     ),
     TasteTerm("바닐라·카라멜", ("바닐라",), ("바닐라", "오크/바닐라", "바닐라/카라멜")),
     TasteTerm(
@@ -129,7 +141,7 @@ TASTE_TERMS: tuple[TasteTerm, ...] = (
         "오크",
         ("오크", "우디", "나무 향", "나무향", "나무 맛", "나무맛"),
         ("오크/우디", "오크/바닐라", "건과일/오크"),
-        but=("오크통",),
+        but=("오크통", "오크숙성", "오크 숙성"),
     ),
     TasteTerm("초콜릿·커피", ("초콜릿", "초코", "카카오"), ("다크초콜릿", "초콜릿")),
     TasteTerm("초콜릿·커피", ("커피", "로스트", "로스팅", "에스프레소"), ("로스트/커피",)),
@@ -137,6 +149,7 @@ TASTE_TERMS: tuple[TasteTerm, ...] = (
         "피트·훈연",
         ("피트", "스모크", "스모키", "훈제", "훈연", "담배", "시가 향", "시가향"),
         ("피트/스모크", "스모키"),
+        but=("논피트", "논 피트", "언피트"),
     ),
     TasteTerm("가죽·흙", ("가죽", "흙"), ("가죽/흙내", "아가베/어시")),
     TasteTerm(
@@ -155,6 +168,7 @@ TASTE_TERMS: tuple[TasteTerm, ...] = (
         "고소함",
         ("고소", "구수", "비스킷", "곡물", "맥아", "몰트 향", "몰트향", "몰트 맛", "몰트맛"),
         ("몰트/비스킷", "쌀/곡물"),
+        but=("싱글몰트", "싱글 몰트"),
     ),
     TasteTerm("고소함", ("쌀 향", "쌀향", "쌀 맛", "쌀맛"), ("쌀/곡물", "누룩/곡물")),
     TasteTerm("누룩", ("누룩",), ("누룩/곡물",)),
@@ -191,26 +205,43 @@ _NEEDS_LEVEL = frozenset({"바디", "여운"})
 _AXIS_NAMES = {"body": "바디", "sweetness": "단맛", "acidity": "산미", "finish": "여운"}
 
 # 한 문장에 여러 맛이 이어질 때 다른 맛의 세기를 끌어오지 않도록 끊는 자리.
+# "피니시에 은은한 바닐라"의 은은함은 바닐라의 것이다.
 _BREAK = re.compile(
     r"[.,!?\n;/()~]|지만|으나|면서도?|[인는은]데|며|함께|고(?=\s)|나(?=\s)|(?<=[가-힣])[와과](?=\s)"
+    r"|에(?:서|는|도|선)?(?=\s)"
 )
+# "전체적으로", "종류별로", "넘길 때"처럼 다른 낱말에 든 글자는 세기가 아니다.
 _LOW = re.compile(
     r"은은|은근|약간|살짝|조금(?! ?더)|좀 ?(?:약|덜)|미약|미세|미량|덜|옅|연한|연하|슬쩍|살며시"
-    r"|약(?:하|한|했|함)|적(?:고|은|었|어|으)|낮|별로|그다지|거의|떨어지|짧"
+    r"|약(?:하|한|했|함)|낮(?!에|술)|그다지|거의|떨어지|짧"
+    r"|(?<![가-힣])(?:적(?:고|은|었|어|으|게)|별로)"
     r"|(?:강하|과하|심하|진하|높|많|크|세)지(?:는|도)? ?않"
 )
 _HIGH = re.compile(
     r"강하(?!지)|강한|강렬|강력|강했|강함|진하(?!지)|진한|상당|꽤|제법|굉장|매우|아주|정말|훨씬"
-    r"|확연|확실|확 |뚜렷|두드러|풍부|가득|듬뿍|지배|메인|많(?!지)|높(?!지)|세고|세게|센 |길"
+    r"|확연|확실|확 |뚜렷|두드러|풍부|가득|듬뿍|지배|(?<!도)메인|많(?!지)|높(?!지)|세고|세게|센 "
+    r"|(?<![가-힣])길"
 )
 # "강하지 않다"는 약하다는 말이고, "단맛보다는 산미"는 단맛이 아니라는 말이다.
+# "끝없이 이어진다"는 없다는 말이 아니다.
 _NONE = re.compile(
-    r"전혀|없(?!이 )|^[^.,]{0,5}보(?:단|다는)"
+    r"전혀|없(?!이 )|^[^.,]{0,4}(?<![끝한])없이|^[^.,]{0,5}보(?:단|다는)|^(?:는|도)? ?않"
+    r"|^[^.,뿐]{0,4}아니(?:고|라|다|며)"
+    r"|(?:안|못) (?:느[껴꼈끼낀낌]|나[는고며]|난다|났|보이|보여|찾)"
     r"|(?<!강하)(?<!과하)(?<!심하)(?<!진하)(?<!높)(?<!많)(?<!크)(?<!세)지(?:는|도)? ?않"
 )
-_ALMOST = re.compile(r"별로|크게|그다지|거의|그렇게|생각보다")
+_ALMOST = re.compile(r"(?<![가-힣])별로|크게|그다지|거의|그렇게|생각보다")
+_NOT = re.compile(r"(?<![가-힣])안 $")
 # 재료나 기대를 적은 말은 맛본 것이 아니다.
-_NOT_TASTED = re.compile(r"[^.,]{0,7}(?:들어가|첨가|로 만|넣(?!은 (?:듯|것 같))|함유|기대)")
+_NOT_TASTED = re.compile(
+    r"[^.,]{0,7}(?:들어(?:가|간|갔|감)|첨가|로 (?:만|빚)|사용|넣(?!은 (?:듯|것 같))|함유|기대)"
+)
+
+# 태그를 제안할 때 거르는, 그 맛이 없었다는 말. 화면에서도 쓰므로 뒤돌아보는 문법은 쓰지 않는다.
+_DENIED = (
+    r"(?:[^.,!?\n]{0,5}(?:전혀|(?:거의 )?없(?!이)|(?:느껴지|나|보이)지(?:는|도)? ?않"
+    r"|(?:안|못) (?:느|나[는고며]|난|났))|[^.,!?\n]{0,3} 없이)"
+)
 
 _RANK: dict[Level, int] = {"high": 3, "low": 2, "mid": 1}
 _BEFORE, _AFTER = 16, 18
@@ -225,11 +256,11 @@ class TasteHit:
     quote: str = ""
 
 
-def _pattern(terms: Sequence[TasteTerm]) -> str:
+def _pattern(terms: Sequence[TasteTerm], denied: str = "(?!)") -> str:
     """첫 묶음이 잡히면 맛을 가리키는 말이다. 맛이 아닌 말을 먼저 대 보아 그 안에서 찾지 않는다."""
     but = "|".join(word for term in terms for word in term.but) or "(?!)"
     words = "|".join(word for term in terms for word in term.words)
-    return f"(?:{but})|({words})"
+    return f"(?:{but})|(?:{words}){denied}|({words})"
 
 
 @cache
@@ -243,7 +274,7 @@ def _clause(text: str, start: int, end: int) -> tuple[str, str]:
     for mark in _BREAK.finditer(text, head, tail):
         if mark.end() <= start:
             head = mark.end()
-        elif mark.start() >= end:
+        elif mark.end() >= end:  # "달지만", "달고"처럼 낱말 안에서 마디가 끝나기도 한다.
             tail = mark.end()
             break
     return text[head:start], text[end:tail]
@@ -251,7 +282,7 @@ def _clause(text: str, start: int, end: int) -> tuple[str, str]:
 
 def _strength(before: str, after: str) -> Level | None:
     """낱말에서 가장 가까운 꾸밈말로 세기를 정한다. 없다고 적었으면 ``None``."""
-    if _NONE.search(after):
+    if _NONE.search(after) or _NOT.search(before):
         return "low" if _ALMOST.search(before + after) else None
     near: list[tuple[int, Level]] = []
     marks: tuple[tuple[re.Pattern[str], Level], ...] = ((_LOW, "low"), (_HIGH, "high"))
@@ -274,11 +305,12 @@ def _quote(text: str, start: int, end: int) -> str:
     return f"{'…' if first > head else ''}{piece}{'…' if last < tail else ''}"
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=16_384)
 def find_taste_words(text: str) -> Mapping[str, TasteHit]:
     """글에서 찾은 맛과 세기. 같은 맛을 여러 번 적었으면 세기를 밝힌 쪽을 남긴다.
 
-    적어 둔 글은 거의 바뀌지 않아 한 번 읽은 결과를 메모리에 두고 다시 쓴다.
+    적어 둔 글은 거의 바뀌지 않아 한 번 읽은 결과를 메모리에 두고 다시 쓴다. 글이 이 수를 넘으면
+    볼 때마다 처음부터 읽게 되므로 넉넉히 잡는다(한 건에 약 1.5KB).
     """
     # 글머리에서도 앞이 빈 낱말(" 배향")을 찾도록 한 칸 띄운다.
     padded = f" {text}"
@@ -366,4 +398,4 @@ def tag_patterns() -> dict[str, str]:
     for term in TASTE_TERMS:
         for tag in term.tags:
             terms.setdefault(tag, []).append(term)
-    return {tag: _pattern(terms[tag]) for tags in FLAVOR_TAXONOMY.values() for tag in tags}
+    return {tag: _pattern(found, _DENIED) for tag, found in terms.items()}

@@ -166,12 +166,19 @@ def test_monthly_aggregates_count_zero_ratings_free_and_unknown_values_separatel
     assert data["avg_tasting_rating"] == "4.7" and data["poured_ml_total"] == 70
     assert data["spend_total"] == "0.00"
     assert data["missing_price_purchases_count"] == 2
+    assert data["unpriced_purchases_count"] == 1
     assert data["unrated_in_stock_count"] == 1
     assert data["rated_tastings_count"] == 3 and data["undated_purchases_count"] == 1
     one_day = {"date_from": "2026-02-01", "date_to": "2026-02-01"}
     day = api_client.get(f"{stats}/insights", params=one_day).json()
     assert day["spend_total"] is None and day["avg_tasting_rating"] is None
     assert day["unrated_in_stock_count"] == 1 and day["missing_price_purchases_count"] == 2
+    assert day["unpriced_purchases_count"] == 1
+    january = {"date_from": "2026-01-01", "date_to": "2026-01-31"}
+    gift = api_client.get(f"{stats}/insights", params=january).json()
+    assert gift["purchases_count"] == 1 and gift["unpriced_purchases_count"] == 0
+    everything = api_client.get(f"{stats}/insights").json()
+    assert everything["unpriced_purchases_count"] == everything["missing_price_purchases_count"]
     assert api_client.get(f"{stats}/by-category", params=one_day).json()[0]["total_spend"] is None
     assert api_client.get(f"{stats}/by-category", params={"date_from": "2027-01-01"}).json() == []
 
@@ -196,9 +203,14 @@ def test_months_without_records_are_filled_within_the_period(
         ("2026-03", 0),
         ("2026-04", 0),
     ]
-    # 아주 오래된 날짜가 섞이면 빈 달을 채우지 않는다.
+    # 십 년 넘게 거슬러 적어도 빈 달을 빼지 않는다.
+    _add_purchase(api_client, prefix, sku_id=product["skus"][0]["id"], purchased_on="2003-02-03")
+    long = months()
+    assert (long[0], long[1], long[-1]) == (("2003-02", 1), ("2003-03", 0), ("2026-02", 1))
+    assert len(long) == 23 * 12 + 1
+    # 잘못 적은 먼 옛날 날짜가 섞이면 빈 달을 채우지 않는다.
     _add_purchase(api_client, prefix, sku_id=product["skus"][0]["id"], purchased_on="0926-02-03")
-    assert months() == [("0926-02", 1), ("2025-11", 1), ("2026-02", 1)]
+    assert months() == [("0926-02", 1), ("2003-02", 1), ("2025-11", 1), ("2026-02", 1)]
 
 
 def test_pivot_ratings_count_each_drink_once_and_value_needs_both_inputs(

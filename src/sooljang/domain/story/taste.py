@@ -9,11 +9,10 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
-from statistics import fmean, stdev
+from statistics import fmean
 from typing import Literal
 
 from sooljang.domain.story.records import (
-    CLEAR,
     MIN_FREEDOM,
     MIN_SAMPLE,
     MIN_SPREAD,
@@ -28,15 +27,19 @@ from sooljang.domain.story.records import (
     price_pairs,
     rating_of,
     root_of,
+    stand_out,
 )
 
 #: 한 종류에서 유독 자주 적은 맛으로 보는 최소 횟수와 몫의 차이.
 OWN_WORD_COUNT = 3
 OWN_WORD_GAP = 0.15
+#: 값에 따른 기울기가 우연으로 보기 어려운 정도. 표준오차의 몇 배인지로 잰다.
+CLEAR = 2.0
 #: 값과 점수는 한 주종에서 이만큼 견줄 수 있고 값이 이만큼 벌어졌을 때만 본다.
 PRICE_SAMPLE = 20
 PRICE_RANGE = 2.0
-#: 값이 두 배여도 점수가 이만큼 오르지 않으면 값과 상관없다고 본다.
+#: 같은 종류에서 값이 두 배여도, 표의 가장 싼 칸과 비싼 칸 사이에서도 점수가 이만큼 오르지 않으면
+#: 값을 더 줘도 점수가 높지 않았다고 본다.
 SMALL_GAIN = 0.5
 
 
@@ -112,13 +115,15 @@ def _own_words(shelf: Shelf) -> dict[Path, tuple[str, ...]]:
 
 def type_tastes(shelf: Shelf) -> tuple[TypeTaste, ...]:
     words = _own_words(shelf)
+    gaps = {path: shelf.gap([(drinks, shelf.rated)]) for path, drinks in shelf.types.items()}
+    clear = stand_out({path: gap for path, gap in gaps.items() if gap})
     found = []
     for path, drinks in shelf.types.items():
-        gap, _ = shelf.gap(drinks, shelf.rated) or (0.0, 0.0)
+        gap = clear[path].size if path in clear else 0.0
         scores = Counter(math.floor(rating_of(d) + 0.5) for d in drinks)
         found.append(
             TypeTaste(
-                name=path[-1],
+                name=shelf.name_of(path),
                 path=path,
                 category_id=shelf.categories.get(path),
                 count=len(drinks),
@@ -133,28 +138,29 @@ def type_tastes(shelf: Shelf) -> tuple[TypeTaste, ...]:
 
 
 def word_tastes(shelf: Shelf) -> tuple[WordTaste, ...]:
-    """맛에 따라 점수가 갈렸는지 본다. 종류 때문에 갈린 것은 종류의 평균을 빼 걸러 낸다."""
-    beyond = {
-        d.id: gap
-        for d in shelf.rated
-        if d.tastes is not None and (gap := shelf.beyond_type(d)) is not None
-    }
-    if len(beyond) <= MIN_FREEDOM:
-        return ()
-    spread = max(MIN_SPREAD, stdev(beyond.values()))
-    by_word: dict[str, list[Drink]] = defaultdict(list)
-    for drink in shelf.rated:
-        if drink.id in beyond:
+    """맛에 따라 점수가 갈렸는지 본다.
+
+    좋아하는 종류에 자주 적는 맛이라고 그 맛을 좋아하는 것은 아니다. 글을 적은 술만 두고, 같은
+    종류 안에서 그 맛을 적은 술과 적지 않은 술을 견준다.
+    """
+    noted = shelf.by_type(d for d in shelf.rated if d.tastes is not None)
+    by_word: dict[str, dict[Path, list[Drink]]] = defaultdict(lambda: defaultdict(list))
+    for path, drinks in noted.items():
+        for drink in drinks:
             for word in drink.tastes or ():
-                by_word[word].append(drink)
+                by_word[word][path].append(drink)
+    # 종류 전체가 적은 맛은 견줄 술이 없다.
+    compared = {
+        word: [(some, noted[path]) for path, some in groups.items() if some != noted[path]]
+        for word, groups in by_word.items()
+    }
+    gaps = {word: shelf.gap(pairs) for word, pairs in compared.items()}
     found = []
-    for word, drinks in by_word.items():
-        gap = fmean(beyond[d.id] for d in drinks)
-        if len(drinks) < MIN_SAMPLE or abs(gap) < CLEAR * spread / math.sqrt(len(drinks)):
-            continue
-        ranked = sorted(drinks, key=best_first, reverse=gap < 0)
+    for word, gap in stand_out({word: gap for word, gap in gaps.items() if gap}).items():
+        drinks = [drink for some, _ in compared[word] for drink in some]
+        ranked = sorted(drinks, key=best_first, reverse=gap.size < 0)
         picks = tuple(Pick(d, (d.tastes or {}).get(word, "")) for d in ranked[:MIN_SAMPLE])
-        found.append(WordTaste(word, len(drinks), gap, picks))
+        found.append(WordTaste(word, len(drinks), gap.size, picks))
     return tuple(sorted(found, key=lambda w: (-w.gap, w.word)))
 
 
@@ -199,6 +205,15 @@ def _slope(groups: Iterable[Sequence[tuple[float, float]]]) -> _Slope | None:
     return _Slope(len(xs), change, max(MIN_SPREAD, math.sqrt(noise)) / math.sqrt(width))
 
 
+def _round_limit(last: float, following: float) -> float:
+    """두 칸 사이에서 가장 어림한 값. 어느 술도 칸을 옮기지 않는다."""
+    for unit in (100_000, 50_000, 10_000, 5_000, 1_000, 500, 100, 50, 10):
+        limit = float(math.ceil(last / unit) * unit)
+        if limit < following:
+            return limit
+    return last
+
+
 def _price_steps(pairs: Sequence[tuple[float, float]]) -> tuple[PriceStep, ...]:
     """값 순으로 세 칸, 모자라면 두 칸. 같은 값은 한 칸에 둔다."""
     prices = [price for price, _ in pairs]
@@ -206,10 +221,11 @@ def _price_steps(pairs: Sequence[tuple[float, float]]) -> tuple[PriceStep, ...]:
         cuts = [prices[len(prices) * part // parts - 1] for part in range(1, parts)]
         edges = [0, *(bisect_right(prices, cut) for cut in cuts), len(prices)]
         if all(end - start >= MIN_SAMPLE for start, end in pairwise(edges)):
+            limits = [_round_limit(prices[edge - 1], prices[edge]) for edge in edges[1:-1]]
             return tuple(
                 PriceStep(low, high, end - start, fmean(rating for _, rating in pairs[start:end]))
                 for (low, high), (start, end) in zip(
-                    pairwise([None, *cuts, None]), pairwise(edges), strict=True
+                    pairwise([None, *limits, None]), pairwise(edges), strict=True
                 )
             )
     return ()
@@ -230,14 +246,17 @@ def price_tastes(shelf: Shelf) -> tuple[PriceTaste, ...]:
         steps = _price_steps(pairs)
         if not steps or pairs[len(pairs) * 9 // 10][0] < pairs[len(pairs) // 10][0] * PRICE_RANGE:
             continue
-        climbs = overall.rises and steps[-1].mean - steps[0].mean >= 1
+        climb = steps[-1].mean - steps[0].mean
+        climbs = overall.rises and climb >= 1
         verdict: Literal["rises", "flat", "by_type"]
         if climbs and inside.rises:
             verdict, said = "rises", "비쌀수록 점수가 높았습니다."
         elif climbs and inside.unclear:
             verdict = "by_type"
             said = "비싼 술의 점수가 높았지만, 같은 종류끼리 견주면 차이가 뚜렷하지 않습니다."
-        elif max(inside.most, overall.most) < SMALL_GAIN:
+        elif overall.rises or inside.rises:
+            continue
+        elif max(inside.most, climb) < SMALL_GAIN:
             verdict, said = "flat", "값을 더 줘도 점수가 높지 않았습니다."
         else:
             continue
