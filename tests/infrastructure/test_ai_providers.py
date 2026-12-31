@@ -65,6 +65,36 @@ async def test_generate_json_openai_responses_api_with_vision(
     assert user_parts[1]["type"] == "input_image"
 
 
+@pytest.mark.parametrize("prompt", ['{"query": "합성 술"}', "Reply in JSON.", "json 으로 답하세요"])
+async def test_openai_user_message_always_mentions_json(
+    monkeypatch: pytest.MonkeyPatch, prompt: str
+) -> None:
+    """JSON 출력 형식은 사용자 메시지에 이 낱말이 없으면 HTTP 400 으로 거절된다."""
+    sent: list[str] = []
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs: Any) -> None:
+            self.responses = self
+
+        async def create(self, **kwargs: Any) -> Any:
+            sent.append(kwargs["input"][0]["content"][0]["text"])
+            return SimpleNamespace(output_text="{}")
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(ai_providers, "AsyncOpenAI", FakeOpenAI)
+    await generate_json(
+        provider=ProviderKind.OPENAI,
+        api_key="synthetic-openai-token",  # scan-secrets-allow
+        model="gpt-6.2-sol",
+        system_prompt="Return JSON only.",
+        user_prompt=prompt,
+    )
+    assert sent[0].startswith(prompt)
+    assert sent[0].lower().count("json") == 1
+
+
 async def test_generate_json_gemini_interactions_api_with_vision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

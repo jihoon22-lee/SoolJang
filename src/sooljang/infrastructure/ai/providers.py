@@ -179,6 +179,9 @@ async def _call_openai(
     max_tokens: int,
     timeout_seconds: float,
 ) -> str:
+    if "json" not in user_prompt.lower():
+        # JSON 출력 형식은 사용자 메시지에 JSON 이라는 말이 없으면 HTTP 400 으로 거절된다.
+        user_prompt = f"{user_prompt}\n\nAnswer in JSON."
     content: list[dict[str, Any]] = [{"type": "input_text", "text": user_prompt}]
     for img in images:
         b64 = base64.b64encode(img.data).decode("ascii")
