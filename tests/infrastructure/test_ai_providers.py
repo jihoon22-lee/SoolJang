@@ -10,6 +10,7 @@ import pytest
 
 from sooljang.infrastructure.ai import providers as ai_providers
 from sooljang.infrastructure.ai.providers import (
+    THINKING_TOKENS,
     AiProviderError,
     ImageInput,
     extract_json_object,
@@ -157,6 +158,80 @@ async def test_generate_json_claude_and_claude_extra_omits_temperature_and_skips
     assert model == "claude-sonnet-5-5"
     assert "temperature" not in captured
     assert captured["max_tokens"] >= 1024
+
+
+class _Recorder:
+    """두 SDK 의 요청을 가로채 보낸 값을 담는다."""
+
+    def __init__(self) -> None:
+        self.sent: dict[str, Any] = {}
+        self.responses = self.messages = self
+
+    def __call__(self, **kwargs: Any) -> _Recorder:
+        return self
+
+    async def create(self, **kwargs: Any) -> Any:
+        self.sent = kwargs
+        return SimpleNamespace(output_text="{}", content=[SimpleNamespace(type="text", text="{}")])
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.fixture
+def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
+    recorder = _Recorder()
+    monkeypatch.setattr(ai_providers, "AsyncOpenAI", recorder)
+    monkeypatch.setattr(ai_providers, "AsyncAnthropic", recorder)
+    return recorder
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "field", "room"),
+    [
+        (ProviderKind.CLAUDE, "claude-sonnet-5-5", "max_tokens", THINKING_TOKENS),
+        (ProviderKind.CLAUDE_EXTRA, "claude-opus-5-5", "max_tokens", THINKING_TOKENS),
+        (ProviderKind.OPENAI, "gpt-6.2-sol", "max_output_tokens", THINKING_TOKENS),
+        # 생각하지 않는 모델에는 얹지 않는다. 출력 상한이 4,096 인 모델은 요청을 거절한다.
+        (ProviderKind.OPENAI, "gpt-4-turbo", "max_output_tokens", 0),
+    ],
+)
+async def test_thinking_does_not_eat_into_the_room_for_the_answer(
+    recorder: _Recorder, provider: ProviderKind, model: str, field: str, room: int
+) -> None:
+    await generate_json(
+        provider=provider,
+        api_key="synthetic-token",  # scan-secrets-allow
+        model=model,
+        system_prompt="s",
+        user_prompt="u",
+        max_tokens=4000,
+    )
+    assert recorder.sent[field] == 4000 + room
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "effort", "expected"),
+    [
+        (ProviderKind.CLAUDE, "claude-sonnet-5-5", "low", {"effort": "low"}),
+        (ProviderKind.CLAUDE, "claude-sonnet-5-5", None, None),
+        # 이 모델은 effort 를 받지 않는다.
+        (ProviderKind.CLAUDE, "claude-haiku-4-5-20251001", "low", None),
+        (ProviderKind.OPENAI, "gpt-6.2-sol", "low", None),
+    ],
+)
+async def test_effort_goes_only_to_claude_models_that_accept_it(
+    recorder: _Recorder, provider: ProviderKind, model: str, effort: Any, expected: Any
+) -> None:
+    await generate_json(
+        provider=provider,
+        api_key="synthetic-token",  # scan-secrets-allow
+        model=model,
+        system_prompt="s",
+        user_prompt="u",
+        claude_effort=effort,
+    )
+    assert recorder.sent.get("output_config") == expected
 
 
 async def test_list_provider_models_filters_and_prioritizes_recommended(

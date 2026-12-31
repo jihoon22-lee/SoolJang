@@ -69,6 +69,14 @@ async def test_comparison_sends_each_numbered_picture_once(answers: dict[str, An
     assert [image.data for image in answers["sent"]["images"]] == [b"tile-2", b"tile-5"]
 
 
+async def test_both_questions_ask_claude_not_to_think_long(answers: dict[str, Any]) -> None:
+    """제한 시간 안에 답을 받아야 하므로, 오래 생각하는 기본값을 쓰지 않는다."""
+    await other_spelling(JUDGE, DRINK)
+    assert answers["sent"]["claude_effort"] == "low"
+    await compare(JUDGE, DRINK, [Numbered(1, "하나", b"tile")], None)
+    assert answers["sent"]["claude_effort"] == "low"
+
+
 def test_answers_outside_the_agreed_values_are_not_trusted() -> None:
     result = parse_comparison(
         {

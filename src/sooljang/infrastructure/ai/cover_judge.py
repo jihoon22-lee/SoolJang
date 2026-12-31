@@ -16,6 +16,7 @@ from sooljang.domain.cover_match import Drink, Reading, is_korean
 from sooljang.infrastructure.ai.providers import ImageInput, generate_json
 from sooljang.infrastructure.database.models.ai_settings import ProviderKind
 
+#: 답을 기다리는 시간. Claude 는 기본값이면 먼저 오래 생각하므로 짧게 생각하게 한다.
 SPELLING_SECONDS = 10.0
 COMPARE_SECONDS = 35.0
 
@@ -129,6 +130,7 @@ async def other_spelling(judge: Judge, drink: Drink) -> str | None:
         user_prompt=spelling_request(drink),
         max_tokens=1024,
         timeout_seconds=SPELLING_SECONDS,
+        claude_effort="low",
     )
     value = response.data.get("label_name" if is_korean(drink.name) else "korean_name")
     if not isinstance(value, str):
@@ -149,5 +151,6 @@ async def compare(
         images=[ImageInput(data=image.tile) for image in images],
         max_tokens=4000,
         timeout_seconds=COMPARE_SECONDS,
+        claude_effort="low",
     )
     return parse_comparison(response.data, [image.number for image in images])
