@@ -1,4 +1,4 @@
-# 술장 (SoolJang) v2.0.3
+# 술장 (SoolJang) v2.1.0
 
 개인 주류 컬렉션을 기록·관리·분석하는 PWA 웹 플랫폼. 위스키, 브랜디, 와인, 사케, 맥주,
 전통주, 백주 등 주종에 상관없이 **제품 → 규격(SKU) → 구매 건 → 개별 병 → 시음 세션**
@@ -20,7 +20,7 @@
 
 ## 기술 스택
 
-- **백엔드** Python 3.14, FastAPI, SQLAlchemy 2.0, Alembic (`0025_recommendation_feedback`), Pydantic v2, Pillow / pillow-heif, OpenAI · Google GenAI · Anthropic SDK, `uv`
+- **백엔드** Python 3.14, FastAPI, SQLAlchemy 2.0, Alembic (`0026_web_covers`), Pydantic v2, Pillow / pillow-heif, OpenAI · Google GenAI · Anthropic SDK, `uv`
 - **데이터베이스** PostgreSQL 17 (23개 핵심 ORM 테이블 + `pg_trgm` 초성/한영 검색)
 - **프론트엔드** React 19, Vite 7, TypeScript, Tailwind CSS v4, Radix UI, React Router v7, TanStack Query v5, Lucide, `openapi-typescript`, Workbox PWA
 - **인프라** Docker Compose, Nginx(동적 DNS resolver + CSP/보안 헤더), Tailscale HTTPS, GitHub Actions

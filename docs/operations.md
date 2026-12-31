@@ -29,7 +29,7 @@
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `CLAUDE_API_KEY` / `CLAUDE_EXTRA_API_KEY` | 호스트 환경 변수로 주입하는 멀티 프로바이더 AI 키. DB 암호화 키가 있으면 DB 키가 우선하며, 평문은 API 응답·로그에 절대 노출되지 않는다 | — | 아니오 |
 | `POSTGRES_USER` / `POSTGRES_DB` | Docker Compose `db` 서비스 초기화 값(운영 DB) | `sooljang` | 아니오 (기본값 있음) |
 | `POSTGRES_PASSWORD` | 운영 DB 비밀번호 | — | **필수** — 비우면 `docker compose up` 이 기동을 거부한다 |
-| `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.0.0` | 아니오 (기본 `local`) |
+| `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.1.0` | 아니오 (기본 `local`) |
 
 **v2.0 운영 자동화 스크립트**:
 - 야간에는 `scripts/backup-auto.sh`가 DB 덤프를 별도 서버에 복원하고 파일을 검증한다. 설치와 점검은 §3.3을 따른다.
@@ -237,7 +237,7 @@ ID·이미지 digest·앱/스키마 버전을 비밀 없이 기록하고 이전 
 비밀 공급 경로를 확인하거나 배포 프로세스 메모리에서만 전달한다. 키를 인자나 임시 파일에
 쓰지 않는다. `docker compose config`의 전체 출력과 환경 덤프를 로그에 남기지 않는다.
 
-아래 예시의 `2.0.3`은 배포할 태그의 버전으로 바꾼다.
+아래 예시의 `2.1.0`은 배포할 태그의 버전으로 바꾼다.
 준비 중에는 `SOOLJANG_VERSION`을 해당 명령의 환경에만 지정해 **api/web만** pull한다.
 현재 실행 중인 버전은 유지하고, DB 이전과 데이터 대조가 통과한 뒤 `.env`의 버전 한 줄만
 교체한다. 기존 권한 0600을 유지한다. GHCR 인증 실패일 때만 Docker 자격증명을 갱신한다.
@@ -245,10 +245,10 @@ ID·이미지 digest·앱/스키마 버전을 비밀 없이 기록하고 이전 
 ```bash
 # GHCR 인증이 실제 실패했을 때만 실행한다.
 # gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
-SOOLJANG_VERSION=2.0.3 /usr/bin/sg docker -c "docker compose pull api web"
+SOOLJANG_VERSION=2.1.0 /usr/bin/sg docker -c "docker compose pull api web"
 ```
 
-v2.0.3에서는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755로 준비한다. 새 API 이미지의
+v2.0.2에서 v2.0.3으로 올릴 때는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755로 준비한다. 새 API 이미지의
 `SOOLJANG_VERSION=2.0.3 docker compose run --rm --no-deps -T api python -m scripts.check_product_identities`를
 실행해 대상 DB를 읽기 전용으로 확인한다. 무효 또는 충돌이 있으면 사용자 기록을 자동 병합하지
 않고 이전을 멈춘다. 시스템 백업과 수동 백업은 잠금 경로가 다르므로 동시에 실행하지 않는다.
@@ -260,7 +260,7 @@ v2.0.3에서는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755�
 
 ```bash
 # 새 이미지의 migration만 일회성 실행. 기존 API는 정지 상태이며 DB는 교체하지 않는다.
-SOOLJANG_VERSION=2.0.3 /usr/bin/sg docker -c "docker compose run --rm --no-deps --pull never api alembic upgrade head"
+SOOLJANG_VERSION=2.1.0 /usr/bin/sg docker -c "docker compose run --rm --no-deps --pull never api alembic upgrade head"
 ```
 
 이전이 성공하고 기존 테이블·첨부·스키마 대조까지 통과한 뒤 `.env`의 버전을 교체한다.
@@ -282,6 +282,15 @@ curl --fail http://127.0.0.1:8000/api/v1/health/ready
 0025(추천 피드백)를 적용한다. 운영 DB 컨테이너와 두 볼륨을 유지하고 API와 웹만 전환한다.
 0025에 v2.0.2 이미지를 연결하면 준비 검사가 실패한다. 이전 앱 복구에는 0023과 일치하는
 DB와 uploads가 모두 필요하다. 신규 이력과 피드백이 있으면 downgrade가 차단된다.
+
+v2.1.0은 0026(대표 이미지의 종류와 구한 곳)을 적용한다. 첨부에 `source` 열 하나와 제약·색인을
+더하고, 대표로 쓰던 내 사진은 대표 지정만 풀어 갤러리에 남긴다. 이전 전후로 달라지는 표는
+`alembic_version`과 `attachment`(새 열), `product`(`cover_attachment_id`)뿐이다. 새로 필요한
+설정은 없고, 제품 키 사전 검사도 필요 없다. 0026에 v2.0.3 이미지를 연결하면 준비 검사가
+실패한다. 이전 앱으로 돌아가려면 0025와 일치하는 DB와 uploads가 함께 있어야 한다. 인터넷에서
+구한 대표 이미지가 하나라도 있으면(지운 것 포함) downgrade가 거절된다. v2.0.3 이미지와 전환
+직전 백업을 정리하지 않는다. 0025 백업으로 돌아가면 전환 뒤에 적은 기록은 사라진다.
+
 배포 후 기존 PWA에 갱신 알림이 없다면 작성 중인 내용을 저장하고 해당 사이트의 모든 탭과
 설치 앱을 닫았다가 다시 연다. 브라우저 저장소를 일괄 삭제하면 초안도 사라진다.
 

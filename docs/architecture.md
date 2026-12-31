@@ -8,8 +8,8 @@
 
 개인이 소유한 주류를 **제품 → 규격 → 구매 건 → 개별 병 → 시음 세션** 계층으로 기록하고,
 파생 지표·취향 프로필·통계를 자동 계산하는 개인 주류 컬렉션 PWA 플랫폼이다. v2.0.2의
-`0023_v2_0_2_indexes`에서 v2.0.3으로 이전한 뒤 마이그레이션 head는
-`0025_recommendation_feedback`이다. 개인 데이터에 접근할 때는 `user_id`와 연결된 부모의
+`0023_v2_0_2_indexes`에서 v2.0.3의 `0025_recommendation_feedback`을 거쳐 v2.1.0의
+마이그레이션 head는 `0026_web_covers`다. 개인 데이터에 접근할 때는 `user_id`와 연결된 부모의
 소유권·삭제 상태를 함께 확인한다. v1의 외부 소스·동기화 관련 상세 명세는 과거 설계로 보존한다.
 
 ### 1.1 시스템 컨텍스트
@@ -73,8 +73,8 @@ flowchart TB
         SIM[5축 감각 + 향미 유사도 · 보관 기한]
     end
     subgraph infra["src/sooljang/infrastructure"]
-        REPO[SQLAlchemy 21개 ORM 테이블]
-        MIG[Alembic 0025_recommendation_feedback]
+        REPO[SQLAlchemy 23개 ORM 테이블]
+        MIG[Alembic 0026_web_covers]
         ADPT[AI/검색/OFF 어댑터 · SafeHttpClient]
         MEDIA[EXIF 제거 · WebP 캐스케이드 리사이즈]
     end
@@ -494,7 +494,7 @@ UTC `timestamptz`다.
   `GET /bottles/drinkable`은 최대 100개씩 `after_id`로 이어 읽고, `product_id`로 한 술의 병만
   읽을 수 있다.
   `GET /exports/cellar.csv`는 현재 필터·정렬의 전체 결과를 반환한다. 컬렉션 JSON 스키마
-  `2.1.0`은 내보내기 형식의 버전이다. 이미지·키를 포함하는 복원 절차는
+  `2.2.0`은 내보내기 형식의 버전이며 앱 버전과 따로 오른다. 이미지·키를 포함하는 복원 절차는
   [운영 문서](operations.md)를 따른다.
 - 에러는 RFC 9457 Problem Details
 
