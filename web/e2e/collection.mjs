@@ -56,6 +56,27 @@ function checkRepeated(posts) {
   assert.equal(posts[0].key, posts[1].key);
 }
 
+/** 한 잔 기록 창에서 사진 목록의 술을 고르고 양과 메모를 적는다. */
+async function writeTasting(page, name, ml, note) {
+  await button(page, "한 잔 기록").click();
+  await page.getByRole("dialog").getByRole("button", { name }).first().click();
+  await page.getByLabel("마신 양 (ml)").fill(ml);
+  await page.getByLabel("시음 메모").fill(note);
+}
+
+/** 점수 없이 보유한 술은 '지금 마시면 좋은 술'에 나오고, 근거가 없는 취향 문장은 나오지 않는다. */
+async function checkInsights(page, label) {
+  await page.goto(`${base}/insights`);
+  await page
+    .getByRole("region", { name: "지금 마시면 좋은 술" })
+    .getByText("합성 응답 유실", { exact: true })
+    .first()
+    .waitFor();
+  assert.equal(await page.getByText(/점수를 후하게|박하게/).count(), 0);
+  await inspect(page, label);
+  result.steps.push(label);
+}
+
 // OCR 응답만 고정하고 통화 입력, 원화 환산, 저장, 영수증 연결은 실제 API로 검증한다.
 async function checkReceipts(page, get) {
   await page.unroute(`${api}purchases`);
@@ -173,17 +194,20 @@ try {
   const b = (await get("bottles/drinkable"))[0];
   const tastings = await dropFirst(p, "tastings");
   await p.goto(base);
-  await button(p, "한 잔 기록").click();
-  await p.locator("#tasting-bottle").selectOption(b.id);
-  await p.locator("#tasting-ml").fill("30");
-  await p.locator("#tasting-note").fill("같은 잔");
-  await button(p, "시음 저장").click();
+  await writeTasting(p, "합성 응답 유실", "30", "바닐라가 나는 같은 잔");
+  // 메모에서 찾은 말은 눌러야 태그가 되고, 새로고침 뒤 다시 보낼 때도 그대로여야 한다.
+  await p
+    .getByRole("group", { name: "메모에 맞는 태그" })
+    .getByRole("button", { name: "바닐라/카라멜" })
+    .click();
+  await button(p, "기록 저장").click();
   await button(p, "이전 요청 다시 확인").waitFor();
   await p.reload();
   await button(p, "한 잔 기록").click();
   await button(p, "이전 요청 다시 확인").click();
-  await p.locator("#tasting-bottle").waitFor({ state: "detached" });
+  await p.getByRole("dialog").waitFor({ state: "detached" });
   checkRepeated(tastings);
+  assert.deepEqual((await get("tastings")).items[0].flavor_tags, ["바닐라/카라멜"]);
   const poured = await get("tastings/summary");
   assert.equal(poured.session_count, 1);
   assert.equal(poured.total_poured_ml, 30);
@@ -194,15 +218,12 @@ try {
     poured: poured.total_poured_ml,
   };
   result.steps.push("tasting-reload");
-  await button(p, "한 잔 기록").click();
-  await p.locator("#tasting-bottle").selectOption(b.id);
-  await p.locator("#tasting-ml").fill("50");
-  await p.locator("#tasting-note").fill("오프라인 취소");
+  await writeTasting(p, "합성 응답 유실", "50", "오프라인 취소");
   await ctx.setOffline(true);
   await p.getByText("오프라인 읽기 모드", { exact: false }).first().waitFor();
-  await button(p, "시음 저장").click();
+  await button(p, "기록 저장").click();
   await button(p, "취소").click();
-  await p.locator("#tasting-bottle").waitFor({ state: "detached" });
+  await p.getByRole("dialog").waitFor({ state: "detached" });
   await ctx.setOffline(false);
   await p.waitForFunction(() => navigator.onLine);
   await p.waitForLoadState("networkidle");
@@ -218,6 +239,7 @@ try {
   assert.ok(rect && rect.width >= 44 && rect.height >= 44);
   result.mobileTargets.push({ name: "한 잔", width: rect.width, height: rect.height });
   await inspect(p, "mobile-home");
+  await checkInsights(p, "mobile-insights");
   await checkReceipts(p, get);
   const state = await ctx.storageState();
   await ctx.close();
@@ -239,6 +261,8 @@ try {
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await page.getByText("합성 응답 유실", { exact: true }).first().waitFor();
   await inspect(page, "desktop-home");
+  await checkInsights(page, "desktop-insights");
+  await page.goto(base);
   await desktop.setOffline(true);
   await page.reload();
   await page.getByText(/유효한 사본이 없습니다/).waitFor();
