@@ -4,7 +4,8 @@
 [development.md](../docs/development.md)를 따른다.
 
 - Vite + React + TypeScript, Tailwind CSS v4, Radix UI 프리미티브, React Router v7,
-  TanStack Query(+ 오프라인 읽기 영속 캐시), Recharts, Lucide 아이콘 스택을 사용한다.
+  TanStack Query(+ 오프라인 읽기 영속 캐시), Lucide 아이콘 스택을 사용한다.
+  막대 그래프는 `components/Columns.tsx`로 그리고 색은 `--data` 하나만 쓴다(D296).
 - **서버 단일 진실 원천**을 따른다. 양방향 로컬 DB 동기화(Dexie/outbox)를 두지 않으며,
   오프라인에서는 캐시된 읽기 화면을 제공하고 작성 중 폼 입력은 간단한 로컬 임시저장으로 보호한다.
 - **Cellar Dark / Tasting Paper Light** 듀얼 테마 토큰(`web/src/styles/theme.css`)과
