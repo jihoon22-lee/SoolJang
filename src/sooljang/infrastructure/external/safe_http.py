@@ -302,7 +302,8 @@ class SafeHttpClient:
 
     before_request는 DNS/URL 검증 뒤 실제 요청마다(robots/redirect/retry 포함) 호출한다.
     callback 예외는 요청을 중단한다. 지속 비용 예산은 이 callback에서 원자적으로 예약한다.
-    리다이렉트에는 본문과 비밀을 전달하지 않기 위해 GET/HEAD만 자동 추적한다.
+    리다이렉트에는 본문과 비밀을 전달하지 않기 위해 GET/HEAD만 자동 추적한다. 다음 host를 미리
+    알 수 없는 호출자는 follow_redirects=False로 응답을 받아 주소마다 새 client로 다시 검증한다.
     """
 
     def __init__(
@@ -363,6 +364,7 @@ class SafeHttpClient:
         json: Any = None,
         robots: bool = False,
         send_credentials: bool = True,
+        follow_redirects: bool = True,
     ) -> httpx.Response:
         if method.upper() not in {"GET", "HEAD", "POST"}:
             raise UnsafeRequest("Unsupported external request method")
@@ -379,12 +381,12 @@ class SafeHttpClient:
             raise ResponseTooLarge("External request exceeds byte limit")
         try:
             async with asyncio.timeout(self.limits.deadline_seconds), self._semaphore:
-                return await self._request(initial, robots, send_credentials)
+                return await self._request(initial, robots, send_credentials, follow_redirects)
         except TimeoutError:
             raise httpx.TimeoutException("External request deadline exceeded") from None
 
     async def _request(
-        self, initial: httpx.Request, robots: bool, send_credentials: bool
+        self, initial: httpx.Request, robots: bool, send_credentials: bool, follow_redirects: bool
     ) -> httpx.Response:
         url = initial.url
         redirects = 0
@@ -433,7 +435,7 @@ class SafeHttpClient:
                 finally:
                     await response.aclose()
             if buffered.status_code in _REDIRECTS and buffered.headers.get("location"):
-                if initial.method not in {"GET", "HEAD"}:
+                if not follow_redirects or initial.method not in {"GET", "HEAD"}:
                     return buffered
                 if redirects >= self.limits.max_redirects:
                     raise httpx.TooManyRedirects("External redirect limit exceeded")
