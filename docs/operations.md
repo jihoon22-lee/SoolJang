@@ -367,6 +367,24 @@ docker compose ps
 만든 전환 전 묶음을 구분한다. v2.0.2 이미지와 0023 백업을 함께 보존한다.
 전환 후 기록을 보존할 방법 없이 이전 백업으로 덮어쓰지 않는다.
 
+### 4.9 대표 이미지 묶음 가져오기
+
+묶음은 `manifest.json`과 배경을 다듬은 이미지 파일이다. 실제 술 이름과 상품 사진이 들어 있으므로
+저장소에 넣지 않는다. 0026이 적용된 버전에서 백업을 마친 뒤 실행한다. 제품의 이름이나 빈티지가
+묶음과 다르거나 사용자가 직접 고른 대표가 있으면 그 제품은 건너뛴다. 중간에 멈추면 같은 명령을
+다시 실행한다. 출력은 건수와 제품 ID뿐이다.
+
+```bash
+BUNDLE=<묶음 폴더>
+/usr/bin/sg docker -c "docker compose cp $BUNDLE api:/tmp/covers"
+/usr/bin/sg docker -c "docker compose exec api python scripts/import_covers.py /tmp/covers"          # 미리보기
+/usr/bin/sg docker -c "docker compose exec api python scripts/import_covers.py /tmp/covers --apply"  # 적용
+/usr/bin/sg docker -c "docker compose exec --user root api rm -rf /tmp/covers"
+```
+
+적용 뒤 제품 몇 종의 상세에서 대표 이미지와 출처를 확인한다. 한 종만 되돌리려면 크게 보기에서
+대표 이미지를 지운다. 내 사진과 다른 기록은 바뀌지 않는다.
+
 ## 5. 접속(Tailscale HTTPS)
 
 홈 PC는 여러 서비스를 함께 공개한다. 술장은 `https://main.tail30f401.ts.net:8080`이다(무포트 443은
