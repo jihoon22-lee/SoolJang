@@ -27,6 +27,9 @@
   --cat-beer: #d4aa34;
   --cat-traditional: #5ba87f;
   --cat-spirits: #8e90b8;
+  --data: #3a9cbf;
+  --cover-lit: #6d7d74;
+  --cover-edge: #2f3a35;
   --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.28);
   --shadow-modal: 0 18px 48px rgba(0, 0, 0, 0.55);
   color-scheme: dark;
@@ -56,6 +59,9 @@
   --cat-beer: #9e7512;
   --cat-traditional: #2f7553;
   --cat-spirits: #575980;
+  --data: #006f97;
+  --cover-lit: #ffffff;
+  --cover-edge: #ebe4d6;
   --shadow-card: 0 2px 10px rgba(29, 26, 22, 0.06);
   --shadow-modal: 0 20px 50px rgba(29, 26, 22, 0.18);
   color-scheme: light;
@@ -72,6 +78,12 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     min-height: 100%;
+  }
+
+  /* 한글은 낱말 가운데에서 줄을 바꾸지 않는다. 한 줄보다 긴 낱말만 자른다. */
+  body {
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
 
   h1,
@@ -100,6 +112,11 @@
 .surface-raised {
   background-color: var(--surface-raised);
   border: 1px solid var(--border);
+}
+
+/* 배경을 지운 대표 이미지의 받침. 어두운 병도 윤곽이 보이도록 카드보다 밝다. */
+.cover-tile {
+  background: radial-gradient(circle at 50% 42%, var(--cover-lit), var(--cover-edge) 85%);
 }
 
 /* Custom subtle scrollbars */

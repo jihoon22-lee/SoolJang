@@ -12,6 +12,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api, type TastingItem } from "@/api/client";
 import { EditTastingModal } from "@/components/drawers/EditTastingModal";
+import { RowItem, RowList, RowSkeleton } from "@/components/RowList";
 import { ConfirmDialog } from "@/components/ui/ModalDrawer";
 import {
   Badge,
@@ -23,7 +24,9 @@ import {
   Skeleton,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
+import { ViewToggle } from "@/components/ViewToggle";
 import { formatRating } from "@/format";
+import { useViewMode } from "@/lib/viewMode";
 
 function monthString(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -39,6 +42,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
   const qc = useQueryClient();
   const toast = useToast();
 
+  const [viewMode, setViewMode] = useViewMode("tastings");
   const [month, setMonth] = useState(() => monthString(new Date()));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingTasting, setEditingTasting] = useState<TastingItem | null>(null);
@@ -144,7 +148,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
               type="button"
               aria-label="이전 달"
               onClick={() => setMonth((m) => shiftMonth(m, -1))}
-              className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -152,7 +156,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
               type="button"
               aria-label="다음 달"
               onClick={() => setMonth((m) => shiftMonth(m, 1))}
-              className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -167,7 +171,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
           ))}
           {calendarCells.map((cell) => {
             if (!cell.date || cell.day === null) {
-              return <div key={cell.key} className="h-10" />;
+              return <div key={cell.key} className="h-11" />;
             }
             const active = selectedDay === cell.date;
             const intensity =
@@ -181,7 +185,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
                 key={cell.date}
                 type="button"
                 onClick={() => setSelectedDay((prev) => (prev === cell.date ? null : cell.date))}
-                className={`tabular-nums flex h-10 flex-col items-center justify-center rounded-xl border text-xs transition-all ${intensity} ${
+                className={`tabular-nums flex h-11 flex-col items-center justify-center rounded-xl border text-xs transition-all ${intensity} ${
                   active ? "border-[var(--ink)] ring-2 ring-[var(--accent)]" : "border-transparent"
                 }`}
               >
@@ -195,11 +199,14 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
 
       {/* Tasting Diary Feed */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-lg font-bold">
             {selectedDay ? `${selectedDay} 시음 기록` : "전체 시음 타임라인"}
           </h2>
-          <span className="text-xs text-[var(--ink-muted)]">{items.length}건</span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-[var(--ink-muted)]">{items.length}건</span>
+            <ViewToggle mode={viewMode} onChange={setViewMode} />
+          </div>
         </div>
 
         {tastingsQuery.isError ? (
@@ -209,11 +216,15 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
             onRetry={() => void tastingsQuery.refetch()}
           />
         ) : tastingsQuery.isLoading ? (
-          <div className="space-y-3">
-            {[0, 1, 2].map((k) => (
-              <Skeleton key={k} className="h-28" />
-            ))}
-          </div>
+          viewMode === "list" ? (
+            <RowSkeleton />
+          ) : (
+            <div className="space-y-3">
+              {[0, 1, 2].map((k) => (
+                <Skeleton key={k} className="h-28" />
+              ))}
+            </div>
+          )
         ) : items.length === 0 ? (
           <EmptyState
             icon={<GlassWater className="h-8 w-8" />}
@@ -225,13 +236,37 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
               </Button>
             }
           />
+        ) : viewMode === "list" ? (
+          <RowList label="시음 기록 목록">
+            {items.map((t) => (
+              <RowItem
+                key={t.id}
+                title={t.product_name}
+                to={`/cellar/${t.product_id}`}
+                visual={{
+                  photoId: t.photo_attachment_id,
+                  coverId: t.cover_attachment_id,
+                  categoryPath: t.category_path,
+                }}
+                meta={<TastingSummary tasting={t} />}
+                note={t.note || [t.nose, t.palate, t.finish].filter(Boolean).join(" · ")}
+                trailing={
+                  <TastingActions
+                    onEdit={() => setEditingTasting(t)}
+                    onDelete={() => setDeletingTasting(t)}
+                  />
+                }
+              />
+            ))}
+          </RowList>
         ) : (
           <div className="space-y-3">
             {items.map((t) => (
               <Card key={t.id} className="flex items-start gap-3.5 p-4">
                 <Link to={`/cellar/${t.product_id}`} className="shrink-0">
                   <BottleVisual
-                    attachmentId={t.photo_attachment_id ?? t.cover_attachment_id}
+                    photoId={t.photo_attachment_id}
+                    coverId={t.cover_attachment_id}
                     categoryPath={t.category_path}
                     alt={t.product_name}
                     size="sm"
@@ -239,42 +274,19 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
                 </Link>
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <Link
                         to={`/cellar/${t.product_id}`}
-                        className="font-display text-base font-bold hover:text-[var(--accent)]"
+                        className="font-display text-base font-bold wrap-anywhere hover:text-[var(--accent)]"
                       >
                         {t.product_name}
                       </Link>
-                      <p className="tabular-nums text-xs text-[var(--ink-muted)]">
-                        {t.tasted_on}
-                        {t.poured_ml ? ` · ${t.poured_ml}ml` : ""}
-                        {t.place ? ` · ${t.place}` : ""}
-                        {t.companions ? ` · ${t.companions}` : ""}
-                      </p>
+                      <TastingSummary tasting={t} />
                     </div>
-                    <div className="flex items-center gap-1">
-                      {!t.bottle_id && <Badge tone="accent">바/비보유</Badge>}
-                      <span className="tabular-nums mr-1 text-sm font-bold text-[var(--accent)]">
-                        {formatRating(t.rating)}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="시음 수정"
-                        onClick={() => setEditingTasting(t)}
-                        className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--accent)]"
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="시음 삭제"
-                        onClick={() => setDeletingTasting(t)}
-                        className="flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--danger)]"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
+                    <TastingActions
+                      onEdit={() => setEditingTasting(t)}
+                      onDelete={() => setDeletingTasting(t)}
+                    />
                   </div>
 
                   {t.note && <p className="text-sm leading-relaxed">{t.note}</p>}
@@ -325,6 +337,49 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
           if (deletingTasting) deleteMutation.mutate(deletingTasting);
         }}
       />
+    </div>
+  );
+}
+
+/** 평점부터 적는 한 줄. 병 없이 마신 기록은 끝에 밝힌다. */
+function TastingSummary({ tasting: t }: { tasting: TastingItem }) {
+  return (
+    <p className="tabular-nums text-xs text-[var(--ink-muted)]">
+      {t.rating != null && (
+        <>
+          <strong className="text-[var(--accent)]">{formatRating(t.rating)}</strong>
+          {" · "}
+        </>
+      )}
+      <span className="whitespace-nowrap">{t.tasted_on}</span>
+      {[t.poured_ml && `${t.poured_ml}ml`, t.place, t.companions, !t.bottle_id && "병 없이"]
+        .filter(Boolean)
+        .map((part) => ` · ${part}`)}
+    </p>
+  );
+}
+
+function TastingActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
+  const base =
+    "flex min-h-11 min-w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-raised)]";
+  return (
+    <div className="flex">
+      <button
+        type="button"
+        aria-label="시음 수정"
+        onClick={onEdit}
+        className={`${base} hover:text-[var(--accent)]`}
+      >
+        <Edit3 className="h-4 w-4" />
+      </button>
+      <button
+        type="button"
+        aria-label="시음 삭제"
+        onClick={onDelete}
+        className={`${base} hover:text-[var(--danger)]`}
+      >
+        <Trash2 className="h-4 w-4" />
+      </button>
     </div>
   );
 }

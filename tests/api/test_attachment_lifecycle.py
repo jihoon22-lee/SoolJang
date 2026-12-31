@@ -38,14 +38,6 @@ def test_receipt_survives_split_and_follows_only_live_purchases(
         ).status_code
         == 404
     )
-    assert (
-        api_client.post(
-            f"{prefix}/attachments",
-            files=files,
-            data={"kind": "receipt", "purchase_id": purchase["id"], "set_as_cover": "true"},
-        ).status_code
-        == 422
-    )
     url = f"{prefix}/attachments"
 
     def linked(pid: str) -> list[dict[str, Any]]:
@@ -78,15 +70,13 @@ def test_receipt_survives_split_and_follows_only_live_purchases(
     assert api_client.get(url).json() == [other]
 
 
-def test_receipt_never_becomes_product_cover(api_client: TestClient, prefix: str) -> None:
+def test_receipt_stays_readable_after_other_photos_are_deleted(
+    api_client: TestClient, prefix: str
+) -> None:
     product = _seed_product(api_client, prefix)
     image = _upload(api_client, prefix, product_id=product["id"], kind="receipt")
-    url = f"{prefix}/products/{product['id']}"
-    assert api_client.get(url).json()["cover_attachment_id"] is None
-    assert api_client.patch(url + "/cover", json={"attachment_id": image["id"]}).status_code == 404
     label = _upload(api_client, prefix, product_id=product["id"])
     assert api_client.delete(f"{prefix}/attachments/{label['id']}").status_code == 204
-    assert api_client.get(url).json()["cover_attachment_id"] is None
     assert api_client.get(f"{prefix}/attachments/{image['id']}/content").status_code == 200
 
 

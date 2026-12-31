@@ -47,6 +47,17 @@ REAL_SCALE_BOTTLES = 1078
 CATEGORY_NAMES = ["위스키", "와인", "맥주", "사케", "전통주", "브랜디", "럼", "진"]
 VENDOR_NAMES = [f"벤치마크구매처{i}" for i in range(15)]
 COUNTRIES = ["대한민국", "스코틀랜드", "프랑스", "일본", "미국", None]
+#: 이야기가 읽는 글. 술마다 다른 글이 되도록 이어 붙인다.
+NOTE_PARTS = [
+    "바닐라 향이 진하다",
+    "단맛은 은은한 편",
+    "산미가 강하지 않다",
+    "피니시가 길게 이어진다",
+    "오크와 견과",
+    "탄산이 톡 쏜다",
+    "과일보다는 곡물에 가깝다",
+    "바디는 묵직하고 끝은 깔끔",
+]
 
 
 def _skip_unless_enabled() -> None:
@@ -89,6 +100,7 @@ async def _seed_scale(
             vintage=rng.choice([None, 2015, 2018, 2020, 2023]),
             abv=Decimal(str(rng.choice([40.0, 43.0, 12.5, 5.0, 46.0]))),
             personal_rating=rng.choice([5, 6, 7, 8, 9, 10]) if rng.random() > 0.2 else None,
+            note=". ".join([*rng.sample(NOTE_PARTS, 4), f"{i}번째 기록"]) if i % 5 else None,
         )
         session.add(product)
         await session.flush()

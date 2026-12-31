@@ -17,6 +17,7 @@ from sooljang.api.schemas.product import (
     RecommendationFeedbackOut,
     SimilarProductOut,
 )
+from sooljang.application.products import category_path_map
 from sooljang.application.tastings import tasting_conditions
 from sooljang.application.write_locks import lock_user_writes
 from sooljang.domain.flavor_taxonomy import SENSORY_AXES
@@ -192,7 +193,7 @@ async def similar_products(
     if not matches:
         return []
     ids = [m.product_id for m in matches]
-    # 재고량은 매칭을 마친 후보에만 필요하다. 전체 가격 지표 집계를 피한다.
+    # 재고량과 대표 이미지는 매칭을 마친 후보에만 필요하다. 전체 가격 지표 집계를 피한다.
     stocks = dict(
         (
             await session.execute(
@@ -216,6 +217,16 @@ async def similar_products(
         .tuples()
         .all()
     )
+    covers = dict(
+        (
+            await session.execute(
+                select(Product.id, Product.cover_attachment_id).where(Product.id.in_(ids))
+            )
+        )
+        .tuples()
+        .all()
+    )
+    categories = await category_path_map(session, user_id)
     feedback = dict(
         (
             await session.execute(
@@ -233,10 +244,13 @@ async def similar_products(
     for match in matches:
         pid = match.product_id
         axes = vectors[pid].sensory
+        category_id = vectors[pid].category_id
         result.append(
             SimilarProductOut(
                 product_id=pid,
                 product_name=match.product_name,
+                category_path=categories.get(category_id, []) if category_id else [],
+                cover_attachment_id=covers.get(pid),
                 score=match.score,
                 in_stock_count=int(stocks.get(pid, 0)),
                 shared_flavors=list(match.shared_flavors),

@@ -2,8 +2,6 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   CheckSquare,
   Download,
-  LayoutGrid,
-  List,
   MapPin,
   Plus,
   ScanBarcode,
@@ -12,12 +10,12 @@ import {
   Wine,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router";
-import { ApiError, api, type ProductItem } from "@/api/client";
+import { useSearchParams } from "react-router";
+import { ApiError, api } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
+import { ProductList } from "@/components/ProductList";
+import { RowSkeleton } from "@/components/RowList";
 import {
-  Badge,
-  BottleVisual,
   Button,
   Card,
   EmptyState,
@@ -27,9 +25,10 @@ import {
   Skeleton,
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import { formatAbv, formatCategoryPath, formatMoney, formatRating } from "@/format";
+import { ViewToggle } from "@/components/ViewToggle";
 import { useOffline } from "@/lib/connectivity";
 import { cachedProducts, searchSaved } from "@/lib/savedCellar";
+import { useViewMode } from "@/lib/viewMode";
 
 export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -37,7 +36,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
   const toast = useToast();
   const offline = useOffline();
 
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [viewMode, setViewMode] = useViewMode("cellar");
   const [showFilters, setShowFilters] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkCategoryId, setBulkCategoryId] = useState("");
@@ -170,19 +169,18 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
           이 기기에 저장된 {saved.length}종 중 {found.length}종 표시 · 필터와 전체 내보내기는
           온라인에서 사용할 수 있습니다.
         </p>
-        <Input
-          aria-label="저장한 제품 검색"
-          type="search"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          placeholder="저장한 제품명, 별칭, 초성 검색"
-        />
+        <div className="flex items-center gap-2">
+          <Input
+            aria-label="저장한 제품 검색"
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="저장한 제품명, 별칭, 초성 검색"
+          />
+          <ViewToggle mode={viewMode} onChange={setViewMode} />
+        </div>
         {found.length > 0 ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {found.map((item) => (
-              <ProductGridCard key={item.id} product={item} />
-            ))}
-          </div>
+          <ProductList products={found} mode={viewMode} />
         ) : (
           <EmptyState
             title={
@@ -207,7 +205,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
             {items.length}종 표시{productsQuery.hasNextPage ? " · 더 불러올 수 있습니다" : ""}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           <Button variant="secondary" size="sm" onClick={quickActions.openBarcodeScan}>
             <ScanBarcode className="h-4 w-4" />
             매장 스캔
@@ -229,7 +227,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
       </div>
 
       {/* Search + View Toggle + Sort Bar */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
           <Input
@@ -251,7 +249,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
               next.set("order", o || "desc");
               setSearchParams(next, { replace: true });
             }}
-            className="w-44"
+            className="min-w-0 flex-1 lg:w-44 lg:flex-none"
           >
             <option value="updated_at:desc">최근 수정순</option>
             <option value="personal_rating:desc">평점 높은순</option>
@@ -269,32 +267,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
             <SlidersHorizontal className="h-4 w-4" />
             필터
           </Button>
-          <div className="flex rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-0.5">
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              aria-label="갤러리 카드 보기"
-              className={`rounded-lg p-2 ${
-                viewMode === "grid"
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "text-[var(--ink-muted)]"
-              }`}
-            >
-              <LayoutGrid className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("table")}
-              aria-label="테이블 보기"
-              className={`rounded-lg p-2 ${
-                viewMode === "table"
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "text-[var(--ink-muted)]"
-              }`}
-            >
-              <List className="h-4 w-4" />
-            </button>
-          </div>
+          <ViewToggle mode={viewMode} onChange={setViewMode} />
         </div>
       </div>
 
@@ -308,7 +281,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
           <button
             type="button"
             onClick={() => setParam("storage_location_id", "")}
-            className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`min-h-11 rounded-full border px-3.5 text-xs font-medium transition-colors md:min-h-7 md:px-2.5 ${
               !storageLocationId
                 ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                 : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -323,7 +296,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
               onClick={() =>
                 setParam("storage_location_id", storageLocationId === loc.id ? "" : loc.id)
               }
-              className={`tabular-nums rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`tabular-nums min-h-11 rounded-full border px-3.5 text-xs font-medium transition-colors md:min-h-7 md:px-2.5 ${
                 storageLocationId === loc.id
                   ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                   : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -337,7 +310,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
 
       {/* Expandable Filter Panel */}
       {showFilters && (
-        <Card className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-5">
+        <Card className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-5">
           <div>
             <label htmlFor="flt-cat" className="mb-1 block text-xs text-[var(--ink-muted)]">
               주종
@@ -471,11 +444,15 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
           onRetry={() => void productsQuery.refetch()}
         />
       ) : productsQuery.isLoading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[0, 1, 2, 3, 4, 5].map((k) => (
-            <Skeleton key={k} className="h-64" />
-          ))}
-        </div>
+        viewMode === "list" ? (
+          <RowSkeleton />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2, 3, 4, 5].map((k) => (
+              <Skeleton key={k} className="h-64" />
+            ))}
+          </div>
+        )
       ) : items.length === 0 ? (
         <EmptyState
           icon={<Wine className="h-8 w-8" />}
@@ -487,72 +464,13 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
             </Button>
           }
         />
-      ) : viewMode === "grid" ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((product) => (
-            <ProductGridCard
-              key={product.id}
-              product={product}
-              selected={selectedIds.includes(product.id)}
-              onToggleSelect={() => toggleSelect(product.id)}
-            />
-          ))}
-        </div>
       ) : (
-        <div className="surface-card overflow-x-auto rounded-2xl">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-[var(--border)] text-xs text-[var(--ink-muted)]">
-              <tr>
-                <th className="w-9 px-3 py-3" />
-                <th className="px-3 py-3">제품명</th>
-                <th className="px-3 py-3">주종</th>
-                <th className="px-3 py-3 text-right">도수</th>
-                <th className="px-3 py-3 text-right">보유</th>
-                <th className="px-3 py-3 text-right">실평단가</th>
-                <th className="px-3 py-3 text-right">100ml당</th>
-                <th className="px-3 py-3 text-right">평점</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border)]">
-              {items.map((p) => (
-                <tr key={p.id} className="hover:bg-[var(--surface-raised)]/50">
-                  <td className="px-3 py-2.5">
-                    <input
-                      type="checkbox"
-                      aria-label={`${p.name} 선택`}
-                      checked={selectedIds.includes(p.id)}
-                      onChange={() => toggleSelect(p.id)}
-                      className="accent-[var(--accent)]"
-                    />
-                  </td>
-                  <td className="px-3 py-2.5 font-medium">
-                    <Link to={`/cellar/${p.id}`} className="hover:text-[var(--accent)]">
-                      {p.name}
-                    </Link>
-                  </td>
-                  <td className="px-3 py-2.5 text-xs text-[var(--ink-muted)]">
-                    {formatCategoryPath(p.category_path)}
-                  </td>
-                  <td className="tabular-nums px-3 py-2.5 text-right text-xs">
-                    {formatAbv(p.abv)}
-                  </td>
-                  <td className="tabular-nums px-3 py-2.5 text-right text-xs">
-                    {p.metrics?.in_stock_count ?? 0}병
-                  </td>
-                  <td className="tabular-nums px-3 py-2.5 text-right text-xs">
-                    {formatMoney(p.metrics?.avg_paid_price, { short: true })}
-                  </td>
-                  <td className="tabular-nums px-3 py-2.5 text-right text-xs">
-                    {formatMoney(p.metrics?.price_per_100ml, { short: true })}
-                  </td>
-                  <td className="tabular-nums px-3 py-2.5 text-right text-xs font-semibold text-[var(--accent)]">
-                    {formatRating(p.effective_rating)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ProductList
+          products={items}
+          mode={viewMode}
+          selectedIds={selectedIds}
+          onToggleSelect={toggleSelect}
+        />
       )}
 
       {productsQuery.hasNextPage && (
@@ -567,80 +485,5 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
         </div>
       )}
     </div>
-  );
-}
-
-function ProductGridCard({
-  product,
-  selected,
-  onToggleSelect,
-}: {
-  product: ProductItem;
-  selected?: boolean;
-  onToggleSelect?: () => void;
-}) {
-  return (
-    <Card className="group relative flex flex-col gap-3 p-3.5 transition-colors hover:border-[var(--accent)]/60">
-      <div className="relative">
-        <Link to={`/cellar/${product.id}`} aria-label={`${product.name} 상세`} className="block">
-          <BottleVisual
-            attachmentId={product.cover_attachment_id}
-            categoryPath={product.category_path}
-            alt={product.name}
-          />
-        </Link>
-        {onToggleSelect && (
-          <input
-            type="checkbox"
-            aria-label={`${product.name} 선택`}
-            checked={selected}
-            onChange={onToggleSelect}
-            className="absolute top-2.5 left-2.5 h-4 w-4 rounded accent-[var(--accent)]"
-          />
-        )}
-        {product.effective_rating && (
-          <span className="tabular-nums absolute top-2.5 right-2.5 rounded-full bg-black/70 px-2.5 py-0.5 text-xs font-bold text-[#f2ece1] backdrop-blur-sm">
-            ★ {product.effective_rating}
-          </span>
-        )}
-      </div>
-
-      <div className="flex-1 space-y-1">
-        <Link
-          to={`/cellar/${product.id}`}
-          className="font-display line-clamp-1 text-base font-bold hover:text-[var(--accent)]"
-        >
-          {product.name}
-        </Link>
-        <p className="line-clamp-1 text-xs text-[var(--ink-muted)]">
-          {formatCategoryPath(product.category_path)}
-          {product.abv ? ` · ${formatAbv(product.abv)}` : ""}
-          {product.vintage ? ` · ${product.vintage}` : ""}
-        </p>
-        {(product.tags?.length ?? 0) > 0 && (
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {(product.tags ?? []).slice(0, 3).map((tag) => (
-              <Badge key={tag.id} tone="default">
-                #{tag.name}
-              </Badge>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between border-t border-[var(--border)] pt-2.5 text-xs">
-        <div className="tabular-nums">
-          <span className="text-[var(--ink-muted)]">실평단가 </span>
-          <strong className="text-[var(--ink)]">
-            {formatMoney(product.metrics?.avg_paid_price, { short: true })}
-          </strong>
-        </div>
-        <Badge tone={(product.metrics?.in_stock_count ?? 0) > 0 ? "success" : "default"}>
-          {(product.metrics?.in_stock_count ?? 0) > 0
-            ? `보유 ${product.metrics?.in_stock_count ?? 0}병`
-            : "소진"}
-        </Badge>
-      </div>
-    </Card>
   );
 }

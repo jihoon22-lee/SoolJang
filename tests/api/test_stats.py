@@ -41,7 +41,7 @@ def _add_purchase(
 
 
 def test_stats_endpoints_require_auth(anon_client: TestClient, prefix: str) -> None:
-    for path in ("/stats/rankings", "/stats/by-category", "/stats/summary"):
+    for path in ("/stats/rankings", "/stats/by-category", "/stats/summary", "/stats/story"):
         response = anon_client.get(f"{prefix}{path}")
         assert response.status_code == 401, path
 
@@ -53,7 +53,6 @@ def test_empty_collection_returns_empty_shapes(api_client: TestClient, prefix: s
         "by_total_spend": [],
         "by_price_per_100ml": [],
         "by_personal_rating": [],
-        "by_value_for_money": [],
     }
     assert api_client.get(f"{prefix}/stats/by-category").json() == []
 
@@ -103,6 +102,16 @@ def test_rankings_limit_query_param(api_client: TestClient, prefix: str) -> None
 
     rankings = api_client.get(f"{prefix}/stats/rankings", params={"limit": 1}).json()
     assert len(rankings["by_bottle_price"]) == 1
+
+
+def test_top_rating_keeps_every_drink_with_the_same_score(
+    api_client: TestClient, prefix: str
+) -> None:
+    for i, rating in enumerate((9, 10, 10, 10, 9)):
+        _seed_product(api_client, prefix, name=f"제품{i}", rating=rating)
+    for limit, expected in ((2, ["10.0"] * 3), (4, ["10.0"] * 3 + ["9.0"] * 2)):
+        rankings = api_client.get(f"{prefix}/stats/rankings", params={"limit": limit}).json()
+        assert [entry["value"] for entry in rankings["by_personal_rating"]] == expected
 
 
 def test_zero_priced_products_stay_out_of_price_rankings(

@@ -97,9 +97,9 @@ export function PurchaseBasisCard({
               vendor={record.recent_vendor}
             />
           ) : (
-            <div>
-              <dt className="inline">최근 구매</dt>{" "}
-              <dd className="inline">구매일이 확인된 거래 없음</dd>
+            <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-[var(--ink-muted)]">
+              <dt>최근 구매</dt>
+              <dd>구매일이 확인된 거래 없음</dd>
             </div>
           )}
           <PriceRow

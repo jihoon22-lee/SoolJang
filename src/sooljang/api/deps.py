@@ -13,6 +13,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
+import httpx
 from fastapi import BackgroundTasks, Depends, Header, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,8 +57,14 @@ def settings_dependency() -> Settings:
     return get_settings()
 
 
+def web_transport() -> httpx.AsyncBaseTransport | None:
+    """인터넷 요청이 나가는 통로. 운영에서는 기본 통로이고, 테스트만 이 의존성을 갈아 끼운다."""
+    return None
+
+
 SessionDep = Annotated[AsyncSession, Depends(db_session, scope="function")]
 SettingsDep = Annotated[Settings, Depends(settings_dependency)]
+WebTransportDep = Annotated[httpx.AsyncBaseTransport | None, Depends(web_transport)]
 IdempotencyKey = Annotated[
     str | None,
     Header(

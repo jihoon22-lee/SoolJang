@@ -23,6 +23,10 @@ export function formatMoney(value: Money, options?: { short?: boolean }): string
   return `${amount.toLocaleString("ko-KR", { maximumFractionDigits: 0 })}원`;
 }
 
+export function formatCount(count: number | null | undefined): string {
+  return count == null ? "—" : count.toLocaleString("ko-KR");
+}
+
 export function formatVolume(volumeMl: number | null | undefined): string {
   if (volumeMl === null || volumeMl === undefined) return "—";
   if (volumeMl >= 1000 && volumeMl % 1000 === 0) return `${volumeMl / 1000}L`;
@@ -41,6 +45,13 @@ export function formatRating(rating: string | number | null | undefined): string
   return Number.isNaN(value) ? "—" : `${trimZeros(value)} / ${MAX_RATING}`;
 }
 
+/** 7.80 → "7.8점". 문장과 좁은 칸에 쓴다. */
+export function formatPoints(rating: string | number | null | undefined): string {
+  if (rating === null || rating === undefined || rating === "") return "—";
+  const value = Number(rating);
+  return Number.isNaN(value) ? "—" : `${trimZeros(value)}점`;
+}
+
 export function formatPercent(ratio: string | number | null | undefined): string {
   if (ratio === null || ratio === undefined || ratio === "") return "—";
   const value = Number(ratio);
@@ -51,6 +62,20 @@ export function todayLocal(now: Date = new Date()): string {
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   return `${now.getFullYear()}-${month}-${day}`;
+}
+
+/** 12월 3일·2025년 12월 3일 */
+export function plainDate(iso: string, today = todayLocal()): string {
+  const [year = "", month, day] = iso.split("-");
+  return `${today.startsWith(year) ? "" : `${year}년 `}${Number(month)}월 ${Number(day)}일`;
+}
+
+/** 오늘·어제·12월 3일·2025년 12월 3일 */
+export function spokenDate(iso: string, today = todayLocal()): string {
+  if (iso === today) return "오늘";
+  const [year = 0, month = 1, day = 1] = today.split("-").map(Number);
+  if (iso === todayLocal(new Date(year, month - 1, day - 1))) return "어제";
+  return plainDate(iso, today);
 }
 
 export function formatDate(date: string | null | undefined): string {

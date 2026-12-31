@@ -35,6 +35,12 @@ function unchanged<T>(a: T, b: T) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** 예전 버전이 남긴 초안을 지금 칸으로 바꾼다. 입력과 보내던 요청에 똑같이 적용해야 같은 요청으로 본다. */
+interface Upgrade<T, P> {
+  fields: (saved: T) => T;
+  progress?: (saved: P) => P;
+}
+
 /**
  * 폼의 최초 진입 대상별로 입력과 전송 직전 스냅샷을 함께 보관한다.
  * 같은 입력은 같은 요청으로 확인한다. 새 입력과 다른 탭의 수정본을 성공 응답으로 지우지 않는다.
@@ -44,12 +50,26 @@ export function useRecordDraft<T extends object, P extends object>(
   scope: string,
   initial: T,
   emptyProgress: P,
+  upgrade?: Upgrade<T, P>,
 ) {
   const qc = useQueryClient();
   const currentOwner = () => qc.getQueryData<User>(["auth", "me"])?.id;
   const [owner] = useState(currentOwner);
   const key = owner ? `entry.${owner}.${scope}` : null;
-  const read = () => (key ? loadDraft<RecordDraft<T, P>>(key) : null);
+  const read = (): RecordDraft<T, P> | null => {
+    const saved = key ? loadDraft<RecordDraft<T, P>>(key) : null;
+    if (!saved?.fields || !upgrade) return saved;
+    return {
+      ...saved,
+      fields: upgrade.fields(saved.fields),
+      pending: saved.pending && {
+        ...saved.pending,
+        fields: upgrade.fields(saved.pending.fields),
+      },
+      progress:
+        saved.progress && upgrade.progress ? upgrade.progress(saved.progress) : saved.progress,
+    };
+  };
   const fresh = (): RecordDraft<T, P> => ({
     revision: "",
     fields: initial,

@@ -67,9 +67,11 @@ from sooljang.clock import local_today, utc_now
 from sooljang.domain.flavor_taxonomy import (
     FLAVOR_TAXONOMY,
     SENSORY_AXES,
+    SENSORY_SCALES,
     opened_shelf_life_advice,
 )
 from sooljang.domain.metrics import quantize_rating
+from sooljang.domain.taste_words import tag_patterns
 from sooljang.infrastructure.database.models import (
     Bottle,
     BottleStatus,
@@ -156,12 +158,20 @@ async def list_drinkable_bottles(
     q: Annotated[str | None, Query(max_length=300)] = None,
     after_id: uuid.UUID | None = None,
     bottle_id: uuid.UUID | None = None,
+    product_id: uuid.UUID | None = None,
 ) -> list[DrinkableBottleOut]:
     """개봉일 내림차순, 미개봉은 구매일 오름차순이다. 마지막 병 ID로 다음 페이지를 읽는다."""
     if status_filter not in {None, BottleStatus.OPEN, BottleStatus.UNOPENED}:
         raise ValidationFailedError("개봉 또는 미개봉 상태를 선택하세요")
     return await _drinkable_page(
-        session, user_id, status_filter, limit=limit, q=q, after_id=after_id, bottle_id=bottle_id
+        session,
+        user_id,
+        status_filter,
+        limit=limit,
+        q=q,
+        after_id=after_id,
+        bottle_id=bottle_id,
+        product_id=product_id,
     )
 
 
@@ -174,6 +184,7 @@ async def _drinkable_page(
     q: str | None = None,
     after_id: uuid.UUID | None = None,
     bottle_id: uuid.UUID | None = None,
+    product_id: uuid.UUID | None = None,
 ) -> list[DrinkableBottleOut]:
     # 배지 계산에 필요한 원천 값과 실제 응답 열만 읽는다.
     stmt = (
@@ -233,6 +244,8 @@ async def _drinkable_page(
     )
     if bottle_id is not None:
         stmt = stmt.where(Bottle.id == bottle_id)
+    if product_id is not None:
+        stmt = stmt.where(Product.id == product_id)
     if q and q.strip():
         ids = await matching_product_ids(session, user_id, q)
         if not ids:
@@ -593,7 +606,12 @@ async def _enrich_tastings(
 async def get_tasting_taxonomy() -> TaxonomyOut:
     return TaxonomyOut(
         flavors={k: list(v) for k, v in FLAVOR_TAXONOMY.items()},
-        sensory_axes=[{"key": k, "label": label} for k, label in SENSORY_AXES],
+        tag_patterns=tag_patterns(),
+        sensory_axes=[
+            {"key": key, "label": label, "low": low, "high": high}
+            for key, label in SENSORY_AXES
+            for low, high in [SENSORY_SCALES[key]]
+        ],
     )
 
 
@@ -763,6 +781,8 @@ async def create_tasting(
     bottle: Bottle | None = None
     sku_id = payload.sku_id
     product_id = payload.product_id
+    if payload.bottle_id is None and payload.bottle_remaining_ml is not None:
+        raise ValidationFailedError("남은 양은 병을 고른 시음에만 적을 수 있습니다")
 
     if payload.bottle_id is not None:
         bottle = await _get_bottle(session, user_id, payload.bottle_id, for_update=True)
@@ -802,6 +822,7 @@ async def create_tasting(
                 sensory_profile=payload.sensory_profile,
                 place=payload.place,
                 companions=payload.companions,
+                bottle_remaining_ml=payload.bottle_remaining_ml,
             ),
         )
     except (BottleTransitionError, InsufficientRemainingError, InvalidRatingError) as error:

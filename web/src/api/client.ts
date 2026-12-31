@@ -39,19 +39,23 @@ export type TastingSummary = Schemas["TastingSummaryOut"];
 export type TastingCalendarDay = Schemas["TastingCalendarDay"];
 export type TaxonomyOut = Schemas["TaxonomyOut"];
 export type AttachmentItem = Schemas["AttachmentOut"];
+export type ProductGalleryData = Schemas["ProductGalleryOut"];
+/** 대표 이미지 또는 내 사진. 대표 이미지에는 출처가, 시음 사진에는 마신 날이 있다. */
+export type GalleryItem = AttachmentItem & Partial<Pick<Schemas["GalleryPhotoOut"], "tasted_on">>;
+export type CoverSearch = Schemas["CoverSearchOut"];
+export type CoverCandidate = Schemas["CoverCandidateOut"];
 export type WishlistItem = Schemas["WishlistOut"];
 export type WishlistConvertResult = Schemas["WishlistConvertResult"];
 export type QualityReport = Schemas["QualityReportOut"];
 export type BarcodeLookup = Schemas["BarcodeLookupOut"];
 
 export type StatsSummary = Schemas["StatsSummaryOut"];
-export type CategoryStat = Schemas["CategoryStatOut"];
 export type RankingsOut = Schemas["RankingsOut"];
 export type TimeSeriesPoint = Schemas["TimeSeriesPointOut"];
 export type PivotCell = Schemas["PivotCellOut"];
-export type FlavorProfile = Schemas["FlavorProfileOut"];
 export type PeriodInsights = Schemas["PeriodInsightsOut"];
-export type RebuyCandidateItem = Schemas["RebuyCandidateOut"];
+export type Story = Schemas["StoryOut"];
+export type StoryPick = Schemas["StoryPickOut"];
 export type SavedView = Schemas["SavedViewOut"];
 export type ImportAnalysis = Schemas["ImportAnalysis"];
 export type ImportCommitResult = Schemas["ImportCommitResult"];
@@ -272,10 +276,10 @@ export const api = {
     request<ProductItem>("PATCH", `/products/${id}`, { body }),
   deleteProduct: (id: string, if_unmodified_since?: string) =>
     request<void>("DELETE", `/products/${id}`, { params: { if_unmodified_since } }),
-  setProductCover: (id: string, attachment_id: string | null, if_unmodified_since?: string) =>
-    request<ProductItem>("PATCH", `/products/${id}/cover`, {
-      body: { attachment_id, if_unmodified_since },
-    }),
+  productPhotos: (id: string) => request<ProductGalleryData>("GET", `/products/${id}/photos`),
+  findCover: (id: string) => request<CoverSearch>("POST", `/products/${id}/cover-search`),
+  chooseCover: (id: string, body: Schemas["CoverChoice"]) =>
+    request<AttachmentItem>("PUT", `/products/${id}/cover`, { body }),
   bulkUpdateProducts: (body: Schemas["ProductBulkUpdate"]) =>
     request<{ updated: number }>("POST", "/products/bulk-update", { body }),
   purchaseBasis: (id: string) => request<PurchaseBasis[]>("GET", `/products/${id}/purchase-basis`),
@@ -457,21 +461,15 @@ export const api = {
 
   // --- Stats & Insights ---
   statsSummary: () => request<StatsSummary>("GET", "/stats/summary"),
-  statsByCategory: (include_children = false, params?: Record<string, unknown>) =>
-    request<CategoryStat[]>("GET", "/stats/by-category", {
-      params: { ...params, include_children },
-    }),
+  statsStory: () => request<Story>("GET", "/stats/story"),
   statsRankings: (limit = 10) =>
     request<RankingsOut>("GET", "/stats/rankings", { params: { limit } }),
   statsTimeseries: (params?: Record<string, unknown>) =>
     request<TimeSeriesPoint[]>("GET", "/stats/timeseries", params ? { params } : undefined),
-  statsFlavors: () => request<FlavorProfile>("GET", "/stats/flavors"),
   statsInsights: (params?: Record<string, unknown>) =>
     request<PeriodInsights>("GET", "/stats/insights", params ? { params } : undefined),
   statsPivot: (body: Schemas["PivotRequest"]) =>
     request<PivotCell[]>("POST", "/stats/pivot", { body }),
-  statsRebuyCandidates: (limit = 8) =>
-    request<RebuyCandidateItem[]>("GET", "/stats/rebuy-candidates", { params: { limit } }),
   exportCollectionUrl: (format: "json" | "csv") =>
     `${API_BASE}/exports/collection?format=${format}`,
 

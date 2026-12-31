@@ -405,21 +405,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/products/{product_id}/cover": {
+    "/api/v1/products/{product_id}/photos": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 제품 갤러리
+         * @description 대표 이미지와, 제품·병·시음에 붙은 내 사진을 함께 돌려준다. 영수증은 뺀다.
+         */
+        get: operations["product_gallery_api_v1_products__product_id__photos_get"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** 제품 대표 사진 설정 */
-        patch: operations["set_product_cover_api_v1_products__product_id__cover_patch"];
+        patch?: never;
         trace?: never;
     };
     "/api/v1/products/bulk-update": {
@@ -501,6 +504,46 @@ export interface paths {
         put?: never;
         /** 규격 추가 */
         post: operations["add_sku_api_v1_products__product_id__skus_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{product_id}/cover-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 대표 이미지 찾기
+         * @description 이름·주종·빈티지로 이미지를 찾는다. 확실하면 대표로 넣고, 아니면 고를 후보를 돌려준다.
+         */
+        post: operations["search_cover_api_v1_products__product_id__cover_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{product_id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 대표 이미지 고르기
+         * @description 고르거나 붙여 넣은 인터넷 이미지를 서버가 받아 대표로 쓴다.
+         */
+        put: operations["put_cover_api_v1_products__product_id__cover_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1075,7 +1118,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 랭킹 5종 */
+        /** 랭킹 4종 */
         get: operations["list_rankings_api_v1_stats_rankings_get"];
         put?: never;
         post?: never;
@@ -1153,15 +1196,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/stats/flavors": {
+    "/api/v1/stats/story": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** 내 취향 향미·감각 프로필 */
-        get: operations["flavor_profile_api_v1_stats_flavors_get"];
+        /** 기록에서 고른 취향·돈값·지금 마실 술과 그 근거 */
+        get: operations["story_api_v1_stats_story_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1179,23 +1222,6 @@ export interface paths {
         };
         /** 기간별 인사이트 대시보드 */
         get: operations["period_insights_api_v1_stats_insights_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/stats/rebuy-candidates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 재구매 추천 후보 (평점 8점 이상 · 재고 0 · 다 마신 이력 있음) */
-        get: operations["rebuy_candidates_api_v1_stats_rebuy_candidates_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1245,7 +1271,10 @@ export interface paths {
         put?: never;
         /**
          * Upload Attachment
-         * @description 이미지를 검증·EXIF 제거·WebP 리사이즈(원본/미디엄/썸네일)해 저장한다.
+         * @description 내 사진을 검증·EXIF 제거·WebP 리사이즈(원본/미디엄/썸네일)해 저장한다.
+         *
+         *     올린 사진은 갤러리에 쌓이고 대표 이미지가 되지 않는다. 업데이트 전 화면이 보내는
+         *     `set_as_cover` 는 선언하지 않아 무시된다.
          */
         post: operations["upload_attachment_api_v1_attachments_post"];
         delete?: never;
@@ -1264,6 +1293,9 @@ export interface paths {
         /**
          * Attachment Content
          * @description ETag/304 캐싱을 지원해 썸네일·미디엄·원본 이미지를 반환한다.
+         *
+         *     목록 한 쪽이 이미지 수십 장을 동시에 읽으므로 쓰기 잠금을 잡지 않는다. 그 사이 삭제된
+         *     이미지는 행이나 파일을 찾지 못해 404 가 된다.
          */
         get: operations["attachment_content_api_v1_attachments__attachment_id__content_get"];
         put?: never;
@@ -1766,7 +1798,7 @@ export interface components {
          * @description 첨부 이미지 종류.
          * @enum {string}
          */
-        AttachmentKind: "label" | "tasting" | "bottle" | "receipt" | "other";
+        AttachmentKind: "label" | "tasting" | "bottle" | "receipt" | "other" | "cover";
         /** AttachmentOut */
         AttachmentOut: {
             /**
@@ -1807,6 +1839,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            source?: components["schemas"]["CoverSourceOut"] | null;
         };
         /** BackupCheck */
         BackupCheck: {
@@ -1946,11 +1979,6 @@ export interface components {
             tasting_session_id?: string | null;
             /** Caption */
             caption?: string | null;
-            /**
-             * Set As Cover
-             * @default false
-             */
-            set_as_cover: boolean;
         };
         /** BottleLocationUpdate */
         BottleLocationUpdate: {
@@ -2136,6 +2164,76 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** CoverCandidateOut */
+        CoverCandidateOut: {
+            /** Image Url */
+            image_url: string;
+            /** Page Url */
+            page_url: string;
+            /** Title */
+            title: string;
+            /** Original Sha256 */
+            original_sha256: string;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            hint: components["schemas"]["Hint"];
+            /** Label Year */
+            label_year: number | null;
+            /** Preview */
+            preview: string;
+        };
+        /**
+         * CoverChoice
+         * @description 대표로 쓸 인터넷 이미지. 서버가 이 주소에서 다시 받아 저장한다.
+         */
+        CoverChoice: {
+            image_url: components["schemas"]["WebAddress"];
+            page_url?: components["schemas"]["WebAddress"] | null;
+            /** Title */
+            title?: string | null;
+            /** Original Sha256 */
+            original_sha256?: string | null;
+        };
+        /** @enum {string} */
+        CoverMatch: "exact" | "edition" | "pack" | "chosen";
+        /**
+         * CoverSearchOut
+         * @description `applied` 는 대표로 넣었고, `choose` 는 골라야 하며, `none` 은 맞는 이미지가 없다.
+         */
+        CoverSearchOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "applied" | "choose" | "none";
+            cover: components["schemas"]["AttachmentOut"] | null;
+            /** Candidates */
+            candidates: components["schemas"]["CoverCandidateOut"][];
+            /** Judged By */
+            judged_by: string | null;
+            /** Notice */
+            notice: string | null;
+        };
+        /**
+         * CoverSourceOut
+         * @description 대표 이미지를 구한 곳. 화면에 출처로 보인다.
+         */
+        CoverSourceOut: {
+            /** Image Url */
+            image_url: string;
+            /** Page Url */
+            page_url: string;
+            /** Title */
+            title?: string | null;
+            match: components["schemas"]["CoverMatch"];
+            /**
+             * Fetched At
+             * Format: date-time
+             */
+            fetched_at: string;
+        };
         /**
          * DeleteStrategy
          * @description 삭제 시 하위·소속 제품 처리 방식.
@@ -2288,24 +2386,6 @@ export interface components {
             /** Finished On */
             finished_on?: string | null;
         };
-        /** FlavorProfileOut */
-        FlavorProfileOut: {
-            /** Top Flavors */
-            top_flavors: components["schemas"]["FlavorStatOut"][];
-            /** Sensory Averages */
-            sensory_averages: components["schemas"]["SensoryAverageOut"][];
-            /** Total Tastings */
-            total_tastings: number;
-        };
-        /** FlavorStatOut */
-        FlavorStatOut: {
-            /** Tag */
-            tag: string;
-            /** Count */
-            count: number;
-            /** Avg Rating */
-            avg_rating?: string | null;
-        };
         /** FlavorSuggestOut */
         FlavorSuggestOut: {
             provider: components["schemas"]["ProviderKind"];
@@ -2327,6 +2407,50 @@ export interface components {
             /** Category Path */
             category_path?: string[];
             provider?: components["schemas"]["ProviderKind"] | null;
+        };
+        /** GalleryPhotoOut */
+        GalleryPhotoOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            kind: components["schemas"]["AttachmentKind"];
+            /** Original Filename */
+            original_filename: string | null;
+            /** Content Type */
+            content_type: string;
+            /** Byte Size */
+            byte_size: number;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Etag */
+            etag?: string | null;
+            /**
+             * Has Thumb
+             * @default false
+             */
+            has_thumb: boolean;
+            /** Caption */
+            caption: string | null;
+            /** Product Id */
+            product_id: string | null;
+            /** Purchase Id */
+            purchase_id: string | null;
+            /** Bottle Id */
+            bottle_id: string | null;
+            /** Tasting Session Id */
+            tasting_session_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            source?: components["schemas"]["CoverSourceOut"] | null;
+            /** Tasted On */
+            tasted_on?: string | null;
         };
         /** HandOverRequest */
         HandOverRequest: {
@@ -2362,6 +2486,8 @@ export interface components {
             /** Migration Revisions */
             migration_revisions: string[];
         };
+        /** @enum {string} */
+        Hint: "same" | "unsure" | "other" | "unchecked";
         /** HistoryEventOut */
         HistoryEventOut: {
             /**
@@ -2640,7 +2766,7 @@ export interface components {
             status: "ok";
             /**
              * Version
-             * @default 2.0.3
+             * @default 2.1.0
              */
             version: string;
         };
@@ -2725,12 +2851,22 @@ export interface components {
             bottles_bought: number;
             /** Spend Total */
             spend_total: string | null;
+            /**
+             * Unpriced Purchases Count
+             * @description 기간 안의 구매 중 실구매가를 적지 않아 지출에 넣지 못한 건수
+             */
+            unpriced_purchases_count: number;
             /** Tastings Count */
             tastings_count: number;
             /** Poured Ml Total */
             poured_ml_total: number;
             /** Avg Tasting Rating */
             avg_tasting_rating: string | null;
+            /**
+             * Rated Tastings Count
+             * @description 평균에 넣은, 평점을 적은 시음 수
+             */
+            rated_tastings_count: number;
             /** Monthly Series */
             monthly_series: components["schemas"]["TimeSeriesPointOut"][];
             /**
@@ -2743,6 +2879,11 @@ export interface components {
              * @description 전체 구매 중 실구매가 미기록 건수
              */
             missing_price_purchases_count: number;
+            /**
+             * Undated Purchases Count
+             * @description 전체 구매 중 구매일 미기록 건수
+             */
+            undated_purchases_count: number;
         };
         /** PivotCellOut */
         PivotCellOut: {
@@ -2881,13 +3022,6 @@ export interface components {
             /** Add Tag Names */
             add_tag_names?: string[];
         };
-        /** ProductCoverUpdate */
-        ProductCoverUpdate: {
-            /** If Unmodified Since */
-            if_unmodified_since?: string | null;
-            /** Attachment Id */
-            attachment_id?: string | null;
-        };
         /** ProductCreate */
         ProductCreate: {
             /** Name */
@@ -2925,6 +3059,14 @@ export interface components {
             skus?: components["schemas"]["SkuCreate"][];
             /** Producer Name */
             producer_name?: string | null;
+        };
+        /** ProductGalleryOut */
+        ProductGalleryOut: {
+            cover: components["schemas"]["AttachmentOut"] | null;
+            /** Photos */
+            photos: components["schemas"]["GalleryPhotoOut"][];
+            /** Total */
+            total: number;
         };
         /** ProductLookupOut */
         ProductLookupOut: {
@@ -3469,6 +3611,8 @@ export interface components {
             missing_vendor: components["schemas"]["QualityItemOut"][];
             /** Missing Volume */
             missing_volume: components["schemas"]["QualityItemOut"][];
+            /** Missing Cover */
+            missing_cover?: components["schemas"]["QualityItemOut"][];
             /** Duplicate Vendors */
             duplicate_vendors: components["schemas"]["DuplicateVendorGroupOut"][];
             /** Duplicate Products */
@@ -3507,33 +3651,11 @@ export interface components {
             by_total_spend: components["schemas"]["RankingEntryOut"][];
             /** By Price Per 100Ml */
             by_price_per_100ml: components["schemas"]["RankingEntryOut"][];
-            /** By Personal Rating */
+            /**
+             * By Personal Rating
+             * @description 마지막 순위와 점수가 같은 술은 limit 을 넘어도 함께 보낸다
+             */
             by_personal_rating: components["schemas"]["RankingEntryOut"][];
-            /** By Value For Money */
-            by_value_for_money?: components["schemas"]["RankingEntryOut"][];
-        };
-        /** RebuyCandidateOut */
-        RebuyCandidateOut: {
-            /**
-             * Product Id
-             * Format: uuid
-             */
-            product_id: string;
-            /** Product Name */
-            product_name: string;
-            /** Effective Rating */
-            effective_rating: string;
-            /** Avg Paid Price */
-            avg_paid_price?: string | null;
-            /** Price Per 100Ml */
-            price_per_100ml?: string | null;
-            /** Value For Money */
-            value_for_money?: string | null;
-            /**
-             * Consumed Count
-             * @default 0
-             */
-            consumed_count: number;
         };
         /** RecommendationFeedbackOut */
         RecommendationFeedbackOut: {
@@ -3599,20 +3721,6 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
-        /** SensoryAverageOut */
-        SensoryAverageOut: {
-            /** Axis */
-            axis: string;
-            /** Label */
-            label: string;
-            /** Average */
-            average?: string | null;
-            /**
-             * Sample Count
-             * @default 0
-             */
-            sample_count: number;
-        };
         /** SetRemainingRequest */
         SetRemainingRequest: {
             /** If Unmodified Since */
@@ -3671,6 +3779,10 @@ export interface components {
             product_id: string;
             /** Product Name */
             product_name: string;
+            /** Category Path */
+            category_path?: string[];
+            /** Cover Attachment Id */
+            cover_attachment_id?: string | null;
             /** Score */
             score: number;
             /** Shared Flavors */
@@ -3879,6 +3991,189 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** StoryDrinkOut */
+        StoryDrinkOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string[];
+            /** Cover Id */
+            cover_id: string | null;
+            /** Rating */
+            rating: string | null;
+        };
+        /** StoryNowOut */
+        StoryNowOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "soon" | "open" | "unrated" | "stocked" | "beer";
+            /** Title */
+            title: string;
+            /** Note */
+            note: string | null;
+            picks: components["schemas"]["StoryPicksOut"];
+        };
+        /** StoryOut */
+        StoryOut: {
+            /** Rated Count */
+            rated_count: number;
+            /**
+             * Liked Count
+             * @description 8점 이상을 준 술의 수
+             */
+            liked_count: number;
+            /** Mean */
+            mean: string | null;
+            /**
+             * Taste
+             * @description 이어서 읽는 문장. 말할 근거가 모자라면 비어 있다
+             */
+            taste: string[];
+            /** Types */
+            types: components["schemas"]["StoryTypeOut"][];
+            /** Words */
+            words: components["schemas"]["StoryWordOut"][];
+            /** Prices */
+            prices: components["schemas"]["StoryPriceOut"][];
+            /**
+             * Compared Count
+             * @description 비슷한 값의 술과 견줄 수 있었던 술의 수
+             */
+            compared_count: number;
+            worth: components["schemas"]["StoryPicksOut"];
+            unworth: components["schemas"]["StoryPicksOut"];
+            rebuy: components["schemas"]["StoryPicksOut"];
+            /** Same Money */
+            same_money: string[];
+            /** Now */
+            now: components["schemas"]["StoryNowOut"][];
+            /** Spending */
+            spending: components["schemas"]["StorySpendingOut"][];
+            /** Spending Note */
+            spending_note: string | null;
+        };
+        /** StoryPickOut */
+        StoryPickOut: {
+            drink: components["schemas"]["StoryDrinkOut"];
+            /**
+             * Reason
+             * @description 고른 까닭 또는 내가 적은 문장
+             */
+            reason: string;
+            /** Bottle Id */
+            bottle_id: string | null;
+        };
+        /** StoryPicksOut */
+        StoryPicksOut: {
+            /**
+             * Total
+             * @description 다 보내지 못해도 전체 수
+             */
+            total: number;
+            /** Items */
+            items: components["schemas"]["StoryPickOut"][];
+        };
+        /** StoryPriceOut */
+        StoryPriceOut: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string[];
+            /** Category Id */
+            category_id: string | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "rises" | "flat" | "by_type";
+            /** Sentence */
+            sentence: string;
+            /** Steps */
+            steps: components["schemas"]["StoryPriceStepOut"][];
+        };
+        /** StoryPriceStepOut */
+        StoryPriceStepOut: {
+            /**
+             * Low
+             * @description 100ml 값이 이보다 비싸다. 끝이 열려 있으면 null
+             */
+            low: string | null;
+            /**
+             * High
+             * @description 100ml 값이 이 값까지다. 끝이 열려 있으면 null
+             */
+            high: string | null;
+            /** Count */
+            count: number;
+            /** Mean */
+            mean: string;
+        };
+        /** StorySpendingOut */
+        StorySpendingOut: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string[];
+            /** Category Id */
+            category_id: string | null;
+            /** Paid */
+            paid: string;
+            /**
+             * Left
+             * @description 그중 아직 가진 병의 산 값
+             */
+            left: string;
+            /** Left Share */
+            left_share: string;
+        };
+        /** StoryTypeOut */
+        StoryTypeOut: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string[];
+            /** Category Id */
+            category_id: string | null;
+            /** Count */
+            count: number;
+            /** Mean */
+            mean: string;
+            /**
+             * Scores
+             * @description 0점부터 10점까지 준 술의 수
+             */
+            scores: number[];
+            /**
+             * Stance
+             * @enum {string}
+             */
+            stance: "high" | "low" | "even";
+            /** Words */
+            words: string[];
+            /** Favorites */
+            favorites: components["schemas"]["StoryDrinkOut"][];
+        };
+        /** StoryWordOut */
+        StoryWordOut: {
+            /** Word */
+            word: string;
+            /** Count */
+            count: number;
+            /**
+             * Gap
+             * @description 같은 종류의 다른 술과의 평균 차이
+             */
+            gap: string;
+            /** Picks */
+            picks: components["schemas"]["StoryPickOut"][];
+        };
         /** TagBrief */
         TagBrief: {
             /**
@@ -3954,6 +4249,11 @@ export interface components {
             sku_id?: string | null;
             /** Poured Ml */
             poured_ml?: number | null;
+            /**
+             * Bottle Remaining Ml
+             * @description 마신 뒤 병에 남은 양. 0이면 소진하고, 그 밖에는 잔량을 모르던 병에만 적는다
+             */
+            bottle_remaining_ml?: number | null;
             /** Rating */
             rating?: number | null;
             /** Nose */
@@ -4109,6 +4409,13 @@ export interface components {
             flavors: {
                 [key: string]: string[];
             };
+            /**
+             * Tag Patterns
+             * @description 태그마다 글에서 찾을 말의 정규식. 첫 묶음이 잡히면 그 태그에 맞는 말이다
+             */
+            tag_patterns: {
+                [key: string]: string;
+            };
             /** Sensory Axes */
             sensory_axes: {
                 [key: string]: string;
@@ -4215,6 +4522,7 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        WebAddress: string;
         /** WishlistConvertRequest */
         WishlistConvertRequest: {
             /** Category Id */
@@ -6712,7 +7020,7 @@ export interface operations {
             };
         };
     };
-    set_product_cover_api_v1_products__product_id__cover_patch: {
+    product_gallery_api_v1_products__product_id__photos_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -6721,11 +7029,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProductCoverUpdate"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -6733,7 +7037,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductOut"];
+                    "application/json": components["schemas"]["ProductGalleryOut"];
                 };
             };
             /** @description 잘못된 요청 */
@@ -7174,6 +7478,180 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SkuOut"];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    search_cover_api_v1_products__product_id__cover_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverSearchOut"];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    put_cover_api_v1_products__product_id__cover_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoverChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentOut"];
                 };
             };
             /** @description 잘못된 요청 */
@@ -8640,6 +9118,7 @@ export interface operations {
                 q?: string | null;
                 after_id?: string | null;
                 bottle_id?: string | null;
+                product_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -11169,7 +11648,7 @@ export interface operations {
             };
         };
     };
-    flavor_profile_api_v1_stats_flavors_get: {
+    story_api_v1_stats_story_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -11184,7 +11663,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FlavorProfileOut"];
+                    "application/json": components["schemas"]["StoryOut"];
                 };
             };
             /** @description 잘못된 요청 */
@@ -11271,91 +11750,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PeriodInsightsOut"];
-                };
-            };
-            /** @description 잘못된 요청 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 인증이 필요함 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description CSRF 토큰 불일치 등 권한 문제 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 대상을 찾을 수 없음 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 현재 상태와 충돌 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 요청 값 검증 실패 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            /** @description 요청이 너무 많음 */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProblemDetail"];
-                };
-            };
-        };
-    };
-    rebuy_candidates_api_v1_stats_rebuy_candidates_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RebuyCandidateOut"][];
                 };
             };
             /** @description 잘못된 요청 */

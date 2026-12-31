@@ -14,8 +14,12 @@ const TARGET = {
 
 export type Photo = { kind: keyof typeof TARGET; id: string; file: File };
 export interface FailedPhoto extends Photo {
+  /** 시음 사진은 여러 장이라 종류로는 구별할 수 없다. */
+  key: string;
   reason: string;
 }
+
+let failures = 0;
 
 /** 원본 파일은 화면이 열린 동안에만 유지하고 이미 저장한 기록은 다시 제출하지 않는다. */
 export async function uploadPhotos(photos: Photo[], checkOwner: () => void) {
@@ -27,11 +31,12 @@ export async function uploadPhotos(photos: Photo[], checkOwner: () => void) {
       data.append("file", photo.file);
       data.append("kind", photo.kind);
       data.append(TARGET[photo.kind].field, photo.id);
-      if (photo.kind === "label") data.append("set_as_cover", "true");
       await api.uploadAttachment(data);
     } catch (error) {
+      failures += 1;
       failed.push({
         ...photo,
+        key: `photo-${failures}`,
         reason: error instanceof ApiError ? error.detail : "업로드 결과를 확인하지 못했습니다.",
       });
     }
@@ -100,14 +105,15 @@ export function PhotoRecovery({
     mutationFn: (photo: FailedPhoto) => uploadPhotos([photo], checkOwner),
     onSuccess: (errors, photo) => {
       if (errors.length) {
-        setRemaining((prev) => prev.map((p) => (p.kind === photo.kind ? (errors[0] ?? p) : p)));
+        setRemaining((prev) =>
+          prev.map((p) => (p.key === photo.key ? { ...p, reason: errors[0]?.reason ?? "" } : p)),
+        );
         return;
       }
       void qc.invalidateQueries({ queryKey: ["attachments"] });
-      if (photo.kind === "label") void qc.invalidateQueries({ queryKey: ["products"] });
       toast.success(`${TARGET[photo.kind].label}을 등록했습니다`);
       if (remaining.length === 1) onDone();
-      else setRemaining((prev) => prev.filter((p) => p.kind !== photo.kind));
+      else setRemaining((prev) => prev.filter((p) => p.key !== photo.key));
     },
   });
   return (
@@ -122,7 +128,7 @@ export function PhotoRecovery({
       <div className="space-y-4 text-sm">
         {remaining.map((photo) => (
           <section
-            key={photo.kind}
+            key={photo.key}
             className="space-y-2 rounded-xl border border-[var(--border)] p-3"
           >
             <p role="alert" className="text-[var(--warn)]">

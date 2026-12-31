@@ -47,7 +47,7 @@ const LABELS: Record<string, string> = {
   foreign_unit_price: "외화 단가",
   discount_note: "할인 메모",
   tasted_on: "시음일",
-  poured_ml: "따른 양",
+  poured_ml: "마신 양",
   rating: "평점",
   note: "메모",
   nose: "향",

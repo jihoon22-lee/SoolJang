@@ -67,7 +67,7 @@ export function SettingsPage() {
             <Tabs.Trigger
               key={tab.value}
               value={tab.value}
-              className="border-b-2 border-transparent px-4 py-2.5 text-sm font-medium text-[var(--ink-muted)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--accent)]"
+              className="min-h-11 border-b-2 border-transparent px-4 py-2.5 text-sm font-medium text-[var(--ink-muted)] data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--accent)]"
             >
               {tab.label}
             </Tabs.Trigger>
@@ -284,7 +284,7 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
                   type="button"
                   disabled={modelsMutation.isPending}
                   onClick={() => modelsMutation.mutate()}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline disabled:opacity-50"
+                  className="inline-flex min-h-11 items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline disabled:opacity-50 md:min-h-0"
                 >
                   <RefreshCw
                     className={`h-3 w-3 ${modelsMutation.isPending ? "animate-spin" : ""}`}
@@ -295,7 +295,7 @@ function ProviderCard({ status }: { status: ProviderStatus }) {
               <button
                 type="button"
                 onClick={() => setCustomMode((prev) => !prev)}
-                className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] hover:underline"
+                className="min-h-11 text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink)] hover:underline md:min-h-0"
               >
                 {customMode ? "목록에서 선택" : "직접 입력"}
               </button>
@@ -758,6 +758,7 @@ const qualityLabels = {
   missing_price: "가격 미기록",
   missing_vendor: "구매처 미지정",
   missing_volume: "규격 미등록",
+  missing_cover: "대표 이미지 없음",
   duplicate_vendors: "중복 구매처 후보",
   invalid_remaining: "잔량 모순",
   duplicate_products: "중복 제품 후보",
@@ -965,7 +966,7 @@ function MaintenanceTab() {
                         key={item.id}
                         className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface)] px-2.5 py-1.5"
                       >
-                        <span className="truncate font-medium">{item.label}</span>
+                        <span className="min-w-0 font-medium wrap-anywhere">{item.label}</span>
                         <Link
                           to={correctionUrl(activeQualitySection, item)}
                           className="shrink-0 font-semibold text-[var(--accent)] hover:underline"
@@ -1111,9 +1112,9 @@ function MaintenanceTab() {
             {deleted.map((t) => (
               <div
                 key={t.id}
-                className="flex items-center justify-between rounded-xl bg-[var(--surface-raised)] px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-xl bg-[var(--surface-raised)] px-3 py-2 text-xs"
               >
-                <span>
+                <span className="min-w-0 flex-1">
                   <strong>{t.product_name}</strong> ({t.tasted_on})
                 </span>
                 <Button size="sm" variant="ghost" onClick={() => setHistoryId(t.id)}>

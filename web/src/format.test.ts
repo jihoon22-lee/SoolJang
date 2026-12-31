@@ -4,10 +4,12 @@ import {
   formatAbv,
   formatBottleStatus,
   formatCategoryPath,
+  formatCount,
   formatDate,
   formatDays,
   formatMoney,
   formatPercent,
+  formatPoints,
   formatRating,
   formatValueForMoney,
   formatVendorKind,
@@ -15,8 +17,30 @@ import {
   MAX_RATING,
   NO_PRICE_LABEL,
   NO_PRICE_SHORT,
+  plainDate,
+  spokenDate,
   todayLocal,
 } from "@/format";
+
+it("가까운 날은 말로, 먼 날은 해까지 읽는다", () => {
+  const dates = ["2026-12-31", "2026-12-30", "2026-12-03", "2025-01-09"];
+  expect(dates.map((date) => spokenDate(date, "2026-12-31"))).toEqual([
+    "오늘",
+    "어제",
+    "12월 3일",
+    "2025년 1월 9일",
+  ]);
+  expect(spokenDate("2026-12-31", "2027-01-01")).toBe("어제");
+  // "…부터"처럼 기간을 적을 때는 오늘도 날짜로 적는다.
+  expect(plainDate("2027-01-01", "2027-01-01")).toBe("1월 1일");
+  expect(plainDate("2026-12-31", "2027-01-01")).toBe("2026년 12월 31일");
+});
+
+it("수는 천 단위로 끊고, 모르는 수를 0이라고 적지 않는다", () => {
+  expect(formatCount(1730)).toBe("1,730");
+  expect(formatCount(0)).toBe("0");
+  expect(formatCount(undefined)).toBe("—");
+});
 
 describe("formatMoney", () => {
   it("금액에 천 단위 구분과 원 단위를 붙인다", () => {
@@ -78,6 +102,15 @@ describe("formatRating", () => {
 
   it("없으면 대시로 표시한다", () => {
     expect(formatRating(null)).toBe("—");
+  });
+});
+
+describe("formatPoints", () => {
+  it("한국어 문장에 이어 쓰는 점수로 적고, 없으면 지어내지 않는다", () => {
+    expect(formatPoints("7.80")).toBe("7.8점");
+    expect(formatPoints("9.0")).toBe("9점");
+    expect(formatPoints(0)).toBe("0점");
+    for (const missing of [null, undefined, "", "bad"]) expect(formatPoints(missing)).toBe("—");
   });
 });
 

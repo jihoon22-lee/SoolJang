@@ -29,7 +29,7 @@
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `CLAUDE_API_KEY` / `CLAUDE_EXTRA_API_KEY` | 호스트 환경 변수로 주입하는 멀티 프로바이더 AI 키. DB 암호화 키가 있으면 DB 키가 우선하며, 평문은 API 응답·로그에 절대 노출되지 않는다 | — | 아니오 |
 | `POSTGRES_USER` / `POSTGRES_DB` | Docker Compose `db` 서비스 초기화 값(운영 DB) | `sooljang` | 아니오 (기본값 있음) |
 | `POSTGRES_PASSWORD` | 운영 DB 비밀번호 | — | **필수** — 비우면 `docker compose up` 이 기동을 거부한다 |
-| `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.0.0` | 아니오 (기본 `local`) |
+| `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.1.0` | 아니오 (기본 `local`) |
 
 **v2.0 운영 자동화 스크립트**:
 - 야간에는 `scripts/backup-auto.sh`가 DB 덤프를 별도 서버에 복원하고 파일을 검증한다. 설치와 점검은 §3.3을 따른다.
@@ -39,7 +39,7 @@
 **로그인 후 "설정" 화면에서 관리하는 값**(`.env` 에 넣지 않는다):
 - LLM API 키(라벨 OCR용) — Task 17. 저장 즉시 `SOOLJANG_SECRET_KEY` 로 암호화돼 DB에
   저장되고, 화면에는 마스킹된 값만 다시 보인다(원문은 절대 재노출 안 됨 — write-only).
-- 네이버 API HUB/기존 Developers, Brave, Exa 검색 키 — 통합 연결 화면. 등록·인증 확인·사용 활성화는 별도이며 키가 없어도 다른 선택한 연결의 탐색은 계속된다. Exa는 일반 fast 검색과 제한된 text만 사용하며 생성형 요약·highlights를 요청하지 않는다.
+- 네이버 API HUB/기존 Developers, Brave, Exa 검색 키 — 통합 연결 화면. 등록·인증 확인·사용 활성화는 별도이며 키가 없어도 다른 선택한 연결의 탐색은 계속된다. Exa는 일반 fast 검색과 제한된 text만 사용하며 생성형 요약·highlights를 요청하지 않는다. 대표 이미지 찾기는 Exa 키가 있어야 하며 본문 없이 이미지 주소만 받는다(D290).
 - 기존 외부 소스와 OCR/선택형 AI 설정은 이전 연결 ID 및 암호문을 보존한다. 빈 인증 입력은 유지, 명시적인 삭제만 자격증명을 제거한다. 새 탐색은 기존 AI 매칭 보조를 호출하지 않는다.
 - 관심 저장은 구매·재고 합계를 늘리지 않는다. 검색 응답/원문은 장기 보관하지 않으며 가격 관측은 소스의 `price_history_allowed`가 켜진 경우만 저장한다. 자료 취득·표시·보관 조건을 확인한 뒤 설정한다.
 - 표시 이름·비밀번호 — 계정 정보.
@@ -237,7 +237,7 @@ ID·이미지 digest·앱/스키마 버전을 비밀 없이 기록하고 이전 
 비밀 공급 경로를 확인하거나 배포 프로세스 메모리에서만 전달한다. 키를 인자나 임시 파일에
 쓰지 않는다. `docker compose config`의 전체 출력과 환경 덤프를 로그에 남기지 않는다.
 
-아래 예시의 `2.0.3`은 배포할 태그의 버전으로 바꾼다.
+아래 예시의 `2.1.0`은 배포할 태그의 버전으로 바꾼다.
 준비 중에는 `SOOLJANG_VERSION`을 해당 명령의 환경에만 지정해 **api/web만** pull한다.
 현재 실행 중인 버전은 유지하고, DB 이전과 데이터 대조가 통과한 뒤 `.env`의 버전 한 줄만
 교체한다. 기존 권한 0600을 유지한다. GHCR 인증 실패일 때만 Docker 자격증명을 갱신한다.
@@ -245,10 +245,10 @@ ID·이미지 digest·앱/스키마 버전을 비밀 없이 기록하고 이전 
 ```bash
 # GHCR 인증이 실제 실패했을 때만 실행한다.
 # gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
-SOOLJANG_VERSION=2.0.3 /usr/bin/sg docker -c "docker compose pull api web"
+SOOLJANG_VERSION=2.1.0 /usr/bin/sg docker -c "docker compose pull api web"
 ```
 
-v2.0.3에서는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755로 준비한다. 새 API 이미지의
+v2.0.2에서 v2.0.3으로 올릴 때는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755로 준비한다. 새 API 이미지의
 `SOOLJANG_VERSION=2.0.3 docker compose run --rm --no-deps -T api python -m scripts.check_product_identities`를
 실행해 대상 DB를 읽기 전용으로 확인한다. 무효 또는 충돌이 있으면 사용자 기록을 자동 병합하지
 않고 이전을 멈춘다. 시스템 백업과 수동 백업은 잠금 경로가 다르므로 동시에 실행하지 않는다.
@@ -260,7 +260,7 @@ v2.0.3에서는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755�
 
 ```bash
 # 새 이미지의 migration만 일회성 실행. 기존 API는 정지 상태이며 DB는 교체하지 않는다.
-SOOLJANG_VERSION=2.0.3 /usr/bin/sg docker -c "docker compose run --rm --no-deps --pull never api alembic upgrade head"
+SOOLJANG_VERSION=2.1.0 /usr/bin/sg docker -c "docker compose run --rm --no-deps --pull never api alembic upgrade head"
 ```
 
 이전이 성공하고 기존 테이블·첨부·스키마 대조까지 통과한 뒤 `.env`의 버전을 교체한다.
@@ -282,6 +282,15 @@ curl --fail http://127.0.0.1:8000/api/v1/health/ready
 0025(추천 피드백)를 적용한다. 운영 DB 컨테이너와 두 볼륨을 유지하고 API와 웹만 전환한다.
 0025에 v2.0.2 이미지를 연결하면 준비 검사가 실패한다. 이전 앱 복구에는 0023과 일치하는
 DB와 uploads가 모두 필요하다. 신규 이력과 피드백이 있으면 downgrade가 차단된다.
+
+v2.1.0은 0026(대표 이미지의 종류와 구한 곳)을 적용한다. 첨부에 `source` 열 하나와 제약·색인을
+더하고, 대표로 쓰던 내 사진은 대표 지정만 풀어 갤러리에 남긴다. 이전 전후로 달라지는 표는
+`alembic_version`과 `attachment`(새 열), `product`(`cover_attachment_id`)뿐이다. 새로 필요한
+설정은 없고, 제품 키 사전 검사도 필요 없다. 0026에 v2.0.3 이미지를 연결하면 준비 검사가
+실패한다. 이전 앱으로 돌아가려면 0025와 일치하는 DB와 uploads가 함께 있어야 한다. 인터넷에서
+구한 대표 이미지가 하나라도 있으면(지운 것 포함) downgrade가 거절된다. v2.0.3 이미지와 전환
+직전 백업을 정리하지 않는다. 0025 백업으로 돌아가면 전환 뒤에 적은 기록은 사라진다.
+
 배포 후 기존 PWA에 갱신 알림이 없다면 작성 중인 내용을 저장하고 해당 사이트의 모든 탭과
 설치 앱을 닫았다가 다시 연다. 브라우저 저장소를 일괄 삭제하면 초안도 사라진다.
 
@@ -366,6 +375,26 @@ docker compose ps
 이미지 digest와 복원·검증 범위를 남겼다. 새 스키마로 만든 야간 묶음과 쓰기 중지 상태에서
 만든 전환 전 묶음을 구분한다. v2.0.2 이미지와 0023 백업을 함께 보존한다.
 전환 후 기록을 보존할 방법 없이 이전 백업으로 덮어쓰지 않는다.
+
+### 4.9 대표 이미지 묶음 가져오기
+
+묶음은 `manifest.json`과 배경을 다듬은 이미지 파일이다. 실제 술 이름과 상품 사진이 들어 있으므로
+저장소에 넣지 않는다. 0026이 적용된 버전에서 백업을 마친 뒤 실행한다. 제품의 이름이나 빈티지가
+묶음과 다르거나 사용자가 직접 고른 대표가 있으면 그 제품은 건너뛴다. 중간에 멈추면 같은 명령을
+다시 실행한다. 출력은 건수와 제품 ID뿐이고, 50종마다 처리한 수를 알린다. 이미지 398장을 격리
+복원본에서 연습했을 때 미리보기 5분 16초, 적용 2분 11초, 다시 실행 45초가 걸렸고(같은 기기의 다른
+작업으로 부하가 높던 때) API 메모리는 270MB를 넘지 않았다.
+
+```bash
+BUNDLE=<묶음 폴더>
+/usr/bin/sg docker -c "docker compose cp $BUNDLE api:/tmp/covers"
+/usr/bin/sg docker -c "docker compose exec api python scripts/import_covers.py /tmp/covers"          # 미리보기
+/usr/bin/sg docker -c "docker compose exec api python scripts/import_covers.py /tmp/covers --apply"  # 적용
+/usr/bin/sg docker -c "docker compose exec --user root api rm -rf /tmp/covers"
+```
+
+적용 뒤 제품 몇 종의 상세에서 대표 이미지와 출처를 확인한다. 한 종만 되돌리려면 크게 보기에서
+대표 이미지를 지운다. 내 사진과 다른 기록은 바뀌지 않는다.
 
 ## 5. 접속(Tailscale HTTPS)
 

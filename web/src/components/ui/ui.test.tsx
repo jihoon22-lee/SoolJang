@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -83,14 +84,20 @@ describe("UI primitives, Toast, ModalDrawer, ErrorBoundary", () => {
     expect(screen.getByText("미평가")).toBeInTheDocument();
   });
 
-  it("renders BottleVisual with photo or category silhouette + fill ratio gauge", () => {
+  it("대표 이미지는 병 전체를 맞추고 내 사진은 칸을 채우며 둘 다 없으면 주종 그림을 보인다", () => {
     const { rerender } = render(
-      <BottleVisual attachmentId="att-1" categoryPath={["위스키"]} fillRatio={0.6} alt="맥캘란" />,
+      <BottleVisual coverId="cover" categoryPath={["위스키"]} fillRatio={0.6} alt="맥캘란" />,
     );
-    const img = screen.getByRole("img", { name: "맥캘란" });
-    expect(img.getAttribute("src")).toContain("/api/v1/attachments/att-1/content?size=thumb");
+    const img = () => screen.getByRole("img", { name: "맥캘란" });
+    expect(img()).toHaveAttribute("src", "/api/v1/attachments/cover/content?size=thumb");
+    expect(img()).toHaveClass("object-contain", "cover-tile");
 
-    rerender(<BottleVisual attachmentId={null} categoryPath={["와인"]} alt="와인병" size="lg" />);
+    rerender(<BottleVisual coverId="cover" photoId="mine" alt="맥캘란" size="sm" />);
+    expect(img()).toHaveAttribute("src", "/api/v1/attachments/mine/content?size=thumb");
+    expect(img()).toHaveClass("object-cover");
+    expect(img()).not.toHaveClass("cover-tile");
+
+    rerender(<BottleVisual coverId={null} categoryPath={["와인"]} alt="와인병" size="lg" />);
     expect(screen.queryByRole("img")).toBeNull();
   });
 
@@ -162,5 +169,95 @@ describe("UI primitives, Toast, ModalDrawer, ErrorBoundary", () => {
     expect(screen.getByText("서버 연결 끊김")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("창 위에 뜬 알림", () => {
+  it("알림을 닫아도 창은 남고, 창 밖을 누르면 창이 닫힌다", async () => {
+    function Page() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Drawer open={open} onOpenChange={setOpen} title="기록">
+          <ToastHarness />
+        </Drawer>
+      );
+    }
+    render(
+      <ToastProvider>
+        <Page />
+      </ToastProvider>,
+    );
+    // 창이 열린 동안 body는 pointer-events: none이라 검사를 끄고 누른다.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(screen.getByRole("button", { name: "오류" }));
+    const message = screen.getByText("오류 발생");
+    await user.click(within(message.closest("output") as HTMLElement).getByLabelText("닫기"));
+    expect(screen.queryByText("오류 발생")).toBeNull();
+    // 바깥을 눌렀는지는 누른 다음 차례에 판정한다.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByRole("dialog", { name: "기록" })).toBeInTheDocument();
+
+    await user.click(document.body);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("창을 닫은 뒤의 키보드 초점", () => {
+  function Page({ keepOpener = true }: { keepOpener?: boolean }) {
+    const [open, setOpen] = useState(false);
+    const [asking, setAsking] = useState(false);
+    const [done, setDone] = useState(false);
+    return (
+      <main tabIndex={-1}>
+        {!(done && !keepOpener) && (
+          <button type="button" onClick={() => setOpen(true)}>
+            열기
+          </button>
+        )}
+        <Drawer open={open} onOpenChange={setOpen} title="기록">
+          <button type="button" onClick={() => setAsking(true)}>
+            지우기
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDone(true);
+              setOpen(false);
+            }}
+          >
+            마치기
+          </button>
+        </Drawer>
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          title="지울까요?"
+          description="되돌릴 수 없습니다"
+          onConfirm={() => setAsking(false)}
+        />
+      </main>
+    );
+  }
+  function press(name: string) {
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    fireEvent.click(button);
+  }
+
+  it("연 버튼으로 돌아가고, 창 위에 뜬 확인 창은 창 안의 버튼으로 돌아간다", async () => {
+    render(<Page />);
+    press("열기");
+    press("지우기");
+    fireEvent.click(await screen.findByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "지우기" })).toHaveFocus());
+    press("마치기");
+    await waitFor(() => expect(screen.getByRole("button", { name: "열기" })).toHaveFocus());
+  });
+
+  it("연 버튼이 사라졌으면 본문으로 보낸다", async () => {
+    render(<Page keepOpener={false} />);
+    press("열기");
+    press("마치기");
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
   });
 });

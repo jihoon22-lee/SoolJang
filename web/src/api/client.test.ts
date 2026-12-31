@@ -149,7 +149,7 @@ describe("api/client", () => {
     await api.getProduct("p1");
     await api.createProduct({ name: "테스트" });
     await api.updateProduct("p1", { name: "수정" });
-    await api.setProductCover("p1", "a1");
+    await api.productPhotos("p1");
     await api.bulkUpdateProducts({ product_ids: ["p1"], add_tag_names: ["셰리"] });
     await api.addSku("p1", { volume_ml: 700 });
     await api.updateSku("s1", { volume_ml: 750 });
@@ -219,18 +219,14 @@ describe("api/client", () => {
     await api.analyzeLegacyCsv(file);
     await api.commitLegacyCsv(file);
     await api.statsSummary();
-    await api.statsByCategory(true);
-    await api.statsByCategory();
     await api.statsRankings(5);
     await api.statsRankings();
     await api.statsTimeseries({ period: "month" });
     await api.statsTimeseries();
-    await api.statsFlavors();
+    await api.statsStory();
     await api.statsInsights({ period: "month" });
     await api.statsInsights();
     await api.statsPivot({ row_dimension: "category", metric: "paid_total" });
-    await api.statsRebuyCandidates(5);
-    await api.statsRebuyCandidates();
     await api.similarProducts("p1", 4);
     await api.similarProducts("p1");
     await api.listDrinkSoonBottles(5);

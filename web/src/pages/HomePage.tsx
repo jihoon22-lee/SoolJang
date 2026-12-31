@@ -1,8 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Camera, Clock, GlassWater, ScanBarcode, Sparkles, Wine } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router";
-import { api } from "@/api/client";
+import { api, type DrinkableBottleItem } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
+import type { PourBottle } from "@/components/drawers/tastingForm";
+import { PourButton } from "@/components/PourButton";
+import { RowItem, RowList, RowSkeleton } from "@/components/RowList";
+import { MoreButton } from "@/components/ui/Fold";
 import {
   Badge,
   BottleVisual,
@@ -12,15 +17,25 @@ import {
   QueryErrorState,
   Skeleton,
 } from "@/components/ui/primitives";
-import { formatCategoryPath, formatMoney, formatRating, formatVolume } from "@/format";
+import { ViewToggle } from "@/components/ViewToggle";
+import { formatCategoryPath, formatCount, formatMoney, formatRating, formatVolume } from "@/format";
+import { cn } from "@/lib/cn";
+import { useViewMode } from "@/lib/viewMode";
+
+/** 먼저 마시면 좋은 병 가운데 펼치지 않아도 보이는 병 수. */
+const URGENT_SHOWN = 3;
 
 export function HomePage({
   quickActions,
   onPourBottle,
 }: {
   quickActions: ShellQuickActions;
-  onPourBottle: (bottleId: string) => void;
+  onPourBottle: PourBottle;
 }) {
+  const [viewMode, setViewMode] = useViewMode("home");
+  const [moreUrgent, setMoreUrgent] = useState(false);
+  const pour = (bottle: DrinkableBottleItem) =>
+    onPourBottle(bottle.id, { productId: bottle.product_id });
   const summaryQuery = useQuery({
     queryKey: ["stats", "summary"],
     queryFn: () => api.statsSummary(),
@@ -37,7 +52,7 @@ export function HomePage({
 
   const drinkSoonQuery = useQuery({
     queryKey: ["bottles", "drink-soon"],
-    queryFn: () => api.listDrinkSoonBottles(6),
+    queryFn: () => api.listDrinkSoonBottles(50),
   });
 
   const recentTastingsQuery = useQuery({
@@ -53,7 +68,7 @@ export function HomePage({
   return (
     <div className="space-y-7">
       {/* Hero Greeting + 4 Quick Actions */}
-      <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-medium tracking-wider text-[var(--accent)] uppercase">
             Personal Cellar
@@ -88,52 +103,34 @@ export function HomePage({
           onRetry={() => void summaryQuery.refetch()}
         />
       ) : (
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {summaryQuery.isLoading ? (
             [0, 1, 2, 3].map((k) => <Skeleton key={k} className="h-24" />)
           ) : (
             <>
-              <Card className="p-4">
-                <p className="text-xs text-[var(--ink-muted)]">현재 보유</p>
-                <p className="tabular-nums mt-1.5 text-2xl font-bold">
-                  {summary?.in_stock_count ?? 0}
-                  <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">병</span>
-                </p>
-                <p className="mt-1 break-keep text-[11px] text-[var(--ink-muted)]">
-                  미개봉 {summary?.unopened_count ?? 0} · 개봉 {summary?.opened_count ?? 0}
-                </p>
-              </Card>
-              <Card className="p-4">
-                <p className="text-xs text-[var(--ink-muted)]">보유 재고 원가</p>
-                <p className="tabular-nums mt-1.5 text-2xl font-bold text-[var(--accent)]">
-                  {formatMoney(summary?.inventory_value_at_cost, { short: true })}
-                </p>
-                <p className="mt-1 break-keep text-[11px] text-[var(--ink-muted)]">
-                  누적 실지출 {formatMoney(summary?.paid_total, { short: true })}
-                </p>
-              </Card>
-              <Card className="p-4">
-                <p className="text-xs text-[var(--ink-muted)]">소진한 병</p>
-                <p className="tabular-nums mt-1.5 text-2xl font-bold">
-                  {summary?.consumed_count ?? 0}
-                  <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">병</span>
-                </p>
-                <p className="mt-1 break-keep text-[11px] text-[var(--ink-muted)]">
-                  총 구매 {summary?.purchased_count ?? 0}병 · 거래처 {summary?.vendor_count ?? 0}곳
-                </p>
-              </Card>
-              <Card className="p-4">
-                <p className="text-xs text-[var(--ink-muted)]">컬렉션 평균 평점</p>
-                <p className="tabular-nums mt-1.5 text-2xl font-bold">
-                  {formatRating(summary?.avg_personal_rating)}
-                </p>
-                <p className="mt-1 break-keep text-[11px] text-[var(--ink-muted)]">
-                  100ml당 실구매가{" "}
-                  <span className="whitespace-nowrap">
-                    {formatMoney(summary?.avg_price_per_100ml, { short: true })}
-                  </span>
-                </p>
-              </Card>
+              <Kpi
+                label="현재 보유"
+                value={formatCount(summary?.in_stock_count)}
+                unit={summary && "병"}
+                note={`미개봉 ${formatCount(summary?.unopened_count)} · 개봉 ${formatCount(summary?.opened_count)}`}
+              />
+              <Kpi
+                label="보유 재고 원가"
+                value={formatMoney(summary?.inventory_value_at_cost, { short: true })}
+                note={`누적 실지출 ${formatMoney(summary?.paid_total, { short: true })}`}
+                highlight
+              />
+              <Kpi
+                label="소진한 병"
+                value={formatCount(summary?.consumed_count)}
+                unit={summary && "병"}
+                note={`총 구매 ${formatCount(summary?.purchased_count)}병 · 거래처 ${formatCount(summary?.vendor_count)}곳`}
+              />
+              <Kpi
+                label="컬렉션 평균 평점"
+                value={formatRating(summary?.avg_personal_rating)}
+                note={`100ml당 실구매가 ${formatMoney(summary?.avg_price_per_100ml, { short: true })}`}
+              />
             </>
           )}
         </section>
@@ -141,65 +138,57 @@ export function HomePage({
 
       {/* Drink-Soon Priority Strip */}
       {urgentBottles.length > 0 && (
-        <Card className="space-y-3 border-[var(--warn)]/40 bg-[var(--warn-soft)]/50 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display flex items-center gap-1.5 text-base font-bold text-[var(--ink)]">
-              <Clock className="h-4 w-4 text-[var(--warn)]" />
-              지금 먼저 마시면 좋은 병 ({urgentBottles.length})
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <h2 className="font-display text-lg font-bold">
+              <Clock
+                aria-hidden="true"
+                className="mr-1.5 inline h-4 w-4 align-[-2px] text-[var(--warn)]"
+              />
+              지금 먼저 마시면 좋은 병
             </h2>
-            <span className="text-[11px] text-[var(--ink-muted)]">
-              개봉 경과 · 잔량 기준 우선 추천
-            </span>
+            <p className="text-xs text-[var(--ink-muted)]">개봉 경과 · 잔량 기준</p>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {urgentBottles.slice(0, 3).map((bottle) => (
-              <div
-                key={bottle.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5"
-              >
-                <div className="min-w-0">
-                  <Link
-                    to={`/cellar/${bottle.product_id}`}
-                    className="block truncate text-sm font-semibold hover:text-[var(--accent)]"
-                  >
-                    {bottle.product_name}
-                  </Link>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
-                    <Badge
-                      tone={bottle.shelf_life_advice?.level === "drink_soon" ? "danger" : "warn"}
-                    >
-                      {bottle.shelf_life_advice?.label}
-                    </Badge>
-                    <span className="tabular-nums">잔량 {formatVolume(bottle.remaining_ml)}</span>
-                  </div>
-                </div>
-                <Button size="sm" variant="secondary" onClick={() => onPourBottle(bottle.id)}>
-                  한 잔
-                </Button>
-              </div>
+          <RowList label="지금 먼저 마시면 좋은 병">
+            {(moreUrgent ? urgentBottles : urgentBottles.slice(0, URGENT_SHOWN)).map((bottle) => (
+              <OpenBottleRow key={bottle.id} bottle={bottle} onPour={() => pour(bottle)} />
             ))}
-          </div>
-        </Card>
+          </RowList>
+          <MoreButton
+            open={moreUrgent}
+            rest={urgentBottles.length - URGENT_SHOWN}
+            unit="병"
+            onToggle={() => setMoreUrgent(!moreUrgent)}
+          />
+        </section>
       )}
 
       {/* Open Bottles Section */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-lg font-bold">지금 열려 있는 병</h2>
-          <Link
-            to="/cellar?in_stock=true"
-            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-          >
-            내 셀러 전체 보기 <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              to="/cellar?in_stock=true"
+              aria-label="내 셀러 전체 보기"
+              className="inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap text-[var(--accent)] hover:underline"
+            >
+              내 셀러 <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            <ViewToggle mode={viewMode} onChange={setViewMode} />
+          </div>
         </div>
 
         {openBottlesQuery.isLoading ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2].map((k) => (
-              <Skeleton key={k} className="h-56" />
-            ))}
-          </div>
+          viewMode === "list" ? (
+            <RowSkeleton rows={3} />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {[0, 1, 2].map((k) => (
+                <Skeleton key={k} className="h-56" />
+              ))}
+            </div>
+          )
         ) : openBottlesQuery.isError && !opened.length ? (
           <QueryErrorState
             title="개봉한 병을 조회하지 못했습니다"
@@ -217,60 +206,45 @@ export function HomePage({
               </Button>
             }
           />
+        ) : viewMode === "list" ? (
+          <RowList label="열려 있는 병 목록">
+            {opened.map((bottle) => (
+              <OpenBottleRow key={bottle.id} bottle={bottle} onPour={() => pour(bottle)} />
+            ))}
+          </RowList>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {opened.map((bottle) => {
-              const fillRatio =
-                bottle.remaining_ml !== null &&
-                bottle.remaining_ml !== undefined &&
-                bottle.volume_ml > 0
-                  ? bottle.remaining_ml / bottle.volume_ml
-                  : null;
-              const advice = bottle.shelf_life_advice;
-              return (
-                <Card key={bottle.id} className="group flex flex-col gap-3 p-3.5">
-                  <Link to={`/cellar/${bottle.product_id}`} className="block">
-                    <BottleVisual
-                      attachmentId={bottle.cover_attachment_id}
-                      categoryPath={bottle.category_path}
-                      fillRatio={fillRatio}
-                      alt={bottle.product_name}
-                    />
+            {opened.map((bottle) => (
+              <Card key={bottle.id} className="group flex flex-col gap-3 p-3.5">
+                <Link to={`/cellar/${bottle.product_id}`} className="block">
+                  <BottleVisual
+                    coverId={bottle.cover_attachment_id}
+                    categoryPath={bottle.category_path}
+                    fillRatio={fillRatioOf(bottle)}
+                    alt={bottle.product_name}
+                  />
+                </Link>
+                <div className="flex-1 space-y-1">
+                  <Link
+                    to={`/cellar/${bottle.product_id}`}
+                    className="font-display block text-base font-bold wrap-anywhere hover:text-[var(--accent)]"
+                  >
+                    {bottle.product_name}
                   </Link>
-                  <div className="flex-1 space-y-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <Link
-                        to={`/cellar/${bottle.product_id}`}
-                        className="font-display line-clamp-1 text-base font-bold hover:text-[var(--accent)]"
-                      >
-                        {bottle.product_name}
-                      </Link>
-                      {advice && advice.level !== "fresh" && (
-                        <Badge tone={advice.level === "drink_soon" ? "danger" : "warn"}>
-                          {advice.label}
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {formatCategoryPath(bottle.category_path)}
-                      {bottle.storage_location_name ? ` · ${bottle.storage_location_name}` : ""}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between border-t border-[var(--border)] pt-2.5">
-                    <div className="tabular-nums text-xs text-[var(--ink-muted)]">
-                      잔량{" "}
-                      <strong className="text-[var(--ink)]">
-                        {formatVolume(bottle.remaining_ml)}
-                      </strong>{" "}
-                      / {formatVolume(bottle.volume_ml)}
-                    </div>
-                    <Button size="sm" variant="secondary" onClick={() => onPourBottle(bottle.id)}>
-                      <GlassWater className="h-3.5 w-3.5 text-[var(--accent)]" />한 잔
-                    </Button>
-                  </div>
-                </Card>
-              );
-            })}
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    {formatCategoryPath(bottle.category_path)}
+                    {bottle.storage_location_name ? ` · ${bottle.storage_location_name}` : ""}
+                  </p>
+                  <ShelfLifeBadge bottle={bottle} />
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
+                  <p className="tabular-nums text-xs text-[var(--ink-muted)]">
+                    {remainingText(bottle)}
+                  </p>
+                  <PourButton onClick={() => pour(bottle)} />
+                </div>
+              </Card>
+            ))}
           </div>
         )}
         {openBottlesQuery.hasNextPage && (!summary || opened.length < summary.opened_count) && (
@@ -297,13 +271,45 @@ export function HomePage({
         </div>
 
         {recentTastingsQuery.isLoading ? (
-          <Skeleton className="h-32" />
+          viewMode === "list" ? (
+            <RowSkeleton rows={3} />
+          ) : (
+            <Skeleton className="h-32" />
+          )
         ) : (recentTastingsQuery.data?.items.length ?? 0) === 0 ? (
           <EmptyState
             icon={<GlassWater className="h-7 w-7" />}
             title="아직 시음 기록이 없습니다"
             description="한 잔 마실 때마다 평점과 향미 태그를 남겨 내 취향 프로필을 만들어 보세요."
           />
+        ) : viewMode === "list" ? (
+          <RowList label="최근 시음 목록">
+            {recentTastingsQuery.data?.items.map((t) => (
+              <RowItem
+                key={t.id}
+                title={t.product_name}
+                to={`/cellar/${t.product_id}`}
+                visual={{
+                  photoId: t.photo_attachment_id,
+                  coverId: t.cover_attachment_id,
+                  categoryPath: t.category_path,
+                }}
+                meta={
+                  <span className="tabular-nums">
+                    {t.tasted_on}
+                    {t.poured_ml ? ` · ${t.poured_ml}ml` : ""}
+                    {t.place ? ` · ${t.place}` : ""}
+                  </span>
+                }
+                note={t.note}
+                trailing={
+                  <span className="tabular-nums text-xs font-bold text-[var(--accent)]">
+                    {formatRating(t.rating)}
+                  </span>
+                }
+              />
+            ))}
+          </RowList>
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {recentTastingsQuery.data?.items.map((t) => (
@@ -313,14 +319,15 @@ export function HomePage({
                 className="surface-card flex items-start gap-3 rounded-2xl p-3.5 transition-colors hover:border-[var(--accent)]/60"
               >
                 <BottleVisual
-                  attachmentId={t.photo_attachment_id ?? t.cover_attachment_id}
+                  photoId={t.photo_attachment_id}
+                  coverId={t.cover_attachment_id}
                   categoryPath={t.category_path}
                   alt={t.product_name}
                   size="sm"
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-sm font-semibold">{t.product_name}</p>
+                    <p className="min-w-0 text-sm font-semibold wrap-anywhere">{t.product_name}</p>
                     <span className="tabular-nums shrink-0 text-xs font-bold text-[var(--accent)]">
                       {formatRating(t.rating)}
                     </span>
@@ -350,4 +357,75 @@ export function HomePage({
       </section>
     </div>
   );
+}
+
+/** 요약 숫자 하나. 큰 금액도 좁은 칸에서 끊기거나 넘치지 않게 칸 너비에 맞춰 줄인다. */
+function Kpi({
+  label,
+  value,
+  unit,
+  note,
+  highlight = false,
+}: {
+  label: string;
+  value: string;
+  unit?: string | undefined;
+  note: string;
+  highlight?: boolean;
+}) {
+  return (
+    <Card className="@container p-4">
+      <p className="text-xs text-[var(--ink-muted)]">{label}</p>
+      <p
+        className={cn(
+          "tabular-nums mt-1.5 text-[clamp(0.875rem,14cqi,1.5rem)] leading-8 font-bold whitespace-nowrap",
+          highlight && "text-[var(--accent)]",
+        )}
+      >
+        {value}
+        {unit && <span className="ml-1 text-sm font-normal text-[var(--ink-muted)]">{unit}</span>}
+      </p>
+      <p className="tabular-nums mt-1 text-[11px] text-[var(--ink-muted)]">{note}</p>
+    </Card>
+  );
+}
+
+function OpenBottleRow({ bottle, onPour }: { bottle: DrinkableBottleItem; onPour: () => void }) {
+  return (
+    <RowItem
+      title={bottle.product_name}
+      to={`/cellar/${bottle.product_id}`}
+      visual={{
+        coverId: bottle.cover_attachment_id,
+        categoryPath: bottle.category_path,
+        fillRatio: fillRatioOf(bottle),
+      }}
+      meta={
+        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <ShelfLifeBadge bottle={bottle} />
+          <span className="tabular-nums">{remainingText(bottle)}</span>
+          {bottle.storage_location_name && <span>· {bottle.storage_location_name}</span>}
+        </span>
+      }
+      trailing={<PourButton onClick={onPour} />}
+    />
+  );
+}
+
+function remainingText(bottle: DrinkableBottleItem): string {
+  return bottle.remaining_ml == null
+    ? "잔량 미기록"
+    : `잔량 ${formatVolume(bottle.remaining_ml)} / ${formatVolume(bottle.volume_ml)}`;
+}
+
+function fillRatioOf(bottle: DrinkableBottleItem): number | null {
+  return bottle.remaining_ml != null && bottle.volume_ml > 0
+    ? bottle.remaining_ml / bottle.volume_ml
+    : null;
+}
+
+function ShelfLifeBadge({ bottle }: { bottle: DrinkableBottleItem }) {
+  const advice = bottle.shelf_life_advice;
+  if (!advice || advice.level === "fresh") return null;
+  return <Badge tone={advice.level === "drink_soon" ? "danger" : "warn"}>{advice.label}</Badge>;
 }

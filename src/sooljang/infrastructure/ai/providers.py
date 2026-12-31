@@ -12,7 +12,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from anthropic import APIError as AnthropicAPIError
 from anthropic import APITimeoutError as AnthropicTimeoutError
@@ -57,6 +57,10 @@ RECOMMENDED_MODELS: dict[ProviderKind, tuple[str, ...]] = {
     ),
 }
 
+#: 답의 몫 위에 따로 얹는 생각의 몫. 생각한 분량도 출력 한도에서 나가므로, 모자라면 답이
+#: 중간에 끊기거나 비어서 온다.
+THINKING_TOKENS = 4096
+
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 _OPENAI_ALLOWED_PREFIXES = ("gpt-", "o1", "o3", "o4", "chatgpt-")
 _OPENAI_EXCLUDED_SUBSTRINGS = (
@@ -96,6 +100,9 @@ _GEMINI_EXCLUDED_SUBSTRINGS = (
     "gemini-1.",
     "gemini-2.0",
 )
+
+
+type ClaudeEffort = Literal["low", "medium", "high"]
 
 
 class AiProviderError(RuntimeError):
@@ -179,6 +186,9 @@ async def _call_openai(
     max_tokens: int,
     timeout_seconds: float,
 ) -> str:
+    if "json" not in user_prompt.lower():
+        # JSON 출력 형식은 사용자 메시지에 JSON 이라는 말이 없으면 HTTP 400 으로 거절된다.
+        user_prompt = f"{user_prompt}\n\nAnswer in JSON."
     content: list[dict[str, Any]] = [{"type": "input_text", "text": user_prompt}]
     for img in images:
         b64 = base64.b64encode(img.data).decode("ascii")
@@ -188,6 +198,8 @@ async def _call_openai(
                 "image_url": f"data:{img.media_type};base64,{b64}",
             }
         )
+    # GPT-4 까지는 생각하지 않으며, 출력 상한이 4,096 인 모델은 더 큰 값을 거절한다.
+    thinking = 0 if model.startswith(("gpt-3", "gpt-4")) else THINKING_TOKENS
     client = AsyncOpenAI(api_key=api_key, timeout=timeout_seconds, max_retries=0)
     try:
         # Responses API 는 GPT-4o / GPT-4.1 / GPT-5.x / GPT-6.x / o-series 를 모두 지원하며,
@@ -197,7 +209,7 @@ async def _call_openai(
             instructions=system_prompt,
             input=cast(Any, [{"role": "user", "content": content}]),
             text=cast(Any, {"format": {"type": "json_object"}}),
-            max_output_tokens=max(max_tokens, 1024),
+            max_output_tokens=max(max_tokens, 1024) + thinking,
             store=False,
         )
     except OpenAITimeoutError, TimeoutError:
@@ -308,6 +320,7 @@ async def _call_claude(
     images: Sequence[ImageInput],
     max_tokens: int,
     timeout_seconds: float,
+    effort: ClaudeEffort | None,
 ) -> str:
     blocks: list[dict[str, Any]] = []
     for img in images:
@@ -322,14 +335,19 @@ async def _call_claude(
             }
         )
     blocks.append({"type": "text", "text": user_prompt})
+    options: dict[str, Any] = {}
+    if effort is not None and not model.startswith("claude-haiku-4"):
+        # Haiku 4.5 는 effort 를 받지 않고 HTTP 400 으로 거절한다.
+        options["output_config"] = {"effort": effort}
     client = AsyncAnthropic(api_key=api_key, timeout=timeout_seconds, max_retries=0)
     try:
         # Claude 5.5 는 adaptive thinking 이 기본이며 temperature 전달 시 400 오류를 낸다.
         message = await client.messages.create(
             model=model,
             system=system_prompt,
-            max_tokens=max(max_tokens, 1024),
+            max_tokens=max(max_tokens, 1024) + THINKING_TOKENS,
             messages=cast(Any, [{"role": "user", "content": blocks}]),
+            **options,
         )
     except AnthropicTimeoutError, TimeoutError:
         raise AiProviderError(
@@ -491,8 +509,13 @@ async def generate_json(
     images: Sequence[ImageInput] = (),
     max_tokens: int = 1200,
     timeout_seconds: float = 40.0,
+    claude_effort: ClaudeEffort | None = None,
 ) -> AiResponse:
-    """선택한 AI 제공자로 구조화 JSON 응답을 생성한다."""
+    """선택한 AI 제공자로 구조화 JSON 응답을 생성한다.
+
+    `max_tokens` 는 답의 몫이다. `claude_effort` 는 Claude 가 답하기 전에 생각하는 정도이며,
+    주지 않으면 모델의 기본값을 쓴다. Gemini 는 늘 짧게 생각하게 한다.
+    """
     if not api_key.strip():
         raise AiProviderError("AI API 키가 설정되지 않았습니다", status_code=400)
     resolved_model = (model or DEFAULT_MODELS.get(provider, "")).strip()
@@ -530,6 +553,7 @@ async def generate_json(
             images=images,
             max_tokens=max_tokens,
             timeout_seconds=timeout_seconds,
+            effort=claude_effort,
         )
     else:
         raise AiProviderError(f"AI 호출을 지원하지 않는 제공자입니다: {provider}", status_code=400)

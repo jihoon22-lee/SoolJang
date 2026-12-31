@@ -18,6 +18,7 @@ vi.mock("@/api/client", async (orig) => {
       ...actual.api,
       listDrinkableBottles: vi.fn(),
       listProducts: vi.fn(),
+      listTastings: vi.fn(),
       tastingTaxonomy: vi.fn(),
       createTasting: vi.fn(),
       updateTasting: vi.fn(),
@@ -55,6 +56,7 @@ describe("v2 Drawers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.purchaseBasis).mockResolvedValue([]);
+    vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
     localStorage.clear();
   });
 
@@ -80,6 +82,7 @@ describe("v2 Drawers", () => {
     } as never);
     vi.mocked(api.tastingTaxonomy).mockResolvedValue({
       flavors: { whisky: ["바닐라", "꿀", "셰리"] },
+      tag_patterns: {},
       sensory_axes: [{ key: "body", label: "바디감", low: "가벼움", high: "묵직함" }],
     });
     vi.mocked(api.aiSuggestFlavors).mockResolvedValue({
@@ -89,40 +92,83 @@ describe("v2 Drawers", () => {
       model: "gpt-4.1-mini",
     });
     vi.mocked(api.createTasting).mockResolvedValue({ id: "t1" } as never);
+    vi.mocked(api.getProduct).mockResolvedValue({
+      id: "p1",
+      name: "글렌알라키 15년",
+      category_path: ["위스키"],
+    } as never);
 
     const onOpenChange = vi.fn();
-    const u1 = wrap(<QuickTastingDrawer open onOpenChange={onOpenChange} initialBottleId="b1" />);
-
-    expect(await screen.findByText("한 잔 시음 기록")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "#바닐라" }));
-    fireEvent.change(
-      screen.getByPlaceholderText("향, 첫 모금, 여운, 오늘의 인상을 자유롭게 적어보세요..."),
-      {
-        target: { value: "진한 셰리와 꿀 향이 좋아요" },
-      },
+    const u1 = wrap(
+      <QuickTastingDrawer open onOpenChange={onOpenChange} target={{ bottleId: "b1" }} />,
     );
+
+    expect(await screen.findByText("한 잔 기록")).toBeInTheDocument();
+    // 맛의 세부는 접혀 있고, 펴기 전에는 추천도 태그도 보이지 않는다.
+    expect(screen.queryByRole("button", { name: /AI 향미 추천/ })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /향·맛·여운 자세히/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "#바닐라" }));
+    fireEvent.change(screen.getByLabelText("시음 메모"), {
+      target: { value: "진한 셰리와 꿀 향이 좋아요" },
+    });
+    expect(api.aiSuggestFlavors).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /AI 향미 추천/ }));
     expect(await screen.findByText(/향미 태그 2개를 추천/)).toBeInTheDocument();
+    expect(api.aiSuggestFlavors).toHaveBeenCalledWith({
+      note: "진한 셰리와 꿀 향이 좋아요",
+      category_path: ["위스키"],
+    });
 
-    fireEvent.click(screen.getByRole("button", { name: "시음 저장" }));
+    fireEvent.click(screen.getByRole("button", { name: "기록 저장" }));
     await waitFor(() => expect(api.createTasting).toHaveBeenCalledTimes(1));
+    expect(api.createTasting).toHaveBeenCalledWith(
+      expect.objectContaining({
+        flavor_tags: ["바닐라", "셰리", "건포도"],
+        sensory_profile: { body: 4 },
+      }),
+      expect.any(String),
+    );
     expect(onOpenChange).toHaveBeenCalledWith(false);
     u1.unmount();
 
-    // Also test bar (non-owned) mode + pour preset + sensory score
-    const onOpenBar = vi.fn();
-    wrap(<QuickTastingDrawer open onOpenChange={onOpenBar} initialProductId="p1" />);
-    fireEvent.click(await screen.findByRole("button", { name: "바·식당 한 잔 (비보유)" }));
-    fireEvent.click(screen.getByRole("button", { name: "30ml" }));
-    fireEvent.change(screen.getByPlaceholderText("바닐라, 꿀"), { target: { value: "바닐라" } });
-    fireEvent.change(screen.getByPlaceholderText("부드러운 오크"), { target: { value: "꿀" } });
-    fireEvent.change(screen.getByPlaceholderText("길고 스파이시"), { target: { value: "스모키" } });
-    fireEvent.change(screen.getByPlaceholderText("집, 청담 바"), { target: { value: "몰트바" } });
-    fireEvent.change(screen.getByPlaceholderText("혼술, 친구"), { target: { value: "친구" } });
-    const scoreBtns = screen.getAllByRole("button", { name: "4" });
-    if (scoreBtns[0]) fireEvent.click(scoreBtns[0]);
-    fireEvent.click(screen.getByRole("button", { name: "시음 저장" }));
+    // 병 없이 마신 한 잔도 같은 칸으로 자세히 적는다.
+    wrap(<QuickTastingDrawer open onOpenChange={vi.fn()} target={{ productId: "p1" }} />);
+    await screen.findByText("글렌알라키 15년");
+    fireEvent.click(screen.getByRole("button", { name: /^두 잔/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "장소" }), {
+      target: { value: "몰트바" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "누구와" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "함께한 사람" }), {
+      target: { value: "친구" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /향·맛·여운 자세히/ }));
+    fireEvent.change(screen.getByLabelText("향"), { target: { value: "바닐라" } });
+    fireEvent.change(screen.getByLabelText("맛"), { target: { value: "꿀" } });
+    fireEvent.change(screen.getByLabelText("여운"), { target: { value: "스모키" } });
+    fireEvent.click(await screen.findByRole("button", { name: "바디감 5 묵직함" }));
+    fireEvent.click(screen.getByRole("button", { name: "바디감 4" }));
+    const typed = screen.getByLabelText("향미 태그");
+    fireEvent.change(typed, { target: { value: "#훈연, 소금" } });
+    fireEvent.keyDown(typed, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "#소금" }));
+    fireEvent.click(screen.getByRole("button", { name: "기록 저장" }));
     await waitFor(() => expect(api.createTasting).toHaveBeenCalledTimes(2));
+    expect(api.createTasting).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bottle_id: null,
+        product_id: "p1",
+        poured_ml: 60,
+        place: "몰트바",
+        companions: "친구",
+        nose: "바닐라",
+        palate: "꿀",
+        finish: "스모키",
+        flavor_tags: ["훈연"],
+        sensory_profile: { body: 4 },
+      }),
+      expect.any(String),
+    );
   });
 
   it("QuickIntakeDrawer registers a new product with purchase and supports AI OCR", async () => {
@@ -275,7 +321,7 @@ describe("v2 Drawers", () => {
     fireEvent.click(screen.getByRole("button", { name: /내 술장에서 추천받기/ }));
     expect(await screen.findByText("아드벡 10년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^한 잔$/ }));
-    expect(onPourBottle).toHaveBeenCalledWith("b1");
+    expect(onPourBottle).toHaveBeenCalledWith("b1", { productId: "p1" });
   });
 
   it("StoreScanDrawer looks up external barcode, runs AI lookup, and adds to wishlist", async () => {
@@ -539,17 +585,23 @@ describe("v2 Drawers", () => {
         onSaved={onSaved}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: /^날짜/ }));
     fireEvent.change(screen.getByLabelText("시음 날짜"), { target: { value: "2026-11-21" } });
-    fireEvent.change(screen.getByLabelText("따른 양 (ml)"), { target: { value: "45" } });
-    fireEvent.change(screen.getByLabelText("향 (Nose)"), { target: { value: "꿀" } });
-    fireEvent.change(screen.getByLabelText("맛 (Palate)"), { target: { value: "셰리" } });
-    fireEvent.change(screen.getByLabelText("여운 (Finish)"), { target: { value: "길다" } });
-    fireEvent.change(screen.getByLabelText("장소"), { target: { value: "바" } });
-    fireEvent.change(screen.getByLabelText("함께한 사람"), { target: { value: "친구" } });
-    fireEvent.change(screen.getByLabelText("시음 메모"), { target: { value: "수정된 메모" } });
-    fireEvent.change(screen.getByLabelText("향미 태그 (쉼표 구분)"), {
-      target: { value: "#셰리, 초콜릿" },
+    fireEvent.change(screen.getByLabelText("마신 양 (ml)"), { target: { value: "45" } });
+    // 적어 둔 향과 맛이 있으면 접지 않고 보여 준다.
+    fireEvent.change(screen.getByLabelText("향"), { target: { value: "꿀" } });
+    fireEvent.change(screen.getByLabelText("맛"), { target: { value: "셰리" } });
+    fireEvent.change(screen.getByLabelText("여운"), { target: { value: "길다" } });
+    fireEvent.click(screen.getByRole("button", { name: "장소 집" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "장소" }), { target: { value: "바" } });
+    fireEvent.click(screen.getByRole("button", { name: "누구와 혼술" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "함께한 사람" }), {
+      target: { value: "친구" },
     });
+    fireEvent.change(screen.getByLabelText("시음 메모"), { target: { value: "수정된 메모" } });
+    fireEvent.click(screen.getByRole("button", { name: "#꿀" }));
+    fireEvent.change(screen.getByLabelText("향미 태그"), { target: { value: "초콜릿" } });
+    fireEvent.blur(screen.getByLabelText("향미 태그"));
     fireEvent.click(screen.getByRole("button", { name: "수정 저장" }));
     await waitFor(() =>
       expect(api.updateTasting).toHaveBeenCalledWith(
@@ -557,11 +609,17 @@ describe("v2 Drawers", () => {
         expect.objectContaining({
           tasted_on: "2026-11-21",
           poured_ml: 45,
+          nose: "꿀",
+          palate: "셰리",
+          finish: "길다",
+          place: "바",
+          companions: "친구",
           note: "수정된 메모",
           flavor_tags: ["셰리", "초콜릿"],
         }),
       ),
     );
+    expect(vi.mocked(api.updateTasting).mock.calls[0]?.[1]).not.toHaveProperty("rating");
     expect(onSaved).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -617,13 +675,17 @@ describe("v2 Drawers", () => {
   it("handles drawer validation and error branches cleanly", async () => {
     vi.mocked(api.listDrinkableBottles).mockResolvedValue([]);
     vi.mocked(api.listProducts).mockResolvedValue({ items: [], next_cursor: null });
-    vi.mocked(api.tastingTaxonomy).mockResolvedValue({ flavors: {}, sensory_axes: [] });
+    vi.mocked(api.tastingTaxonomy).mockResolvedValue({
+      flavors: {},
+      tag_patterns: {},
+      sensory_axes: [],
+    });
 
     const u1 = wrap(<QuickTastingDrawer open onOpenChange={vi.fn()} />);
-    // Submit without selecting bottle triggers validation toast
+    expect(await screen.findByText(/보유한 병이 없습니다/)).toBeInTheDocument();
     const form = document.querySelector("form");
     if (form) fireEvent.submit(form);
-    expect(await screen.findByText("마실 병을 선택하세요")).toBeInTheDocument();
+    expect(await screen.findByText("무엇을 마셨는지 먼저 골라 주세요")).toBeInTheDocument();
     u1.unmount();
 
     // Sommelier pairing input + open_only checkbox + error toast
@@ -637,14 +699,6 @@ describe("v2 Drawers", () => {
     fireEvent.click(screen.getByRole("button", { name: /내 술장에서 추천받기/ }));
     expect(await screen.findByText("소믈리에 추천에 실패했습니다")).toBeInTheDocument();
     u2.unmount();
-
-    // QuickTastingDrawer bar-mode validation + photo upload + error handling
-    const u3 = wrap(<QuickTastingDrawer open onOpenChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "바·식당 한 잔 (비보유)" }));
-    const barForm = document.querySelector("form");
-    if (barForm) fireEvent.submit(barForm);
-    expect(await screen.findByText("제품을 선택하세요")).toBeInTheDocument();
-    u3.unmount();
 
     // QuickIntakeDrawer gift toggle, addPurchase toggle, addSku on existing product, and error toast
     vi.mocked(api.listCategories).mockResolvedValue({

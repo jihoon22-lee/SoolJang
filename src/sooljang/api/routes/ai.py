@@ -61,7 +61,7 @@ class AiRateLimitedError(DomainError):
     title = "AI 요청이 너무 많습니다"
 
 
-def _enforce_ai_rate_limit(user_id: uuid.UUID) -> None:
+def enforce_ai_rate_limit(user_id: uuid.UUID) -> None:
     now = time.monotonic()
     bucket = _ai_rate_buckets.setdefault(user_id, deque())
     while bucket and now - bucket[0] > 60.0:
@@ -178,7 +178,7 @@ async def ai_extract_intake(
     receipt_image: Annotated[UploadFile | None, File(description="선택 영수증 사진")] = None,
     provider: Annotated[ProviderKind | None, Form()] = None,
 ) -> IntakeExtractOut:
-    _enforce_ai_rate_limit(user_id)
+    enforce_ai_rate_limit(user_id)
     if receipt_image is not None:
         prepared_label, prepared_receipt = await asyncio.gather(
             _prepare_vision_image(label_image),
@@ -205,7 +205,7 @@ async def ai_extract_intake(
 async def ai_sommelier(
     payload: SommelierRequest, session: SessionDep, settings: SettingsDep, user_id: UserDep
 ) -> SommelierResponseOut:
-    _enforce_ai_rate_limit(user_id)
+    enforce_ai_rate_limit(user_id)
     try:
         return await recommend_from_cellar(
             session,
@@ -228,7 +228,7 @@ async def ai_sommelier(
 async def ai_lookup_product(
     payload: ProductLookupRequest, session: SessionDep, settings: SettingsDep, user_id: UserDep
 ) -> ProductLookupOut:
-    _enforce_ai_rate_limit(user_id)
+    enforce_ai_rate_limit(user_id)
     try:
         return await lookup_product_with_ai(
             session,
@@ -250,7 +250,7 @@ async def ai_lookup_product(
 async def ai_suggest_flavors(
     payload: FlavorSuggestRequest, session: SessionDep, settings: SettingsDep, user_id: UserDep
 ) -> FlavorSuggestOut:
-    _enforce_ai_rate_limit(user_id)
+    enforce_ai_rate_limit(user_id)
     try:
         return await suggest_flavors_from_note(
             session,

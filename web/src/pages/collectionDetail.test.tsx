@@ -1,5 +1,5 @@
 import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,6 +16,7 @@ import {
 import { createQueryClient } from "@/api/queryClient";
 import { HistoryModal } from "@/components/drawers/HistoryModal";
 import { ToastProvider } from "@/components/ui/Toast";
+import { todayLocal } from "@/format";
 import { ProductDetailPage } from "./ProductDetailPage";
 
 const stamp = "2026-12-01T00:00:00Z";
@@ -108,6 +109,7 @@ beforeEach(() => {
   vi.spyOn(api, "similarProducts").mockResolvedValue([]);
   vi.spyOn(api, "purchaseBasis").mockResolvedValue([]);
   vi.spyOn(api, "listAttachments").mockResolvedValue([]);
+  vi.spyOn(api, "productPhotos").mockResolvedValue({ cover: null, photos: [], total: 0 });
   vi.spyOn(api, "listPurchases").mockResolvedValue([purchase]);
   vi.spyOn(api, "getPurchase").mockResolvedValue(purchase);
   vi.spyOn(api, "updatePurchase").mockResolvedValue(purchase);
@@ -132,10 +134,26 @@ describe("제품 이력의 페이지 경계", () => {
       rows.slice(Number(p?.offset), Number(p?.offset) + 100),
     );
     openPage();
-    fireEvent.click(await screen.findByText("병 더 보기"));
+    await screen.findByText("다 마신 병 100+병");
+    click("병 더 보기");
+    fireEvent.click(await screen.findByText("다 마신 병 101병"));
     expect(await screen.findByText(/#101 병/)).toBeInTheDocument();
     expect(api.listBottles).toHaveBeenLastCalledWith({ product_id: "p1", limit: 100, offset: 100 });
     expect(screen.queryByText("병 더 보기")).toBeNull();
+  });
+  it("아직 불러오지 않은 병이 있으면 접어 둔 안 딴 병이 더 있다고 적는다", async () => {
+    vi.mocked(api.listBottles).mockImplementation(async (p) =>
+      Array.from({ length: p?.offset ? 1 : 100 }, (_, i) => ({
+        ...bottle,
+        id: `b${Number(p?.offset) + i}`,
+        label_no: Number(p?.offset) + i + 1,
+        status: "unopened" as const,
+      })),
+    );
+    openPage();
+    await screen.findByText("안 딴 병 98+병 더 보기");
+    click("병 더 보기");
+    expect(await screen.findByText("안 딴 병 99병 더 보기")).toBeInTheDocument();
   });
   it("첫 100건 이후 구매도 다음 페이지에서 확인한다", async () => {
     const rows = Array.from({ length: 101 }, (_, i) => ({
@@ -176,6 +194,7 @@ describe("제품 이력의 페이지 경계", () => {
     openPage();
     expect(await screen.findByText("병 목록을 불러오지 못했습니다")).toBeInTheDocument();
     expect(screen.queryByText("등록된 병이 없습니다")).toBeNull();
+    expect(screen.queryByText("지금 가진 병이 없습니다.")).toBeNull();
   });
   it("가격 차트는 날짜가 있는 같은 규격끼리만 비교하고 0원은 실제 0으로 표시한다", async () => {
     vi.mocked(api.listPurchases).mockResolvedValue([
@@ -203,12 +222,12 @@ describe("잔량과 갱신 기준", () => {
     });
     const { qc } = openPage();
     fireEvent.click(await screen.findByText("50%"));
-    await screen.findByText("잔량 350ml");
+    await screen.findByText("잔량을 저장했습니다");
     current = { ...current, remaining_ml: 320, updated_at: "2026-12-03T00:00:00Z" };
     await act(async () => {
       await qc.invalidateQueries({ queryKey: ["bottles"] });
     });
-    await screen.findByText("잔량 320ml");
+    await screen.findByText("320ml / 700ml");
     const slider = screen.getByLabelText("병 1 잔량 조절");
     expect(slider).toHaveValue("320");
     fireEvent.mouseUp(slider);
@@ -221,8 +240,7 @@ describe("잔량과 갱신 기준", () => {
     fireEvent.change(slider, { target: { value: "317" } });
     fireEvent.keyUp(slider, { key: "ArrowLeft" });
     fireEvent.blur(slider);
-    await screen.findByText("잔량 317ml");
-    expect(api.setRemaining).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(api.setRemaining).toHaveBeenCalledTimes(2));
     expect(api.setRemaining).toHaveBeenLastCalledWith(
       "b1",
       expect.objectContaining({ remaining_ml: 317, if_unmodified_since: "2026-12-03T00:00:00Z" }),
@@ -242,7 +260,7 @@ describe("잔량과 갱신 기준", () => {
     fireEvent.touchEnd(slider);
     fireEvent.mouseUp(slider);
     await screen.findByText("잔량 충돌");
-    await screen.findByText("잔량 520ml");
+    await screen.findByText("520ml / 700ml");
     expect(api.setRemaining).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("병 1 잔량 조절")).toHaveValue("520");
   });
@@ -260,6 +278,76 @@ describe("잔량과 갱신 기준", () => {
     expect(await screen.findByText(/오프라인입니다/)).toBeInTheDocument();
     await act(async () => onlineManager.setOnline(true));
     expect(api.setRemaining).not.toHaveBeenCalled();
+  });
+});
+
+describe("병 목록의 순서", () => {
+  const many = [
+    { ...bottle, id: "f1", label_no: 9, status: "finished", finished_on: "2025-11-10" },
+    { ...bottle, id: "g1", label_no: 8, status: "gifted", finished_on: null },
+    ...[7, 6, 5, 4].map((n) => ({ ...bottle, id: `u${n}`, label_no: n, status: "unopened" })),
+    { ...bottle, opened_on: todayLocal() },
+  ] as BottleItem[];
+  const numbers = () => screen.getAllByText(/^#\d+ 병/).map((el) => el.textContent?.split(" ")[0]);
+
+  it("열린 병을 먼저, 안 딴 병은 둘만 보이고 다 마셨거나 보낸 병은 접어 둔다", async () => {
+    vi.mocked(api.listBottles).mockResolvedValue(many);
+    openPage();
+    await screen.findByText("오늘 개봉");
+    expect(numbers()).toEqual(["#1", "#7", "#6"]);
+    click("안 딴 병 2병 더 보기");
+    expect(numbers()).toEqual(["#1", "#7", "#6", "#5", "#4"]);
+    click("접기");
+    expect(numbers()).toEqual(["#1", "#7", "#6"]);
+    click("다 마셨거나 보낸 병 2병");
+    expect(await screen.findByText("2025년 11월 10일 소진")).toBeInTheDocument();
+    expect(screen.getByText("증여", { selector: "p" })).toBeInTheDocument();
+    // 마신 날을 아는 병에만 그날의 시음을 남길 수 있다.
+    expect(screen.getAllByText("시음 남기기")).toHaveLength(1);
+    expect(screen.getAllByText("개봉으로 되돌리기")).toHaveLength(2);
+  });
+  it("모두 다 마셨으면 가진 병이 없다고 적고, 골라 온 병은 다 마셨어도 접지 않는다", async () => {
+    vi.mocked(api.listBottles).mockResolvedValue([many[0] as BottleItem]);
+    const view = openPage();
+    await screen.findByText("지금 가진 병이 없습니다.");
+    expect(screen.getByText("다 마신 병 1병")).toBeInTheDocument();
+    expect(screen.queryByText(/#9 병/)).toBeNull();
+    view.unmount();
+    openPage("?bottle_id=f1");
+    await screen.findByText("품질 점검에서 선택한 병");
+    expect(numbers()).toEqual(["#9"]);
+    expect(screen.queryByText(/^다 마신 병/)).toBeNull();
+    expect(document.getElementById("selected-bottle")).toHaveFocus();
+  });
+  it("보관 위치는 등록한 곳이 있을 때 가진 병에서만 고른다", async () => {
+    vi.mocked(api.listBottles).mockResolvedValue(many);
+    const view = openPage();
+    await screen.findByText("오늘 개봉");
+    expect(screen.queryByText("보관 위치")).toBeNull();
+    view.unmount();
+    vi.mocked(api.listStorageLocations).mockResolvedValue([
+      { id: "loc1", name: "거실장" },
+    ] as never);
+    openPage();
+    expect(await screen.findByLabelText("병 1 보관 위치")).toBeInTheDocument();
+    click("다 마셨거나 보낸 병 2병");
+    await screen.findByText(/#9 병/);
+    expect(screen.queryByLabelText("병 9 보관 위치")).toBeNull();
+  });
+  it("다 마신 병을 되돌릴 때 조회한 시각을 함께 보내고, 그사이 바뀌었으면 알린다", async () => {
+    vi.mocked(api.listBottles).mockResolvedValue(many);
+    vi.spyOn(api, "reopenBottle")
+      .mockRejectedValueOnce(new ApiError({ status: 409, detail: "병 상태 충돌" }))
+      .mockResolvedValue(bottle);
+    openPage();
+    fireEvent.click(await screen.findByText("다 마셨거나 보낸 병 2병"));
+    const reopen = async () =>
+      fireEvent.click((await screen.findAllByText("개봉으로 되돌리기"))[0] as HTMLElement);
+    await reopen();
+    await screen.findByText("병 상태 충돌");
+    expect(api.reopenBottle).toHaveBeenCalledWith("f1", stamp);
+    await reopen();
+    await screen.findByText("병 상태를 업데이트했습니다");
   });
 });
 
@@ -420,19 +508,15 @@ describe("품질 작업과 이력 정정", () => {
     expect(screen.queryByText("구매 기록 수정")).toBeNull();
   });
   it("구매 영수증은 요청한 구매만 지연 조회하고 같은 대상에 올리고 삭제한다", async () => {
-    vi.mocked(api.listAttachments).mockImplementation(async (params) =>
-      params.purchase_id
-        ? ([
-            { id: "receipt", purchase_id: "pu1", kind: "receipt" },
-            { id: "other", purchase_id: "pu2", kind: "receipt" },
-          ] as never)
-        : [],
-    );
+    vi.mocked(api.listAttachments).mockResolvedValue([
+      { id: "receipt", purchase_id: "pu1", kind: "receipt" },
+      { id: "other", purchase_id: "pu2", kind: "receipt" },
+    ] as never);
     vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "new" } as never);
     vi.spyOn(api, "deleteAttachment").mockResolvedValue(undefined);
     openPage("?tab=purchases");
     const receipts = await screen.findByText("영수증");
-    expect(api.listAttachments).toHaveBeenCalledTimes(1);
+    expect(api.listAttachments).not.toHaveBeenCalled();
     fireEvent.click(receipts);
     await screen.findByText("원본 보기");
     expect(api.listAttachments).toHaveBeenCalledWith({ purchase_id: "pu1" });
@@ -518,7 +602,8 @@ describe("기록별 변경 이력과 정정", () => {
     expect(screen.queryByText("마지막 수정 되돌리기")).toBeNull();
     expect(api.revertTasting).toHaveBeenCalledTimes(1);
     click("시음 수정하기");
-    expect(await screen.findByText(/시음 수정: 합성 표본/)).toBeInTheDocument();
+    const editor = await screen.findByRole("dialog", { name: "시음 수정" });
+    expect(within(editor).getByText("합성 표본")).toBeInTheDocument();
   });
   it("삭제된 시음은 같은 버전으로만 명시적으로 복구한다", async () => {
     vi.spyOn(api, "recordHistory").mockResolvedValue([
@@ -629,7 +714,7 @@ describe("제품 상세의 시음 대상", () => {
     const { onPourBottle, onPourBarProduct } = openPage();
     await screen.findByText("병 더 보기");
     click("한 잔 기록");
-    await waitFor(() => expect(onPourBottle).toHaveBeenCalledWith("outside"));
+    await waitFor(() => expect(onPourBottle).toHaveBeenCalledWith("outside", { productId: "p1" }));
     expect(api.listBottles).toHaveBeenCalledWith({ product_id: "p1", in_stock: true, limit: 1 });
     expect(onPourBarProduct).not.toHaveBeenCalled();
   });
@@ -641,7 +726,7 @@ describe("제품 상세의 시음 대상", () => {
     const view = openPage("?tab=tastings");
     await screen.findByText("첫 시음 기록하기");
     click("첫 시음 기록하기");
-    expect(view.onPourBottle).toHaveBeenCalledWith("b1");
+    expect(view.onPourBottle).toHaveBeenCalledWith("b1", { productId: "p1" });
     view.unmount();
     const { onPourBarProduct } = openPage();
     await screen.findByText("등록된 병이 없습니다");
@@ -787,13 +872,7 @@ describe("추천 이유와 피드백", () => {
   it("공통 향미·차이의 방향·평점 표본을 표시하고 해당 후보의 평가만 변경하거나 철회한다", async () => {
     vi.mocked(api.similarProducts).mockResolvedValue([
       similar,
-      {
-        product_id: "p3",
-        product_name: "추천 표본 B",
-        score: 0.1,
-        rating_count: 0,
-        in_stock_count: 0,
-      },
+      { ...similar, product_id: "p3", product_name: "추천 표본 B", score: 0.4, rating_count: 0 },
     ]);
     vi.spyOn(api, "rateRecommendation").mockImplementation(async (_id, _candidate, feedback) => ({
       feedback,
@@ -803,12 +882,13 @@ describe("추천 이유와 피드백", () => {
     const { qc } = openPage();
     await screen.findByText("추천 표본 A");
     expect(screen.getByText("유사도 83%")).toBeInTheDocument();
-    expect(screen.getByText("공통 향미 · 바닐라 · 꿀")).toBeInTheDocument();
-    expect(screen.getByText("바디감 +1.25")).toBeInTheDocument();
-    expect(screen.getByText("산미 -0.5")).toBeInTheDocument();
-    expect(screen.getByText("피니시 길이 0")).toBeInTheDocument();
-    expect(screen.getByText("시음 평점 3건")).toBeInTheDocument();
-    expect(screen.getByText(/같은 주종으로 추천/)).toBeInTheDocument();
+    const row = within(screen.getByText("추천 표본 A").closest("li") as HTMLElement);
+    expect(row.getByText("공통 향미 · 바닐라 · 꿀")).toBeInTheDocument();
+    expect(row.getByText("바디감 +1.25")).toBeInTheDocument();
+    expect(row.getByText("산미 -0.5")).toBeInTheDocument();
+    expect(row.getByText("여운 길이 0")).toBeInTheDocument();
+    // 평점을 매긴 시음이 없는 술에 0건이라고 적지 않는다.
+    expect(screen.getAllByText(/시음 평점/).map((el) => el.textContent)).toEqual(["시음 평점 3건"]);
     const [first, second] = screen.getAllByRole("button", { name: "도움돼요" });
     if (!first || !second) throw new Error("추천 버튼 누락");
     fireEvent.click(first);
@@ -830,6 +910,37 @@ describe("추천 이유와 피드백", () => {
     expect(
       qc.getQueryData<SimilarProductItem[]>(["products", "p1", "similar"])?.[0]?.feedback,
     ).toBeNull();
+  });
+  it("향·맛을 견준 술만 유사하다고 하고, 하나도 없으면 같은 종류의 술이라고만 적는다", async () => {
+    const plain: SimilarProductItem = {
+      product_id: "p3",
+      product_name: "같은 종류 표본",
+      category_path: ["위스키", "버번 위스키"],
+      score: 0.1,
+      rating_count: 0,
+      in_stock_count: 1,
+      effective_rating: "7",
+    };
+    vi.mocked(api.similarProducts).mockResolvedValue([plain]);
+    const view = openPage();
+    const only = within(await screen.findByRole("list", { name: "같은 종류의 다른 술" }));
+    expect(only.getByText("버번 위스키")).toBeInTheDocument();
+    expect(only.getByText("7 / 10")).toBeInTheDocument();
+    expect(screen.queryByText("유사한 취향의 술")).toBeNull();
+    expect(screen.queryByText(/유사도/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "도움돼요" })).toBeNull();
+    view.unmount();
+    // 견주지 못한 술이라도 전에 남긴 평가는 거둘 수 있게 둔다.
+    vi.mocked(api.similarProducts).mockResolvedValue([{ ...plain, feedback: "irrelevant" }]);
+    const rated = openPage();
+    expect(await screen.findByText("평가 취소")).toBeInTheDocument();
+    rated.unmount();
+    vi.mocked(api.similarProducts).mockResolvedValue([similar, plain]);
+    openPage();
+    const mixed = within(await screen.findByRole("list", { name: "유사한 취향의 술" }));
+    expect(mixed.getByText("추천 표본 A")).toBeInTheDocument();
+    expect(mixed.getAllByText(/^유사도/)).toHaveLength(1);
+    expect(screen.queryByText("같은 종류 표본")).toBeNull();
   });
   it("평가 거절·오프라인이면 기존 평가가 유지되고 연결 뒤 자동 저장되지 않는다", async () => {
     vi.mocked(api.similarProducts).mockResolvedValue([{ ...similar, feedback: "helpful" }]);
@@ -921,10 +1032,7 @@ describe("상세 화면의 실패 복구와 오입력 방지", () => {
     vi.mocked(api.listPurchases).mockResolvedValue([
       { ...purchase, vendor_name: "시내점", purchased_on: null },
     ]);
-    vi.mocked(api.listAttachments)
-      .mockResolvedValueOnce([])
-      .mockRejectedValueOnce(new Error("failed"))
-      .mockResolvedValue([]);
+    vi.mocked(api.listAttachments).mockRejectedValueOnce(new Error("failed")).mockResolvedValue([]);
     vi.spyOn(api, "uploadAttachment")
       .mockRejectedValueOnce(new ApiError({ status: 413, detail: "사진이 너무 큽니다." }))
       .mockResolvedValue({ id: "receipt" } as never);
@@ -945,9 +1053,9 @@ describe("상세 화면의 실패 복구와 오입력 방지", () => {
     expect(vi.mocked(api.uploadAttachment).mock.calls[1]?.[0].get("purchase_id")).toBe("pu1");
   });
   it("영수증 삭제를 취소하거나 오류가 나면 기존 링크를 유지한다", async () => {
-    vi.mocked(api.listAttachments)
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([{ id: "photo", kind: "receipt", purchase_id: "pu1" }] as never);
+    vi.mocked(api.listAttachments).mockResolvedValue([
+      { id: "photo", kind: "receipt", purchase_id: "pu1" },
+    ] as never);
     vi.spyOn(api, "deleteAttachment").mockRejectedValue(new Error("failed"));
     openPage("?tab=purchases");
     fireEvent.click(await screen.findByText("영수증"));
@@ -977,7 +1085,7 @@ describe("상세 화면의 실패 복구와 오입력 방지", () => {
     expect(api.updatePurchase).not.toHaveBeenCalled();
   });
   it("사진과 추천 조회 오류를 숨기지 않으며 평점이 없는 기록을 평균 분모로 표시하지 않는다", async () => {
-    vi.mocked(api.listAttachments).mockRejectedValue(new Error("failed"));
+    vi.mocked(api.productPhotos).mockRejectedValue(new Error("failed"));
     vi.mocked(api.similarProducts).mockRejectedValue(new Error("failed"));
     vi.mocked(api.getProduct).mockResolvedValue({
       ...product,
@@ -1003,29 +1111,5 @@ describe("상세 화면의 실패 복구와 오입력 방지", () => {
     expect(screen.queryByText("첫 시음 기록하기")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /다시/ }));
     await screen.findByText("향: 상큼 · 맛: 견과 · 여운: 가벼움");
-  });
-  it("제품 사진 등록·대표 지정·삭제 오류가 발생하면 기존 사진을 유지한다", async () => {
-    vi.mocked(api.listAttachments).mockResolvedValue([
-      { id: "a1", kind: "label", product_id: "p1", caption: "기존 사진" },
-    ] as never);
-    vi.spyOn(api, "uploadAttachment").mockRejectedValue(new Error("failed"));
-    vi.spyOn(api, "setProductCover").mockRejectedValue(
-      new ApiError({ status: 409, detail: "대표 사진 지정 거절" }),
-    );
-    vi.spyOn(api, "deleteAttachment").mockRejectedValue(new Error("failed"));
-    openPage();
-    await screen.findByAltText("기존 사진");
-    const input = screen.getByLabelText("사진 추가");
-    fireEvent.change(input, { target: { files: [] } });
-    expect(api.uploadAttachment).not.toHaveBeenCalled();
-    fireEvent.change(input, { target: { files: [new File(["mock"], "cover.jpg")] } });
-    await screen.findByText("사진 업로드 실패");
-    click("대표로 지정");
-    await screen.findByText("대표 사진 지정 거절");
-    fireEvent.click(screen.getByLabelText("사진 삭제"));
-    fireEvent.click(screen.getByRole("button", { name: "삭제" }));
-    await screen.findByText("사진 삭제 실패");
-    click("취소");
-    expect(screen.getByAltText("기존 사진")).toBeInTheDocument();
   });
 });

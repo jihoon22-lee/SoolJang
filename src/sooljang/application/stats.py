@@ -1,4 +1,4 @@
-"""통계·인사이트·향미 프로필 집계 서비스 (v2.0)."""
+"""통계와 기간별 기록 집계 서비스 (v2.0)."""
 
 from __future__ import annotations
 
@@ -10,11 +10,9 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sooljang.application.categories import descendant_ids_query
-from sooljang.domain.flavor_taxonomy import SENSORY_AXES
 from sooljang.domain.metrics import (
     ML_PER_UNIT,
     compute_value_for_money,
@@ -23,19 +21,20 @@ from sooljang.domain.metrics import (
     quantize_ratio,
 )
 from sooljang.infrastructure.database.metrics_sql import purchase_stats_rows_query
-from sooljang.infrastructure.database.models import Product, Purchase, TastingSession
+from sooljang.infrastructure.database.models import Product, Purchase
 from sooljang.infrastructure.database.stats_sql import (
     missing_records_query,
     monthly_query,
     pivot_totals_query,
     rankings_query,
-    rebuy_query,
     totals_query,
 )
 
 DEFAULT_RANKING_LIMIT = 10
 UNCATEGORIZED_LABEL = "주종 미지정"
 UNKNOWN_LABEL = "미상"
+#: 빈 달을 채우는 최대 범위(50년). 잘못 적은 먼 옛날 날짜가 섞여도 빈 칸이 끝없이 늘지 않게 한다.
+MAX_FILLED_MONTHS = 600
 
 GroupDimension = Literal["category", "vendor", "country", "vintage_decade"]
 PivotMetric = Literal[
@@ -62,7 +61,6 @@ class Rankings:
     by_total_spend: list[RankingEntry]
     by_price_per_100ml: list[RankingEntry]
     by_personal_rating: list[RankingEntry]
-    by_value_for_money: list[RankingEntry]
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,19 +166,14 @@ async def get_rankings(
 ) -> Rankings:
     groups: dict[str, list[RankingEntry]] = defaultdict(list)
     for row in await session.execute(rankings_query(user_id, limit=limit)):
-        if row.kind == "personal_rating":
-            value = quantize_rating(row.value)
-        elif row.kind == "value_for_money":
-            value = quantize_ratio(row.value)
-        else:
-            value = quantize_money(row.value)
+        quantize = quantize_rating if row.kind == "personal_rating" else quantize_money
+        value = quantize(row.value)
         groups[row.kind].append(RankingEntry(row.product_id, row.product_name, value))
     return Rankings(
         by_bottle_price=groups["avg_paid_price"],
         by_total_spend=groups["paid_total"],
         by_price_per_100ml=groups["price_per_100ml"],
         by_personal_rating=groups["personal_rating"],
-        by_value_for_money=groups["value_for_money"],
     )
 
 
@@ -278,7 +271,7 @@ def _compute_pivot_metric(metric: PivotMetric, row: Any) -> Decimal | None:
         return _price_per_100ml(row)
     if metric == "discount_rate":
         return _discount(row)
-    rating = quantize_rating(row.rating_sum / row.rating_count) if row.rating_count else None
+    rating = None if row.avg_rating is None else quantize_rating(row.avg_rating)
     if metric == "avg_rating":
         return rating
     return compute_value_for_money(rating, _price_per_100ml(row))
@@ -329,18 +322,35 @@ async def get_pivot(
     return cells
 
 
-def _series(rows: Iterable[Any]) -> list[TimeSeriesPoint]:
-    return [
-        TimeSeriesPoint(
-            month=row.month,
-            bottle_count=int(row.bottle_count or 0),
-            paid_total=_money(row.paid_total),
-            tasting_count=int(row.tasting_count or 0),
-            poured_ml=int(row.poured_ml or 0),
+def _months(first: str, last: str) -> list[str]:
+    start, end = (int(month[:4]) * 12 + int(month[5:]) - 1 for month in (first, last))
+    return [f"{at // 12:04d}-{at % 12 + 1:02d}" for at in range(start, end + 1)]
+
+
+def _series(
+    rows: Iterable[Any], *, date_from: date | None, date_to: date | None
+) -> list[TimeSeriesPoint]:
+    """기록이 없는 달도 0으로 채워, 떨어진 두 달이 이어진 것처럼 보이지 않게 한다."""
+    found = {row.month: row for row in rows if row.month is not None}
+    if not found:
+        return []
+    months = _months(
+        date_from.isoformat()[:7] if date_from else min(found),
+        date_to.isoformat()[:7] if date_to else max(found),
+    )
+    series = []
+    for month in months if len(months) <= MAX_FILLED_MONTHS else sorted(found):
+        row = found.get(month)
+        series.append(
+            TimeSeriesPoint(
+                month=month,
+                bottle_count=int(row.bottle_count or 0) if row else 0,
+                paid_total=_money(row.paid_total) if row else None,
+                tasting_count=int(row.tasting_count or 0) if row else 0,
+                poured_ml=int(row.poured_ml or 0) if row else 0,
+            )
         )
-        for row in rows
-        if row.month is not None
-    ]
+    return series
 
 
 async def get_timeseries(
@@ -351,71 +361,7 @@ async def get_timeseries(
     date_to: date | None = None,
 ) -> list[TimeSeriesPoint]:
     stmt = monthly_query(user_id, date_from=date_from, date_to=date_to)
-    return _series(await session.execute(stmt))
-
-
-async def get_flavor_profile(session: AsyncSession, *, user_id: uuid.UUID) -> dict[str, Any]:
-    rows = (
-        await session.execute(
-            select(
-                TastingSession.flavor_tags,
-                TastingSession.sensory_profile,
-                TastingSession.rating,
-            )
-            .join(Product, Product.id == TastingSession.product_id)
-            .where(
-                TastingSession.user_id == user_id,
-                TastingSession.deleted_at.is_(None),
-                Product.user_id == user_id,
-                Product.deleted_at.is_(None),
-            )
-        )
-    ).all()
-
-    tag_counts: dict[str, int] = defaultdict(int)
-    tag_ratings: dict[str, list[int]] = defaultdict(list)
-    axis_values: dict[str, list[int]] = defaultdict(list)
-
-    for tags, sensory, rating in rows:
-        for tag in tags or []:
-            tag_counts[tag] += 1
-            if rating is not None:
-                tag_ratings[tag].append(int(rating))
-        if isinstance(sensory, dict):
-            for key, _ in SENSORY_AXES:
-                val = sensory.get(key)
-                if isinstance(val, int | float) and 1 <= val <= 5:
-                    axis_values[key].append(int(val))
-
-    top_flavors = sorted(tag_counts.items(), key=lambda item: (-item[1], item[0]))[:15]
-    return {
-        "top_flavors": [
-            {
-                "tag": tag,
-                "count": cnt,
-                "avg_rating": (
-                    quantize_rating(Decimal(sum(tag_ratings[tag])) / Decimal(len(tag_ratings[tag])))
-                    if tag_ratings[tag]
-                    else None
-                ),
-            }
-            for tag, cnt in top_flavors
-        ],
-        "sensory_averages": [
-            {
-                "axis": key,
-                "label": label,
-                "average": (
-                    quantize_rating(Decimal(sum(axis_values[key])) / Decimal(len(axis_values[key])))
-                    if axis_values[key]
-                    else None
-                ),
-                "sample_count": len(axis_values[key]),
-            }
-            for key, label in SENSORY_AXES
-        ],
-        "total_tastings": len(rows),
-    }
+    return _series(await session.execute(stmt), date_from=date_from, date_to=date_to)
 
 
 async def get_period_insights(
@@ -436,30 +382,15 @@ async def get_period_insights(
         "purchases_count": sum(int(m.purchases_count or 0) for m in months),
         "bottles_bought": sum(int(m.bottle_count or 0) for m in months),
         "spend_total": _money(_sum_decimal(m.paid_total for m in months)),
+        "unpriced_purchases_count": sum(int(m.unpriced_count or 0) for m in months),
         "tastings_count": sum(int(m.tasting_count or 0) for m in months),
         "poured_ml_total": sum(int(m.poured_ml or 0) for m in months),
         "avg_tasting_rating": (
             quantize_rating(Decimal(rating_sum) / rated_count) if rated_count else None
         ),
-        "monthly_series": _series(months),
+        "rated_tastings_count": rated_count,
+        "monthly_series": _series(months, date_from=date_from, date_to=date_to),
         "unrated_in_stock_count": missing.unrated_in_stock,
         "missing_price_purchases_count": missing.missing_price,
+        "undated_purchases_count": missing.undated,
     }
-
-
-async def get_rebuy_candidates(
-    session: AsyncSession, *, user_id: uuid.UUID, limit: int = 10
-) -> list[dict[str, Any]]:
-    """다 마신 이력이 있고 현재 재고가 없으며 대표 평점이 8점 이상인 제품."""
-    return [
-        {
-            "product_id": row.product_id,
-            "product_name": row.product_name,
-            "effective_rating": quantize_rating(row.personal_rating),
-            "avg_paid_price": _money(row.avg_paid_price),
-            "price_per_100ml": _money(row.price_per_100ml),
-            "value_for_money": _ratio(row.value_for_money),
-            "consumed_count": int(row.finished),
-        }
-        for row in await session.execute(rebuy_query(user_id, limit=limit))
-    ]

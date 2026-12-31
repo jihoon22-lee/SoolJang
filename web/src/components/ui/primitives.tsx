@@ -72,7 +72,7 @@ export function FieldLabel({
   hint?: string | undefined;
 }) {
   return (
-    <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 break-keep">
+    <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
       <label htmlFor={htmlFor} className="text-xs font-medium text-[var(--ink-muted)]">
         {children}
       </label>
@@ -125,6 +125,28 @@ export function SelectField({
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
   return <div className={cn("surface-card rounded-2xl p-4 sm:p-5", className)}>{children}</div>;
+}
+
+/** 눌러서 고르는 작은 값. 고른 상태는 색과 `aria-pressed`로 함께 알린다. */
+export function Chip({
+  pressed = false,
+  className,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { pressed?: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      className={cn(
+        "tabular-nums inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50 md:min-h-9",
+        pressed
+          ? "border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
+          : "border-[var(--border-strong)] text-[var(--ink)] hover:border-[var(--accent)]/60",
+        className,
+      )}
+      {...rest}
+    />
+  );
 }
 
 export type BadgeTone = "default" | "accent" | "success" | "warn" | "danger";
@@ -235,7 +257,7 @@ export function Rating10Picker({
             <button
               type="button"
               onClick={() => onChange(null)}
-              className="text-[11px] text-[var(--ink-muted)] underline hover:text-[var(--ink)]"
+              className="-my-3.5 -mr-2 min-h-11 px-2 text-[11px] text-[var(--ink-muted)] underline hover:text-[var(--ink)]"
             >
               초기화
             </button>
@@ -283,17 +305,22 @@ const ACCENT_CSS_VAR: Record<CategoryAccentKey, string> = {
 };
 
 /**
- * 제품 대표 사진(WebP 썸네일) 또는 주종별 병 실루엣 + 액체 잔량 게이지.
+ * 술의 대표 이미지 또는 내 사진, 둘 다 없으면 주종별 병 그림. 잔량 게이지를 겹칠 수 있다.
+ *
+ * 대표 이미지는 배경을 지운 병이라 밝은 받침 위에 병 전체가 보이게 맞춘다. 내 사진(`photoId`)은
+ * 그날의 장면이므로 칸을 채워 자른다. 둘 다 주면 내 사진을 보인다.
  */
 export function BottleVisual({
-  attachmentId,
+  coverId,
+  photoId,
   categoryPath = [],
   fillRatio,
   alt,
   size = "md",
   className,
 }: {
-  attachmentId?: string | null | undefined;
+  coverId?: string | null | undefined;
+  photoId?: string | null | undefined;
   categoryPath?: string[] | undefined;
   fillRatio?: number | null | undefined;
   alt: string;
@@ -305,9 +332,12 @@ export function BottleVisual({
   const accentColor = ACCENT_CSS_VAR[accentKey];
   const offline = useOffline();
   const [failed, setFailed] = useState<string | null>(null);
-  const imgSrc = offline ? null : attachmentUrl(attachmentId, size === "lg" ? "medium" : "thumb");
-  const clampedFill =
-    fillRatio === null || fillRatio === undefined ? 0.72 : Math.max(0.04, Math.min(1, fillRatio));
+  const isCover = !photoId;
+  const imgSrc = offline
+    ? null
+    : attachmentUrl(photoId ?? coverId, size === "lg" ? "medium" : "thumb");
+  const hasGauge = fillRatio !== null && fillRatio !== undefined;
+  const clampedFill = hasGauge ? Math.max(0.04, Math.min(1, fillRatio)) : 0.72;
 
   return (
     <div
@@ -325,7 +355,12 @@ export function BottleVisual({
           alt={alt}
           onError={() => setFailed(imgSrc)}
           loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          className={cn(
+            "h-full w-full",
+            isCover ? "cover-tile object-contain" : "object-cover",
+            isCover && (size === "sm" ? "p-1" : "p-[4%]"),
+            isCover && hasGauge && (size === "sm" ? "pb-3" : "pb-6"),
+          )}
         />
       ) : (
         <div
@@ -367,7 +402,7 @@ export function BottleVisual({
           </svg>
         </div>
       )}
-      {fillRatio !== null && fillRatio !== undefined && (
+      {hasGauge && (
         <div className="absolute right-2 bottom-2 left-2 h-1.5 overflow-hidden rounded-full bg-black/45 backdrop-blur-sm">
           <div
             className="h-full rounded-full transition-all"

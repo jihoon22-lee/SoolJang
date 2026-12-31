@@ -166,23 +166,61 @@ def test_monthly_aggregates_count_zero_ratings_free_and_unknown_values_separatel
     assert data["avg_tasting_rating"] == "4.7" and data["poured_ml_total"] == 70
     assert data["spend_total"] == "0.00"
     assert data["missing_price_purchases_count"] == 2
+    assert data["unpriced_purchases_count"] == 1
     assert data["unrated_in_stock_count"] == 1
+    assert data["rated_tastings_count"] == 3 and data["undated_purchases_count"] == 1
     one_day = {"date_from": "2026-02-01", "date_to": "2026-02-01"}
     day = api_client.get(f"{stats}/insights", params=one_day).json()
     assert day["spend_total"] is None and day["avg_tasting_rating"] is None
     assert day["unrated_in_stock_count"] == 1 and day["missing_price_purchases_count"] == 2
+    assert day["unpriced_purchases_count"] == 1
+    january = {"date_from": "2026-01-01", "date_to": "2026-01-31"}
+    gift = api_client.get(f"{stats}/insights", params=january).json()
+    assert gift["purchases_count"] == 1 and gift["unpriced_purchases_count"] == 0
+    everything = api_client.get(f"{stats}/insights").json()
+    assert everything["unpriced_purchases_count"] == everything["missing_price_purchases_count"]
     assert api_client.get(f"{stats}/by-category", params=one_day).json()[0]["total_spend"] is None
     assert api_client.get(f"{stats}/by-category", params={"date_from": "2027-01-01"}).json() == []
 
 
-def test_pivot_value_for_money_uses_only_purchases_with_both_inputs(
+def test_months_without_records_are_filled_within_the_period(
+    api_client: TestClient, prefix: str
+) -> None:
+    product = _seed_product(api_client, prefix, name="띄엄띄엄 산 술")
+
+    def months(**period: str) -> list[tuple[str, int]]:
+        series = api_client.get(f"{prefix}/stats/timeseries", params=period).json()
+        return [(point["month"], point["bottle_count"]) for point in series]
+
+    assert months(date_from="2026-01-01") == []
+    for day in ("2025-11-20", "2026-02-03"):
+        _add_purchase(api_client, prefix, sku_id=product["skus"][0]["id"], purchased_on=day)
+    # 기간을 정하지 않으면 처음 적은 달부터 마지막으로 적은 달까지다.
+    assert months() == [("2025-11", 1), ("2025-12", 0), ("2026-01", 0), ("2026-02", 1)]
+    assert months(date_from="2026-01-15", date_to="2026-04-30") == [
+        ("2026-01", 0),
+        ("2026-02", 1),
+        ("2026-03", 0),
+        ("2026-04", 0),
+    ]
+    # 십 년 넘게 거슬러 적어도 빈 달을 빼지 않는다.
+    _add_purchase(api_client, prefix, sku_id=product["skus"][0]["id"], purchased_on="2003-02-03")
+    long = months()
+    assert (long[0], long[1], long[-1]) == (("2003-02", 1), ("2003-03", 0), ("2026-02", 1))
+    assert len(long) == 23 * 12 + 1
+    # 잘못 적은 먼 옛날 날짜가 섞이면 빈 달을 채우지 않는다.
+    _add_purchase(api_client, prefix, sku_id=product["skus"][0]["id"], purchased_on="0926-02-03")
+    assert months() == [("0926-02", 1), ("2003-02", 1), ("2025-11", 1), ("2026-02", 1)]
+
+
+def test_pivot_ratings_count_each_drink_once_and_value_needs_both_inputs(
     api_client: TestClient, prefix: str
 ) -> None:
     for name, rating, price, qty, expected in (
         ("평점만", 7, None, 2, None),
         ("가격만", None, "70000", 3, None),
         ("선물", 0, "0", 1, None),
-        ("모두 기록", 8, "70000", 3, "8.0000"),
+        ("모두 기록", 8, "70000", 3, "5.3333"),
     ):
         product = _seed_product(api_client, prefix, name=name, rating=rating)
         _add_purchase(
@@ -191,7 +229,8 @@ def test_pivot_value_for_money_uses_only_purchases_with_both_inputs(
         [group] = _pivot(api_client, prefix, "value_for_money")
         assert group["value"] == expected
     assert group["bottle_count"] == 9
-    assert _pivot(api_client, prefix, "avg_rating")[0]["value"] == "6.3"
+    # 병수와 상관없이 평점 7·0·8점의 평균이다.
+    assert _pivot(api_client, prefix, "avg_rating")[0]["value"] == "5.0"
     assert _pivot(api_client, prefix, "avg_price_per_100ml")[0]["value"] == "8571.43"
     assert _pivot(api_client, prefix, "discount_rate")[0]["value"] is None
     assert _pivot(api_client, prefix, "list_total")[0]["value"] is None
@@ -228,14 +267,8 @@ def test_rebuy_requires_finished_stock_and_effective_eight_even_with_tastings(
         assert (
             api_client.post(f"{prefix}/bottles/{bottle['id']}:{status}", json={}).status_code == 200
         )
-    candidates = api_client.get(f"{prefix}/stats/rebuy-candidates").json()
-    assert [row["product_name"] for row in candidates] == ["다 마심", "시음 평균"]
-    assert all(
-        row["effective_rating"] == "8.0" and row["consumed_count"] == 1 for row in candidates
-    )
-    assert candidates[1]["value_for_money"] is None
-    assert api_client.get(f"{prefix}/stats/rebuy-candidates?limit=1").json() == candidates[:1]
-    product = api_client.get(f"{prefix}/products/{candidates[0]['product_id']}").json()
-    ranking = api_client.get(f"{prefix}/stats/rankings?limit=1").json()
-    assert ranking["by_value_for_money"][0]["value"] == product["metrics"]["value_for_money"]
-    assert ranking["by_value_for_money"][0]["value"] == candidates[0]["value_for_money"]
+    rebuy = api_client.get(f"{prefix}/stats/story").json()["rebuy"]
+    assert rebuy["total"] == 2
+    assert [
+        (item["drink"]["name"], item["drink"]["rating"], item["reason"]) for item in rebuy["items"]
+    ] == [("다 마심", "8.0", "1병 마심 · 한 병 1원"), ("시음 평균", "8.0", "1병 마심")]

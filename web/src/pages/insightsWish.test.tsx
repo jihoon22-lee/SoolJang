@@ -1,36 +1,11 @@
 import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ApiError,
-  api,
-  type CategoryStat,
-  type PeriodInsights,
-  type WishlistItem,
-} from "@/api/client";
+import { ApiError, api, type WishlistItem } from "@/api/client";
 import { createQueryClient } from "@/api/queryClient";
 import { ToastProvider } from "@/components/ui/Toast";
 import { InsightsWishPage } from "./InsightsWishPage";
-
-vi.mock("recharts", () => ({
-  ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  BarChart: ({ data }: { data: unknown }) => (
-    <output data-testid="monthly">{JSON.stringify(data)}</output>
-  ),
-  PieChart: () => null,
-  RadarChart: () => null,
-  Bar: () => null,
-  Pie: () => null,
-  Cell: () => null,
-  Tooltip: () => null,
-  XAxis: () => null,
-  YAxis: () => null,
-  Radar: () => null,
-  PolarGrid: () => null,
-  PolarAngleAxis: () => null,
-}));
 
 const sample = {
   id: "w1",
@@ -44,22 +19,6 @@ const sample = {
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
 } satisfies WishlistItem;
-const totals = {
-  date_from: null,
-  date_to: null,
-  purchases_count: 2,
-  bottles_bought: 2,
-  spend_total: "2450",
-  tastings_count: 1,
-  poured_ml_total: 30,
-  avg_tasting_rating: "8",
-  monthly_series: [
-    { month: "2025-12", paid_total: "2450", bottle_count: 1, tasting_count: 0, poured_ml: 0 },
-    { month: "2026-01", paid_total: null, bottle_count: 1, tasting_count: 1, poured_ml: 30 },
-  ],
-  unrated_in_stock_count: 3,
-  missing_price_purchases_count: 1,
-} satisfies PeriodInsights;
 function show(route = "/insights") {
   const qc = createQueryClient();
   qc.setDefaultOptions({
@@ -71,7 +30,7 @@ function show(route = "/insights") {
       <MemoryRouter initialEntries={[route]}>
         <ToastProvider>
           <Routes>
-            <Route path="/insights" element={<InsightsWishPage />} />
+            <Route path="/insights" element={<InsightsWishPage onPourBottle={vi.fn()} />} />
             <Route path="/cellar/:productId" element={<p>기존 제품 보기</p>} />
           </Routes>
         </ToastProvider>
@@ -95,40 +54,6 @@ async function beginConversion(item: WishlistItem = sample) {
 }
 
 beforeEach(() => {
-  vi.spyOn(api, "statsInsights").mockResolvedValue(totals);
-  vi.spyOn(api, "statsByCategory").mockResolvedValue([
-    { category_id: "c1", name: "와인", total_spend: "2450" },
-  ] as CategoryStat[]);
-  vi.spyOn(api, "statsPivot").mockResolvedValue([
-    {
-      row_key: "c1",
-      row_label: "와인",
-      column_key: null,
-      column_label: "",
-      value: "2450",
-      bottle_count: 1,
-    },
-  ]);
-  vi.spyOn(api, "statsFlavors").mockResolvedValue({
-    top_flavors: [],
-    sensory_averages: [],
-    total_tastings: 0,
-  });
-  vi.spyOn(api, "statsRankings").mockResolvedValue({
-    by_bottle_price: [],
-    by_total_spend: [],
-    by_price_per_100ml: [],
-    by_personal_rating: [],
-  });
-  vi.spyOn(api, "statsRebuyCandidates").mockResolvedValue([
-    {
-      product_id: "p1",
-      product_name: "재구매 후보",
-      effective_rating: "8",
-      avg_paid_price: "0",
-      consumed_count: 1,
-    },
-  ]);
   vi.spyOn(api, "listWishlist").mockResolvedValue([sample]);
   vi.spyOn(api, "listVendors").mockResolvedValue([]);
   vi.spyOn(api, "convertWishlist").mockResolvedValue({
@@ -144,124 +69,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("인사이트 기간과 표시 정밀도", () => {
-  it("연말을 넘는 6개월·올해·전체 기간을 주종과 월별 지출, 피벗에 동일 적용한다", async () => {
-    vi.setSystemTime(new Date(2026, 0, 31, 14, 0, 0));
-    show();
-    await screen.findByText("재구매 후보");
-    expect(api.statsInsights).toHaveBeenCalledWith(undefined);
-    expect(api.statsByCategory).toHaveBeenCalledWith(false, undefined);
-    expect(api.statsPivot).toHaveBeenCalledWith(
-      expect.objectContaining({ purchased_on_min: null, purchased_on_max: null }),
-    );
-    expect(screen.getByText("취향 · 전체 기간")).toBeInTheDocument();
-    expect(screen.getByText("순위 · 전체 기간")).toBeInTheDocument();
-    expect(screen.getByText(/1병 이상 소진 · 현재 재고 0병/)).toBeInTheDocument();
-    expect(screen.getByText(/평단가 0원/)).toBeInTheDocument();
-    expect(JSON.parse(screen.getByTestId("monthly").textContent ?? "[]")).toEqual([
-      { month: "25-12", 지출만원: 0.245, 시음횟수: 0 },
-      { month: "26-01", 지출만원: null, 시음횟수: 1 },
-    ]);
-    for (const [label, from] of [
-      ["최근 6개월", "2025-08-01"],
-      ["올해", "2026-01-01"],
-    ] as const) {
-      click(label);
-      await waitFor(() =>
-        expect(api.statsByCategory).toHaveBeenLastCalledWith(false, {
-          date_from: from,
-          date_to: "2026-01-31",
-        }),
-      );
-      expect(api.statsInsights).toHaveBeenLastCalledWith({
-        date_from: from,
-        date_to: "2026-01-31",
-      });
-      expect(api.statsPivot).toHaveBeenLastCalledWith(
-        expect.objectContaining({ purchased_on_min: from, purchased_on_max: "2026-01-31" }),
-      );
-    }
-    expect(api.statsFlavors).toHaveBeenCalledTimes(1);
-    expect(api.statsRankings).toHaveBeenCalledTimes(1);
-    expect(api.statsRebuyCandidates).toHaveBeenCalledTimes(1);
-    click("전체 기간");
-    expect(screen.getByRole("button", { name: "전체 기간" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
-  it("주종 7개와 피벗 11개를 마지막 항목까지 보여준다", async () => {
-    vi.mocked(api.statsByCategory).mockResolvedValue(
-      Array.from({ length: 7 }, (_, i) => ({
-        category_id: `c${i}`,
-        name: `그룹 ${i + 1}`,
-        total_spend: "10000",
-      })) as CategoryStat[],
-    );
-    vi.mocked(api.statsPivot).mockResolvedValue(
-      Array.from({ length: 11 }, (_, i) => ({
-        row_key: `v${i}`,
-        row_label: `매장 ${i + 1}`,
-        column_key: null,
-        column_label: "",
-        value: "8",
-        bottle_count: 2,
-      })),
-    );
-    show();
-    await screen.findByText("그룹 7");
-    expect(screen.getByText("매장 11")).toBeInTheDocument();
-    enter("피벗 지표", "avg_rating");
-    await waitFor(() =>
-      expect(within(screen.getByRole("table")).getAllByText("8 / 10")).toHaveLength(11),
-    );
-    enter("피벗 지표", "bottle_count");
-    await waitFor(() =>
-      expect(within(screen.getByRole("table")).getAllByText("8병")).toHaveLength(11),
-    );
-  });
-  it("주종·피벗·취향·순위·재구매 조회 실패는 빈 결과와 구분한다", async () => {
-    vi.mocked(api.statsByCategory).mockRejectedValueOnce(new Error("category"));
-    vi.mocked(api.statsPivot).mockRejectedValueOnce(new Error("pivot"));
-    vi.mocked(api.statsRankings).mockRejectedValueOnce(new Error("rankings"));
-    vi.mocked(api.statsFlavors).mockRejectedValueOnce(new Error("flavors"));
-    vi.mocked(api.statsRebuyCandidates).mockRejectedValueOnce(new Error("rebuy"));
-    show();
-    await screen.findByText("주종별 지출을 불러오지 못했습니다");
-    for (const name of ["피벗을", "취향을", "순위를", "재구매 후보를"])
-      expect(screen.getByText(`${name} 불러오지 못했습니다`)).toBeInTheDocument();
-    expect(screen.queryByText("표시할 집계 데이터가 없습니다.")).toBeNull();
-    expect(screen.getAllByRole("button", { name: "다시 시도" })).toHaveLength(5);
-    for (const button of screen.getAllByRole("button", { name: "다시 시도" }))
-      fireEvent.click(button);
-    await screen.findByText("재구매 후보");
-    expect(api.statsPivot).toHaveBeenCalledTimes(2);
-  });
+describe("인사이트와 위시리스트 탭", () => {
   it("위시 탭으로 바로 들어가면 통계 조회를 생략하고 탭 이동 시 요청한다", async () => {
+    const story = vi.spyOn(api, "statsStory").mockRejectedValue(new Error("story"));
+    const period = vi.spyOn(api, "statsInsights").mockRejectedValue(new Error("period"));
     show("/insights?tab=wishlist");
     await screen.findByText("새 표본");
-    for (const fn of [
-      api.statsInsights,
-      api.statsByCategory,
-      api.statsRankings,
-      api.statsFlavors,
-      api.statsRebuyCandidates,
-      api.statsPivot,
-    ])
-      expect(fn).not.toHaveBeenCalled();
+    expect(story).not.toHaveBeenCalled();
+    expect(period).not.toHaveBeenCalled();
     fireEvent.mouseDown(screen.getByRole("tab", { name: "인사이트 · 취향" }), { button: 0 });
-    expect(await screen.findByText("재구매 후보")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "기간별 기록" })).toBeInTheDocument();
+    expect(story).toHaveBeenCalledTimes(1);
+    expect(period).toHaveBeenCalledTimes(1);
     fireEvent.mouseDown(screen.getByRole("tab", { name: "위시리스트" }), { button: 0 });
     expect(await screen.findByText("새 표본")).toBeInTheDocument();
-  });
-  it("주종 API에 선택 기간과 하위 분류 옵션을 함께 보낸다", async () => {
-    vi.mocked(api.statsByCategory).mockRestore();
-    const fake = vi.fn().mockResolvedValue(Response.json([]));
-    vi.stubGlobal("fetch", fake);
-    await api.statsByCategory(false, { date_from: "2026-01-01", date_to: "2026-02-28" });
-    expect(fake.mock.calls[0]?.[0]).toBe(
-      "/api/v1/stats/by-category?date_from=2026-01-01&date_to=2026-02-28&include_children=false",
-    );
   });
 });
 

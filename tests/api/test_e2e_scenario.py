@@ -8,6 +8,8 @@
 잡히지 않는다.
 """
 
+from decimal import Decimal
+
 from fastapi.testclient import TestClient
 
 
@@ -137,7 +139,7 @@ def test_등록부터_동기화까지_한_여정(api_client: TestClient, prefix:
     listed = client.get(f"{prefix}/saved-views").json()
     assert any(v["name"] == "여정 뷰" for v in listed)
 
-    # 10) 위시리스트 추가 → 구매 전환 + 향미 프로필·캘린더 확인 (v2.0)
+    # 10) 위시리스트 추가 → 구매 전환 + 인사이트·캘린더 확인 (v2.0)
     wish = client.post(
         f"{prefix}/wishlist",
         json={"name": "위시 버번", "target_price": "90000", "priority": 2},
@@ -151,7 +153,9 @@ def test_등록부터_동기화까지_한_여정(api_client: TestClient, prefix:
 
     summary_after = client.get(f"{prefix}/stats/summary").json()
     assert summary_after["purchased_count"] >= 4
-    flavors = client.get(f"{prefix}/stats/flavors").json()
-    assert any(item["tag"] == "바닐라" for item in flavors["top_flavors"])
+    story = client.get(f"{prefix}/stats/story").json()
+    assert sum(Decimal(row["paid"]) for row in story["spending"]) == Decimal(
+        summary_after["paid_total"]
+    )
     cal = client.get(f"{prefix}/tastings/calendar", params={"month": "2026-03"}).json()
     assert any(day["date"] == "2026-03-05" and day["count"] >= 1 for day in cal)

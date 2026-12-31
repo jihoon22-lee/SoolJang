@@ -14,8 +14,17 @@ SENSORY_AXES: tuple[tuple[str, str], ...] = (
     ("sweetness", "당도"),
     ("acidity", "산미"),
     ("intensity", "향 강도"),
-    ("finish", "피니시 길이"),
+    ("finish", "여운 길이"),
 )
+
+# 1점과 5점이 무엇을 뜻하는지 알려 주는 말이다. 숫자만으로는 사람마다 다르게 읽는다.
+SENSORY_SCALES: dict[str, tuple[str, str]] = {
+    "body": ("가벼움", "묵직함"),
+    "sweetness": ("드라이", "달콤함"),
+    "acidity": ("부드러움", "새콤함"),
+    "intensity": ("은은함", "진함"),
+    "finish": ("짧음", "길게 남음"),
+}
 
 FLAVOR_TAXONOMY: dict[str, tuple[str, ...]] = {
     "whisky": (

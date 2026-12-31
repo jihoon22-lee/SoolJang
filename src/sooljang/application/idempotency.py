@@ -12,6 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sooljang.api.errors import ConflictError
 from sooljang.infrastructure.database.models import CreateReceipt
 
+# 나중에 생긴 선택 항목이다. 비어 있으면 지문에서 빼야, 배포 전에 답을 못 받은 요청을 같은
+# 키로 다시 보냈을 때 다른 내용으로 오해하지 않는다.
+_ADDED_LATER = frozenset({"bottle_remaining_ml"})
+
 
 @dataclass(frozen=True)
 class Creation:
@@ -24,9 +28,12 @@ class Creation:
         return self.user_id, self.operation, hashlib.sha256((self.key or "").encode()).hexdigest()
 
     def _digest(self) -> str:
-        normalized = json.dumps(
-            self.payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
-        )
+        body = {
+            name: value
+            for name, value in self.payload.model_dump(mode="json").items()
+            if value is not None or name not in _ADDED_LATER
+        }
+        normalized = json.dumps(body, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(normalized.encode()).hexdigest()
 
     async def existing(self, session: AsyncSession) -> uuid.UUID | None:

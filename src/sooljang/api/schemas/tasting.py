@@ -104,6 +104,12 @@ class TastingCreate(BaseModel):
     bottle_id: uuid.UUID | None = None
     sku_id: uuid.UUID | None = None
     poured_ml: int | None = Field(default=None, gt=0, le=100_000)
+    bottle_remaining_ml: int | None = Field(
+        default=None,
+        ge=0,
+        le=100_000,
+        description="마신 뒤 병에 남은 양. 0이면 소진하고, 그 밖에는 잔량을 모르던 병에만 적는다",
+    )
     rating: int | None = Field(default=None, ge=0, le=10)
     nose: str | None = None
     palate: str | None = None
@@ -195,4 +201,7 @@ class TastingSummaryOut(BaseModel):
 
 class TaxonomyOut(BaseModel):
     flavors: dict[str, list[str]]
+    tag_patterns: dict[str, str] = Field(
+        description="태그마다 글에서 찾을 말의 정규식. 첫 묶음이 잡히면 그 태그에 맞는 말이다"
+    )
     sensory_axes: list[dict[str, str]]

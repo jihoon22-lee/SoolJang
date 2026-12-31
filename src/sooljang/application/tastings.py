@@ -298,6 +298,28 @@ class TastingInput:
     sensory_profile: dict[str, int] | None = None
     place: str | None = None
     companions: str | None = None
+    bottle_remaining_ml: int | None = None
+
+
+async def _check_amounts(session: AsyncSession, bottle: Bottle, data: TastingInput) -> None:
+    """마신 양과 남은 양이 병 용량, 이미 적힌 잔량과 맞는지 본다."""
+    poured, left = data.poured_ml, data.bottle_remaining_ml
+    if poured is None and not left:
+        return
+    # 소진 뒤 입력한 과거 시음도 실제 구매 규격의 한 병을 초과할 수 없다.
+    capacity = await _bottle_volume_ml(session, bottle)
+    if poured is not None and poured > capacity:
+        raise BottleInputError(f"따른 양이 병 용량({capacity}ml)보다 클 수 없습니다")
+    known = bottle.remaining_ml if bottle.status == BottleStatus.OPEN else None
+    if left:
+        # 잔량을 아는 병은 마신 만큼 빼면 된다. 두 값이 어긋나지 않게 모르던 병에만 적는다.
+        if bottle.status != BottleStatus.OPEN or known is not None:
+            raise BottleTransitionError("남은 양은 잔량을 모르는 개봉 병에만 적을 수 있습니다")
+        if (poured or 0) + left > capacity:
+            raise BottleInputError(f"마신 양과 남은 양의 합이 병 용량({capacity}ml)보다 많습니다")
+    elif left is None and poured is not None and known is not None and poured > known:
+        # 다 비웠다고 직접 적었다면 이전 잔량이 어림값이었던 것이므로 막지 않는다.
+        raise InsufficientRemainingError(known, poured)
 
 
 async def record_tasting(
@@ -321,29 +343,18 @@ async def record_tasting(
             )
         if bottle.finished_on is not None and data.tasted_on > bottle.finished_on:
             raise BottleInputError("시음일이 소진일보다 늦습니다. 병 상태를 먼저 확인하세요")
-        if data.poured_ml is not None:
-            # 소진 뒤 입력한 과거 시음도 실제 구매 규격의 한 병을 초과할 수 없다.
-            capacity = await _bottle_volume_ml(session, bottle)
-            if data.poured_ml > capacity:
-                raise BottleInputError(f"따른 양이 병 용량({capacity}ml)보다 클 수 없습니다")
-            if (
-                bottle.status == BottleStatus.OPEN
-                and bottle.remaining_ml is not None
-                and data.poured_ml > bottle.remaining_ml
-            ):
-                raise InsufficientRemainingError(bottle.remaining_ml, data.poured_ml)
+        await _check_amounts(session, bottle, data)
         if bottle.status == BottleStatus.UNOPENED:
             await open_bottle(session, bottle, opened_on=data.tasted_on, log=False)
         if bottle.opened_on is None or data.tasted_on < bottle.opened_on:
             bottle.opened_on = data.tasted_on
         # 잔량이 미기록인 병이나 이미 소진된 병은 과거 시음 입력으로 잔량을 추정하지 않는다.
-        if (
-            data.poured_ml is not None
-            and bottle.status != BottleStatus.FINISHED
-            and bottle.remaining_ml is not None
-        ):
-            bottle.remaining_ml -= data.poured_ml
-            if bottle.remaining_ml == 0 and finish_if_empty:
+        left = data.bottle_remaining_ml
+        if left is None and data.poured_ml is not None and bottle.remaining_ml is not None:
+            left = bottle.remaining_ml - data.poured_ml
+        if left is not None and bottle.status != BottleStatus.FINISHED:
+            bottle.remaining_ml = left
+            if left == 0 and (finish_if_empty or data.bottle_remaining_ml == 0):
                 latest = await _latest_tasting_date(session, bottle)
                 bottle.status = BottleStatus.FINISHED
                 bottle.finished_on = max(data.tasted_on, latest or data.tasted_on)

@@ -7,11 +7,11 @@ from collections.abc import Set
 from datetime import date
 from typing import Any
 
-from sqlalchemy import Numeric, Select, and_, cast, desc, func, literal, select, union_all
+from sqlalchemy import Numeric, Select, and_, case, cast, desc, func, literal, select, union_all
 from sqlalchemy.sql.selectable import CTE, CompoundSelect, Subquery
 
+from sooljang.domain.metrics import ML_PER_UNIT
 from sooljang.infrastructure.database.metrics_sql import (
-    product_bottle_tally_query,
     product_price_metrics_query,
     product_stats_rows_query,
     product_tasting_rating_query,
@@ -101,16 +101,31 @@ def totals_query(
     )
 
 
+def paid_prices_query(user_id: uuid.UUID) -> Select[Any]:
+    """돈을 치른 구매만으로 낸 제품의 100ml 값과 한 병 값.
+
+    선물(0원)과 미기록은 섞지 않는다. 용량이 다른 병을 섞어 샀으면 한 병 값은 ``NULL`` 이다.
+    """
+    paid = (
+        purchase_stats_rows_query(user_id, include_rating=False)
+        .where(Purchase.unit_paid_price > 0)
+        .subquery("paid")
+    )
+    amount = func.sum(paid.c.paid_amount)
+    volume = paid.c.paid_volume / paid.c.quantity
+    return select(
+        paid.c.product_id,
+        (amount * ML_PER_UNIT / func.sum(paid.c.paid_volume)).label("per_100ml"),
+        case(
+            (func.min(volume) == func.max(volume), amount / func.sum(paid.c.quantity)),
+        ).label("per_bottle"),
+    ).group_by(paid.c.product_id)
+
+
 def _ranking_inputs(user_id: uuid.UUID) -> Select[Any]:
     """가격 순위에는 병별 상태·SKU별 재고 원가가 필요하지 않다."""
     prices = product_price_metrics_query(user_id).subquery("prices")
     tasting = product_tasting_rating_query(user_id).subquery("ratings")
-    rating = func.coalesce(
-        cast(Product.personal_rating, Numeric(4, 1)), tasting.c.avg_tasting_rating
-    )
-    # 제품 상세의 compute_value_for_money와 같은 100ml 표시 단가로 계산한다.
-    unit_price = func.round(prices.c.price_per_100ml, 2)
-    score = func.round(rating * 10_000 / func.nullif(unit_price, 0), 4)
     return (
         select(
             Product.id.label("product_id"),
@@ -118,8 +133,9 @@ def _ranking_inputs(user_id: uuid.UUID) -> Select[Any]:
             prices.c.avg_paid_price,
             prices.c.paid_total,
             prices.c.price_per_100ml,
-            rating.label("personal_rating"),
-            score.label("value_for_money"),
+            func.coalesce(
+                cast(Product.personal_rating, Numeric(4, 1)), tasting.c.avg_tasting_rating
+            ).label("personal_rating"),
         )
         .select_from(Product)
         .outerjoin(prices, prices.c.product_id == Product.id)
@@ -131,44 +147,28 @@ def _ranking_inputs(user_id: uuid.UUID) -> Select[Any]:
 def rankings_query(user_id: uuid.UUID, *, limit: int) -> CompoundSelect[Any]:
     rows = _ranking_inputs(user_id).cte("rankings").prefix_with("MATERIALIZED")
 
-    def top(key: str, *, positive: bool = True) -> Select[Any]:
+    def top(key: str) -> Select[Any]:
         value = rows.c[key]
-        return (
+        rated = key == "personal_rating"
+        ranked = (
             select(
                 literal(key).label("kind"),
                 rows.c.product_id,
                 rows.c.product_name,
                 value.label("value"),
             )
-            .where(value > 0 if positive else value.is_not(None))
-            .order_by(value.desc(), rows.c.product_id)
-            .limit(limit)
+            .where(value.is_not(None) if rated else value > 0)
+            .order_by(value.desc(), *([] if rated else [rows.c.product_id]))
         )
+        # 평점은 같은 점수가 많다. 마지막 순위와 점수가 같은 술 가운데 몇 개만 골라 남기지 않는다.
+        return ranked.fetch(limit, with_ties=True) if rated else ranked.limit(limit)
 
     return union_all(
         top("avg_paid_price"),
         top("paid_total"),
         top("price_per_100ml"),
-        top("personal_rating", positive=False),
-        top("value_for_money", positive=False),
+        top("personal_rating"),
     ).order_by("kind", desc("value"), "product_id")
-
-
-def rebuy_query(user_id: uuid.UUID, *, limit: int) -> Select[Any]:
-    rows = _ranking_inputs(user_id).subquery("candidates")
-    tally = product_bottle_tally_query(user_id).subquery("stock")
-    return (
-        select(rows, tally.c.finished)
-        .join(tally, tally.c.product_id == rows.c.product_id)
-        .where(rows.c.personal_rating >= 8, tally.c.in_stock == 0, tally.c.finished > 0)
-        .order_by(
-            rows.c.personal_rating.desc(),
-            func.coalesce(rows.c.value_for_money, 0).desc(),
-            tally.c.finished.desc(),
-            rows.c.product_id,
-        )
-        .limit(limit)
-    )
 
 
 def pivot_totals_query(
@@ -201,19 +201,27 @@ def pivot_totals_query(
     if metric in ("avg_rating", "value_for_money"):
         rated = p.personal_rating.is_not(None)
         if metric == "value_for_money":
+            # 가격과 평점을 서로 다른 제품에서 가져와 가상의 가성비를 만들지 않는다.
             rated = and_(rated, p.paid_amount.is_not(None))
-        stmt = stmt.add_columns(
-            func.sum(p.personal_rating * p.quantity).filter(rated).label("rating_sum"),
-            func.sum(p.quantity).filter(rated).label("rating_count"),
+        # 여러 병을 산 술도 평점은 한 번만 센다. 셀 안에서 술로 먼저 묶는다.
+        drinks = (
+            stmt.add_columns(
+                func.max(p.personal_rating).filter(rated).label("rating"),
+                func.sum(p.paid_amount).filter(rated).label("paid_total"),
+                func.sum(p.paid_volume).filter(rated).label("paid_volume"),
+            )
+            .group_by(p.product_id)
+            .subquery("drinks")
         )
-    if metric == "value_for_money":
-        # 가격과 평점을 서로 다른 제품에서 가져와 가상의 가성비를 만들지 않는다.
-        matched = and_(p.personal_rating.is_not(None), p.paid_amount.is_not(None))
-        stmt = stmt.add_columns(
-            func.sum(p.paid_amount).filter(matched).label("paid_total"),
-            func.sum(p.paid_volume).filter(matched).label("paid_volume"),
-        )
-    elif metric in ("paid_total", "avg_price_per_100ml"):
+        cells = [drinks.c[key.key] for key in keys]
+        return select(
+            *cells,
+            func.sum(drinks.c.quantity).label("quantity"),
+            func.avg(drinks.c.rating).label("avg_rating"),
+            func.sum(drinks.c.paid_total).label("paid_total"),
+            func.sum(drinks.c.paid_volume).label("paid_volume"),
+        ).group_by(*cells)
+    if metric in ("paid_total", "avg_price_per_100ml"):
         stmt = stmt.add_columns(
             func.sum(p.paid_amount).label("paid_total"),
             func.sum(p.paid_volume).label("paid_volume"),
@@ -263,6 +271,7 @@ def monthly_query(
             func.count().label("purchases_count"),
             func.sum(p.c.quantity).label("bottle_count"),
             func.sum(p.c.paid_amount).label("paid_total"),
+            func.count().filter(p.c.paid_amount.is_(None)).label("unpriced_count"),
         )
         .group_by("month")
         .subquery("bought")
@@ -274,6 +283,7 @@ def monthly_query(
             bought.c.purchases_count,
             bought.c.bottle_count,
             bought.c.paid_total,
+            bought.c.unpriced_count,
             tasted.c.tasting_count,
             tasted.c.poured_ml,
             tasted.c.rated_count,
@@ -286,7 +296,7 @@ def monthly_query(
 
 
 def missing_records_query(user_id: uuid.UUID) -> Select[Any]:
-    """전체 컬렉션의 미평가 보유 제품 수와 가격 미기록 구매 건수."""
+    """전체 컬렉션의 미평가 보유 제품 수와, 가격이나 구매일을 적지 않은 구매 건수."""
     purchases = purchase_stats_rows_query(user_id).subquery("purchases")
     p = purchases.c
     return (
@@ -297,6 +307,9 @@ def missing_records_query(user_id: uuid.UUID) -> Select[Any]:
             func.count(func.distinct(p.purchase_id))
             .filter(p.paid_amount.is_(None))
             .label("missing_price"),
+            func.count(func.distinct(p.purchase_id))
+            .filter(p.purchased_on.is_(None))
+            .label("undated"),
         )
         .select_from(purchases)
         .outerjoin(

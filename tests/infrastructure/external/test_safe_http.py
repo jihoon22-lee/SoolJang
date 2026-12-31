@@ -255,6 +255,24 @@ async def test_invalid_or_repeated_redirects_stop_and_report_only_the_failure(
     assert len(sent) == (2 if location == "/loop" else 1)
 
 
+@pytest.mark.parametrize("location", ["https://other.example/next", f"/back?q={MARKER}"])
+async def test_unfollowed_redirect_is_returned_without_another_request(location: str) -> None:
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(302, headers={"location": location})
+
+    async with SafeHttpClient(
+        [HOST], limits=HttpLimits(max_redirects=0), transport=httpx.MockTransport(respond)
+    ) as client:
+        response = await client.get(URL, follow_redirects=False)
+        assert (response.status_code, response.headers["location"]) == (302, location)
+        with pytest.raises(httpx.TooManyRedirects):
+            await client.get(URL)
+    assert sent == [URL, URL]
+
+
 @pytest.mark.parametrize(
     ("retry_after", "expected_count"),
     [

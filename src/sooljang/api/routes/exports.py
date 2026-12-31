@@ -303,7 +303,7 @@ async def export_collection(
     parts = await active(ProductVariety, "product_id variety_id sort_order")
     payload = {
         "exported_on": stamp,
-        "schema_version": "2.1.0",
+        "schema_version": "2.2.0",
         "scope": "active_collection",
         "products": [
             {
@@ -361,7 +361,7 @@ async def export_collection(
         "attachments": await active(
             Attachment,
             "kind product_id bottle_id purchase_id tasting_session_id caption original_filename "
-            "content_type byte_size width height sha256",
+            "content_type byte_size width height sha256 source",
             *live_attachment_conditions(user_id),
         ),
     }

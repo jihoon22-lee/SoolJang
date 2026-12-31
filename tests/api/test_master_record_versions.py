@@ -94,8 +94,6 @@ def test_stale_tabs_cannot_change_bottle_state_or_delete_a_revised_purchase(
         if path == purchase:
             parts = {"parts": [{"quantity": 1}, {"quantity": 1}]}
             assert api_client.post(f"{path}:split", json=parts | revision).status_code == 409
-        else:
-            assert api_client.patch(f"{path}/cover", json=revision).status_code == 409
     assert api_client.get(product).json()["note"] == "새 메모"
     assert api_client.get(purchase).json()["quantity"] == 2
 

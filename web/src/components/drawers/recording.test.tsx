@@ -23,6 +23,7 @@ import { PurchaseDrawer } from "./PurchaseDrawer";
 import { QuickIntakeDrawer } from "./QuickIntakeDrawer";
 import { QuickTastingDrawer } from "./QuickTastingDrawer";
 import { StoreScanDrawer } from "./StoreScanDrawer";
+import type { TastingTarget } from "./tastingForm";
 
 const product = {
   id: "p1",
@@ -100,8 +101,15 @@ function file(index = 0) {
 function intake() {
   return show(<QuickIntakeDrawer open onOpenChange={vi.fn()} />);
 }
-function pour(user = "u1", target: string | null = "b1", onClose = vi.fn()) {
-  return show(<QuickTastingDrawer open initialBottleId={target} onOpenChange={onClose} />, user);
+function pour(user = "u1", target: TastingTarget = { bottleId: "b1" }, onClose = vi.fn()) {
+  return show(<QuickTastingDrawer open target={target} onOpenChange={onClose} />, user);
+}
+/** 고른 병을 읽어 와야 저장할 수 있다. */
+async function bottleReady() {
+  await screen.findByRole("option", { name: /열린 병 #1/ });
+}
+async function pick(name: string | RegExp) {
+  fireEvent.click(await screen.findByRole("button", { name }));
 }
 
 beforeEach(() => {
@@ -109,7 +117,11 @@ beforeEach(() => {
   vi.spyOn(api, "listCategories").mockResolvedValue({ items: [], max_depth: 0, depth_limit: 8 });
   vi.spyOn(api, "listVendors").mockResolvedValue([]);
   vi.spyOn(api, "listDrinkableBottles").mockResolvedValue([bottle]);
-  vi.spyOn(api, "tastingTaxonomy").mockResolvedValue({ flavors: {}, sensory_axes: [] });
+  vi.spyOn(api, "tastingTaxonomy").mockResolvedValue({
+    flavors: {},
+    tag_patterns: {},
+    sensory_axes: [],
+  });
   vi.spyOn(api, "listProducts").mockResolvedValue({ items: [product], next_cursor: null });
   vi.spyOn(api, "getProduct").mockResolvedValue(product);
   vi.spyOn(api, "purchaseBasis").mockResolvedValue([]);
@@ -313,43 +325,50 @@ describe("OCR의 통화와 금액", () => {
 });
 
 describe("시음 대상과 작성 중 입력", () => {
-  it("기본 폼을 열기만 했을 때 초안을 남기지 않으며 계정·진입 대상별로 복원한다", async () => {
-    const generic = pour("u1", null);
+  it("창을 열거나 술만 고르고 닫으면 초안을 남기지 않으며 계정·진입 대상별로 복원한다", async () => {
+    const generic = pour("u1", {});
+    await pick(/^표본/);
+    expect(screen.getByLabelText("시음 메모")).toHaveValue("");
+    click("취소");
     expect(localStorage.length).toBe(0);
-    enter("시음 메모", "기본 초안");
     generic.unmount();
+
+    const written = pour("u1", {});
+    await pick(/^표본/);
+    enter("시음 메모", "기본 초안");
+    written.unmount();
     const direct = pour();
     expect(screen.getByLabelText("시음 메모")).toHaveValue("");
-    await screen.findByText(/표본 #1/);
+    await bottleReady();
     enter("시음 메모", "병별 초안");
-    click("시음 저장");
+    click("기록 저장");
     await screen.findByText("시음 기록을 저장했습니다");
     direct.unmount();
-    const another = pour("u2", null);
-    expect(screen.getByLabelText("시음 메모")).toHaveValue("");
+    const another = pour("u2", {});
+    expect(screen.queryByLabelText("시음 메모")).toBeNull();
     another.unmount();
-    pour("u1", null);
+    pour("u1", {});
     expect(screen.getByLabelText("시음 메모")).toHaveValue("기본 초안");
     click("초안 초기화");
     click("계속 작성");
     expect(screen.getByLabelText("시음 메모")).toHaveValue("기본 초안");
     click("초안 초기화");
     click("초안 지우기");
-    expect(screen.getByLabelText("시음 메모")).toHaveValue("");
+    expect(screen.getByRole("searchbox", { name: "술 찾기" })).toBeInTheDocument();
     expect(localStorage.length).toBe(0);
   });
   it("시음 응답 유실 후 바뀐 입력은 자동 제출하지 않고 원본 요청을 재사용한다", async () => {
     vi.mocked(api.createTasting).mockRejectedValueOnce(new Error("timeout"));
     const first = pour();
-    await screen.findByText(/표본 #1/);
+    await bottleReady();
     enter("시음 메모", "기존");
-    click("시음 저장");
+    click("기록 저장");
     await screen.findByText(/이전 요청의 저장 결과/);
     enter("시음 메모", "새 입력");
     first.unmount();
     const closed = vi.fn();
-    pour("u1", "b1", closed);
-    expect(screen.getByRole("button", { name: "시음 저장" })).toBeDisabled();
+    pour("u1", { bottleId: "b1" }, closed);
+    expect(screen.getByRole("button", { name: "기록 저장" })).toBeDisabled();
     click("이전 요청 다시 확인");
     await screen.findByText(/먼저 보낸 기록은 저장/);
     expect(closed).not.toHaveBeenCalled();
@@ -358,19 +377,35 @@ describe("시음 대상과 작성 중 입력", () => {
     expect(one).toEqual(two);
     expect(one?.[0].note).toBe("기존");
     click("현재 입력을 새 기록으로 준비");
-    click("시음 저장");
+    await bottleReady();
+    click("기록 저장");
     await waitFor(() => expect(api.createTasting).toHaveBeenCalledTimes(3));
     expect(vi.mocked(api.createTasting).mock.calls[2]?.[1]).not.toBe(one?.[1]);
     expect(vi.mocked(api.createTasting).mock.calls[2]?.[0].note).toBe("새 입력");
+  });
+  it("닫아도 답을 못 받은 요청은 남겨 다음에 이어서 확인한다", async () => {
+    vi.mocked(api.createTasting).mockRejectedValueOnce(new Error("timeout"));
+    const first = pour();
+    await bottleReady();
+    click("기록 저장");
+    await screen.findByText(/이전 요청의 저장 결과/);
+    click("취소");
+    first.unmount();
+    pour();
+    click("이전 요청 다시 확인");
+    await screen.findByText("시음 기록을 저장했습니다");
+    const [one, two] = vi.mocked(api.createTasting).mock.calls;
+    expect(one).toEqual(two);
+    expect(localStorage.length).toBe(0);
   });
   it("시음 저장 중 작성한 메모를 지우거나 닫지 않는다", async () => {
     const waiting = pending<TastingItem>();
     vi.mocked(api.createTasting).mockReturnValueOnce(waiting.promise);
     const close = vi.fn();
-    pour("u1", "b1", close);
-    await screen.findByText(/표본 #1/);
+    pour("u1", { bottleId: "b1" }, close);
+    await bottleReady();
     enter("시음 메모", "첫 요청");
-    click("시음 저장");
+    click("기록 저장");
     await waitFor(() => expect(api.createTasting).toHaveBeenCalled());
     enter("시음 메모", "뒤늦은 추가");
     await act(async () => waiting.resolve(tasting));
@@ -382,8 +417,8 @@ describe("시음 대상과 작성 중 입력", () => {
     const waiting = pending<TastingItem>();
     vi.mocked(api.createTasting).mockReturnValueOnce(waiting.promise);
     pour();
-    await screen.findByText(/표본 #1/);
-    click("시음 저장");
+    await bottleReady();
+    click("기록 저장");
     await waitFor(() => expect(api.createTasting).toHaveBeenCalled());
     const key = localStorage.key(0) ?? "";
     const other = JSON.parse(localStorage.getItem(key) ?? "");
@@ -397,10 +432,10 @@ describe("시음 대상과 작성 중 입력", () => {
   });
   it("오프라인 저장 후 취소하고 연결을 복구해도 지연 요청을 보내지 않는다", async () => {
     const view = pour();
-    await screen.findByText(/표본 #1/);
+    await bottleReady();
     enter("시음 메모", "연결 뒤 직접 저장");
     onlineManager.setOnline(false);
-    click("시음 저장");
+    click("기록 저장");
     expect(await screen.findByText(OFFLINE_MESSAGE)).toBeInTheDocument();
     click("취소");
     expect(view.qc.getMutationCache().getAll()).toHaveLength(0);
@@ -410,54 +445,65 @@ describe("시음 대상과 작성 중 입력", () => {
     pour();
     expect(screen.getByLabelText("시음 메모")).toHaveValue("연결 뒤 직접 저장");
   });
-  it("100번째 이후의 지정 병을 조회하고 검색 결과와 페이지를 바꿔도 선택을 유지한다", async () => {
+  it("오프라인에서 저장을 눌렀다면 양만 고른 입력도 말한 대로 보관한다", async () => {
+    const view = pour();
+    await bottleReady();
+    click(/^두 잔/);
+    onlineManager.setOnline(false);
+    click("기록 저장");
+    expect(await screen.findByText(OFFLINE_MESSAGE)).toBeInTheDocument();
+    click("취소");
+    view.unmount();
+    await act(async () => onlineManager.setOnline(true));
+    pour();
+    await bottleReady();
+    expect(screen.getByLabelText("마신 양 (ml)")).toHaveValue(60);
+  });
+  it("같은 술의 병이 100개를 넘어도 지정한 병을 따로 읽어 그 병으로 저장한다", async () => {
     const first = Array.from({ length: 100 }, (_, i) => ({
       ...bottle,
       id: `id-${i}`,
       label_no: i + 1,
     }));
-    const target = { ...bottle, id: "late", product_name: "대상", remaining_ml: null };
-    vi.mocked(api.listDrinkableBottles).mockImplementation(async (params) => {
-      if (params?.bottle_id === "late") return [target];
-      if (params?.after_id === "id-99")
-        return [{ ...bottle, id: "other", product_name: "다음 병" }];
-      if (params?.q) return [{ ...bottle, id: "search", product_name: "검색됨" }];
-      return first;
-    });
-    pour("u1", "late");
-    expect(await screen.findByText(/대상 #1 \(잔량 미기록\)/)).toBeInTheDocument();
-    expect(screen.getByLabelText("병 선택")).toHaveValue("late");
-    click("병 더 보기");
-    expect(await screen.findByText(/다음 병/)).toBeInTheDocument();
-    expect(api.listDrinkableBottles).toHaveBeenCalledWith(
-      expect.objectContaining({ after_id: "id-99" }),
+    const target = { ...bottle, id: "late", label_no: 101, remaining_ml: null };
+    vi.mocked(api.listDrinkableBottles).mockImplementation(async (params) =>
+      params?.bottle_id === "late" ? [target] : first,
     );
-    enter("병 검색", "검색");
-    await screen.findByText(/검색됨/);
-    expect(screen.getByLabelText("병 선택")).toHaveValue("late");
-    click("시음 저장");
+    pour("u1", { bottleId: "late" });
+    expect(await screen.findByRole("option", { name: /#101 · 잔량 미기록/ })).toBeInTheDocument();
+    await screen.findByRole("option", { name: /#100/ });
+    expect(screen.getByLabelText("어느 병")).toHaveValue("late");
+    click("기록 저장");
     await waitFor(() =>
       expect(api.createTasting).toHaveBeenCalledWith(
-        expect.objectContaining({ bottle_id: "late" }),
+        expect.objectContaining({ bottle_id: "late", product_id: null }),
         expect.any(String),
       ),
     );
   });
-  it("제품이 검색 첫 페이지 밖에 있어도 지정한 제품으로 비보유 시음을 저장한다", async () => {
-    vi.mocked(api.listProducts).mockImplementation(async (params) =>
-      params?.cursor ? { items: [product] } : { items: [], next_cursor: "another" },
-    );
-    show(<QuickTastingDrawer open initialProductId="p1" onOpenChange={vi.fn()} />);
-    expect(await screen.findByText(/표본 · 선택됨/)).toBeInTheDocument();
+  it("병 없이 연 술은 장소부터 묻고 병 없는 기록으로 저장한다", async () => {
+    vi.spyOn(api, "listTastings").mockResolvedValue({
+      items: [
+        { ...tasting, place: "단골 바" },
+        { ...tasting, id: "t0", place: "집" },
+      ],
+      next_cursor: null,
+    });
+    vi.mocked(api.listDrinkableBottles).mockResolvedValue([]);
+    pour("u1", { productId: "p1" });
+    expect(await screen.findByText("표본")).toBeInTheDocument();
     expect(api.getProduct).toHaveBeenCalledWith("p1");
-    click("제품 더 보기");
-    await screen.findByText("표본");
-    click("시음 저장");
+    expect(screen.queryByLabelText("어느 병")).toBeNull();
+    click("단골 바");
+    click("기록 저장");
     await waitFor(() =>
       expect(api.createTasting).toHaveBeenCalledWith(
-        expect.objectContaining({ bottle_id: null, product_id: "p1" }),
+        expect.objectContaining({ bottle_id: null, product_id: "p1", place: "단골 바" }),
         expect.any(String),
       ),
+    );
+    expect(vi.mocked(api.createTasting).mock.calls[0]?.[0]).not.toHaveProperty(
+      "bottle_remaining_ml",
     );
   });
   it("메모 하나만 수정하면 충돌 기준 시각과 메모만 보내고 409 때 편집 내용을 보존한다", async () => {
@@ -482,12 +528,51 @@ describe("시음 대상과 작성 중 입력", () => {
     click("내 수정 취소하고 최신 목록 보기");
     expect(close).toHaveBeenCalledOnce();
   });
+  it("예전 창에서 고치던 초안은 바꾼 칸만 그대로 보내고, 그때 없던 감각 점수는 건드리지 않는다", async () => {
+    const scored = { ...tasting, sensory_profile: { finish: 2, body: 4 } } as TastingItem;
+    // v2.0.3 의 칸 그대로. 태그는 쉼표로 이은 글이었고 감각 점수 칸은 없었다.
+    const values = {
+      tastedOn: "2026-12-01",
+      pouredMl: "30",
+      rating: 6,
+      place: "",
+      companions: "",
+      nose: "",
+      palate: "",
+      finish: "",
+      note: "기존",
+      flavorTagsText: "과일",
+    };
+    const fields = { ...values, note: "고치던 말", flavorTagsText: "과일, #꿀" };
+    localStorage.setItem(
+      "sooljang.draft.entry.u1.edit-tasting.t1",
+      JSON.stringify({
+        revision: "r1",
+        fields,
+        pending: { key: "k1", fields },
+        progress: { values, updatedAt: stamp },
+        savedEarlier: false,
+      }),
+    );
+    vi.spyOn(api, "updateTasting").mockResolvedValue(scored);
+    show(<EditTastingModal tasting={scored} onClose={vi.fn()} />);
+    expect(screen.getByLabelText("시음 메모")).toHaveValue("고치던 말");
+    expect(screen.getByRole("button", { name: "#꿀" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /현재 입력으로 다시 수정/ })).toBeNull();
+    click("이전 요청 다시 확인");
+    await screen.findByText("시음 기록을 수정했습니다");
+    expect(api.updateTasting).toHaveBeenCalledExactlyOnceWith("t1", {
+      note: "고치던 말",
+      flavor_tags: ["과일", "꿀"],
+      if_unmodified_since: stamp,
+    });
+  });
   it("시음 사진 실패 시 시음은 정상 저장으로 마친다", async () => {
     vi.mocked(api.uploadAttachment).mockRejectedValueOnce(new Error("failed"));
     pour();
-    await screen.findByText(/표본 #1/);
+    await bottleReady();
     file();
-    click("시음 저장");
+    click("기록 저장");
     await screen.findByText(/시음은 저장되었으나/);
     expect(localStorage.length).toBe(0);
     expect(vi.mocked(api.uploadAttachment).mock.calls[0]?.[0].get("tasting_session_id")).toBe("t1");
@@ -800,6 +885,62 @@ describe("초안 저장 상태 안내", () => {
   });
 });
 
+describe("등록하며 대표 이미지도 찾기", () => {
+  const box = () => screen.getByRole("checkbox", { name: /대표 이미지도 찾기/ });
+
+  beforeEach(() => {
+    vi.spyOn(api, "findCover").mockResolvedValue({
+      status: "applied",
+      cover: null,
+      candidates: [],
+      judged_by: null,
+      notice: null,
+    });
+  });
+
+  it("처음에는 꺼져 있고, 켜면 새 술의 이미지를 찾으며 다음 등록에도 켜져 있다", async () => {
+    const first = intake();
+    expect(box()).not.toBeChecked();
+    enter("제품명 *", "찾지 않는 술");
+    click("술장에 등록");
+    await screen.findByText("술장에 등록했습니다");
+    expect(api.findCover).not.toHaveBeenCalled();
+    first.unmount();
+
+    const second = intake();
+    fireEvent.click(box());
+    enter("제품명 *", "찾는 술");
+    click("술장에 등록");
+    await waitFor(() => expect(api.findCover).toHaveBeenCalledExactlyOnceWith("p1"));
+    second.unmount();
+    intake();
+    expect(box()).toBeChecked();
+  });
+
+  it("이미 있는 술에 구매만 더할 때는 묻지도 찾지도 않는다", async () => {
+    localStorage.setItem("sooljang.intake.findCover", "on");
+    const prefill = { name: "표본", existingProductId: "p1", existingSkuId: "s1" };
+    show(<QuickIntakeDrawer open onOpenChange={vi.fn()} prefill={prefill} />);
+    expect(screen.queryByRole("checkbox", { name: /대표 이미지도 찾기/ })).toBeNull();
+    click("술장에 등록");
+    await screen.findByText("술장에 등록했습니다");
+    expect(api.findCover).not.toHaveBeenCalled();
+  });
+
+  it("사진 업로드를 복구한 뒤에도 켜 둔 대로 찾는다", async () => {
+    localStorage.setItem("sooljang.intake.findCover", "on");
+    vi.mocked(api.uploadAttachment).mockRejectedValueOnce(new Error("lost"));
+    intake();
+    enter("제품명 *", "사진이 늦은 술");
+    file(0);
+    click("술장에 등록");
+    await screen.findByText(/라벨 사진 업로드에 실패했습니다/);
+    expect(api.findCover).not.toHaveBeenCalled();
+    click("라벨 사진만 다시 보내기");
+    await waitFor(() => expect(api.findCover).toHaveBeenCalledExactlyOnceWith("p1"));
+  });
+});
+
 describe("사진 업로드 복구", () => {
   it("제품·구매 생성 뒤 영수증만 실패하면 재조회와 명시적 재시도는 영수증만 처리한다", async () => {
     vi.mocked(api.uploadAttachment)
@@ -839,7 +980,7 @@ describe("사진 업로드 복구", () => {
       "receipt",
     ]);
     expect(calls[0]?.get("product_id")).toBe("p1");
-    expect(calls[0]?.get("set_as_cover")).toBe("true");
+    expect(calls[0]?.has("set_as_cover")).toBe(false);
     expect(calls[3]?.get("purchase_id")).toBe("pu1");
     expect(calls[3]?.get("file")).toBe(calls[1]?.get("file"));
   });
@@ -852,10 +993,10 @@ describe("사진 업로드 복구", () => {
         { id: "other", kind: "tasting", tasting_session_id: "t2" },
       ] as never);
     const close = vi.fn();
-    pour("u1", "b1", close);
-    await screen.findByText(/표본 #1/);
+    pour("u1", { bottleId: "b1" }, close);
+    await bottleReady();
     file();
-    click("시음 저장");
+    click("기록 저장");
     await screen.findByText(/시음은 저장되었으나/);
     click("저장된 시음 사진 확인");
     await screen.findByText("저장된 사진을 확인하지 못했습니다.");

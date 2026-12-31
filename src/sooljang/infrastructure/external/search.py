@@ -103,7 +103,7 @@ def canonical_document_url(value: Any) -> str | None:
         return None
 
 
-def _reflects_credentials(value: str, secrets: tuple[str, ...]) -> bool:
+def reflects_credentials(value: str, secrets: tuple[str, ...]) -> bool:
     while True:
         if any(secret and secret in value for secret in secrets):
             return True
@@ -253,14 +253,14 @@ def parse_search_response(
             not url
             or url in seen_urls
             or not title
-            or _reflects_credentials(url + title + excerpt, secrets)
+            or reflects_credentials(url + title + excerpt, secrets)
         ):
             continue
         seen_urls.add(url)
         published = normalized_publication_date(
             row.get("publishedDate") or row.get("postdate") or row.get("page_age")
         )
-        if published and _reflects_credentials(published, secrets):
+        if published and reflects_credentials(published, secrets):
             published = None
         results.append(
             SearchDocument(

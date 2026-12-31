@@ -183,19 +183,21 @@ def test_non_owned_tasting_integrates_effective_rating_and_insights(
     assert rankings["by_personal_rating"][0]["product_id"] == pid
     assert rankings["by_personal_rating"][0]["value"] == "9.0"
 
-    # 향미 프로필 & 감각 평균
-    flavors = api_client.get(f"{prefix}/stats/flavors").json()
-    assert flavors["total_tastings"] == 2
-    assert flavors["top_flavors"][0]["tag"] == "꿀"
-    assert flavors["top_flavors"][0]["count"] == 2
-    body_axis = next(a for a in flavors["sensory_averages"] if a["axis"] == "body")
-    assert body_axis["average"] == "4.0"
+    # 병 없이 마신 술도 내 취향의 점수에 들어간다
+    story = api_client.get(f"{prefix}/stats/story").json()
+    assert (story["rated_count"], story["liked_count"], story["mean"]) == (1, 1, "9.0")
 
     # 월별 음주 캘린더 & 기간 인사이트 & 향미 taxonomy
     calendar = api_client.get(f"{prefix}/tastings/calendar", params={"month": "2026-05"})
     assert calendar.status_code == 200 and len(calendar.json()) == 2
     taxonomy = api_client.get(f"{prefix}/tastings/taxonomy").json()
     assert "whisky" in taxonomy["flavors"]
+    assert taxonomy["sensory_axes"][0] == {
+        "key": "body",
+        "label": "바디감",
+        "low": "가벼움",
+        "high": "묵직함",
+    }
     insights = api_client.get(
         f"{prefix}/stats/insights", params={"date_from": "2026-05-01", "date_to": "2026-05-31"}
     ).json()
@@ -203,7 +205,9 @@ def test_non_owned_tasting_integrates_effective_rating_and_insights(
     assert insights["avg_tasting_rating"] == "9.0"
 
 
-def test_quality_summary_and_cover_photo_selection(api_client: TestClient, prefix: str) -> None:
+def test_quality_summary_lists_missing_price_and_category(
+    api_client: TestClient, prefix: str
+) -> None:
     p = api_client.post(
         f"{prefix}/products", json={"name": "품질점검 위스키", "skus": [{"volume_ml": 700}]}
     ).json()
@@ -214,26 +218,3 @@ def test_quality_summary_and_cover_photo_selection(api_client: TestClient, prefi
     body = quality.json()
     assert len(body["missing_price"]) == 1
     assert len(body["missing_category"]) == 1
-
-    # 이미지 2장 업로드 후 대표 사진 교체
-    img1 = api_client.post(
-        f"{prefix}/attachments",
-        files={"file": ("a.jpg", _sample_jpeg_bytes(), "image/jpeg")},
-        data={"kind": "label", "product_id": p["id"]},
-    ).json()
-    # 두 번째 이미지는 다른 픽셀 색으로 해시 분리
-    buf2 = io.BytesIO()
-    Image.new("RGB", (300, 300), color=(20, 80, 140)).save(buf2, format="JPEG")
-    img2 = api_client.post(
-        f"{prefix}/attachments",
-        files={"file": ("b.jpg", buf2.getvalue(), "image/jpeg")},
-        data={"kind": "bottle", "product_id": p["id"]},
-    ).json()
-    assert (
-        api_client.get(f"{prefix}/products/{p['id']}").json()["cover_attachment_id"] == img1["id"]
-    )
-
-    changed = api_client.patch(
-        f"{prefix}/products/{p['id']}/cover", json={"attachment_id": img2["id"]}
-    )
-    assert changed.status_code == 200 and changed.json()["cover_attachment_id"] == img2["id"]

@@ -264,14 +264,18 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
     _alembic("upgrade", "head", db_url=db_url, secret_key=master_key)
 
     with psycopg.connect(psycopg_url) as conn:
-        # 1. Rating conversion (4.5/6 -> 8, 6.0 -> 10, 0.0 -> 0) & cover backfill
+        # 1. Rating conversion (4.5/6 -> 8, 6.0 -> 10, 0.0 -> 0)
         row = conn.execute(
             "SELECT personal_rating, cover_attachment_id FROM product WHERE id = %s",
             (prod_id,),
         ).fetchone()
         assert row is not None
         assert row[0] == 8
-        assert row[1] == att_id
+        # 0022 가 대표로 채운 내 사진은 0026 에서 갤러리로 옮기고 표시를 남긴다.
+        assert row[1] is None
+        assert conn.execute(
+            "SELECT id FROM attachment WHERE source ->> 'former_cover' = 'true'"
+        ).fetchall() == [(att_id,)]
 
         t_rows = dict(
             conn.execute(
