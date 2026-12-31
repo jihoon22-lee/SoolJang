@@ -209,6 +209,8 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
     const onQuickAction = vi.fn();
     wrap(<CommandPalette open onOpenChange={onOpenChange} onQuickAction={onQuickAction} />);
 
+    // 단축키로 연 뒤 바로 적을 수 있어야 한다.
+    expect(screen.getByPlaceholderText(/초성/)).toHaveFocus();
     expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText(/초성/), { target: { value: "글렌" } });
     fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "Enter" });

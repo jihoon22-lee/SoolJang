@@ -5,14 +5,20 @@ import { cn } from "@/lib/cn";
 import { Button } from "./primitives";
 
 /**
- * 닫은 뒤 키보드 초점을 연 자리로 돌려준다. 트리거 없이 여는 Radix Dialog는 스스로 되돌리지 않는다.
- * 연 버튼이 사라졌으면 본문으로 보내 처음부터 다시 훑지 않게 한다.
+ * 열면 `data-autofocus`가 붙은 칸으로, 닫으면 연 자리로 키보드 초점을 옮긴다.
+ * 트리거 없이 여는 Radix Dialog는 스스로 되돌리지 않는다. 연 버튼이 사라졌으면 본문으로 보낸다.
  */
 export function useReturnFocus() {
   const opener = useRef<Element | null>(null);
   return {
-    onOpenAutoFocus: () => {
+    onOpenAutoFocus: (event: Event) => {
       opener.current = document.activeElement;
+      const first = (event.target as Element | null)?.querySelector<HTMLElement>(
+        "[data-autofocus]",
+      );
+      if (!first) return;
+      event.preventDefault();
+      first.focus();
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault();
