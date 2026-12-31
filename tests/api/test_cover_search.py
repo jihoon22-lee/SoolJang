@@ -140,7 +140,7 @@ def _set_key(client: TestClient, prefix: str, provider: str, **setting: Any) -> 
 @pytest.fixture
 def keys(api_client: TestClient, prefix: str) -> None:
     _set_key(api_client, prefix, "exa", api_key=EXA_KEY)
-    _set_key(api_client, prefix, "openai", api_key="synthetic-openai-token")
+    _set_key(api_client, prefix, "openai", api_key="synthetic-openai-token")  # scan-secrets-allow
 
 
 def _create(client: TestClient, prefix: str, **fields: Any) -> str:
