@@ -8980,6 +8980,7 @@ export interface operations {
                 q?: string | null;
                 after_id?: string | null;
                 bottle_id?: string | null;
+                product_id?: string | null;
             };
             header?: never;
             path?: never;

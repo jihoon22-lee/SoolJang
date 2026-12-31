@@ -53,3 +53,31 @@ def test_pages_search_and_preselection_include_bottles_beyond_first_hundred(
     assert (
         api_client.get(url, params={"status": "unopened", "after_id": last[-1]}).status_code == 422
     )
+
+
+def test_one_product_lists_its_open_bottles_before_the_oldest_unopened_one(
+    api_client: TestClient, prefix: str
+) -> None:
+    def product(name: str) -> dict[str, str]:
+        row = api_client.post(
+            f"{prefix}/products", json={"name": name, "skus": [{"volume_ml": 500}]}
+        ).json()
+        return {"id": row["id"], "sku": row["skus"][0]["id"]}
+
+    def buy(sku_id: str, day: str) -> list[str]:
+        purchase = api_client.post(
+            f"{prefix}/purchases", json={"sku_id": sku_id, "quantity": 2, "purchased_on": day}
+        ).json()
+        rows = api_client.get(f"{prefix}/purchases/{purchase['id']}/bottles").json()
+        return [row["id"] for row in rows]
+
+    beer, other = product("합성 맥주"), product("다른 술")
+    newer, older = buy(beer["sku"], "2026-12-10"), buy(beer["sku"], "2026-11-10")
+    buy(other["sku"], "2026-10-01")
+    assert api_client.post(f"{prefix}/bottles/{newer[1]}:open", json={}).status_code == 200
+
+    url = f"{prefix}/bottles/drinkable"
+    rows = api_client.get(url, params={"product_id": beer["id"]}).json()
+    assert [row["id"] for row in rows] == [newer[1], *older, newer[0]]
+    assert {row["product_id"] for row in rows} == {beer["id"]}
+    assert api_client.get(url, params={"product_id": str(uuid.uuid4())}).json() == []

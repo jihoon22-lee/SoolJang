@@ -196,6 +196,12 @@ def test_non_owned_tasting_integrates_effective_rating_and_insights(
     assert calendar.status_code == 200 and len(calendar.json()) == 2
     taxonomy = api_client.get(f"{prefix}/tastings/taxonomy").json()
     assert "whisky" in taxonomy["flavors"]
+    assert taxonomy["sensory_axes"][0] == {
+        "key": "body",
+        "label": "바디감",
+        "low": "가벼움",
+        "high": "묵직함",
+    }
     insights = api_client.get(
         f"{prefix}/stats/insights", params={"date_from": "2026-05-01", "date_to": "2026-05-31"}
     ).json()

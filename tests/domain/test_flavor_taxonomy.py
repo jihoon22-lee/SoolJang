@@ -3,6 +3,7 @@
 from sooljang.domain.flavor_taxonomy import (
     FLAVOR_TAXONOMY,
     SENSORY_AXES,
+    SENSORY_SCALES,
     opened_shelf_life_advice,
     resolve_flavor_group,
 )
@@ -18,6 +19,11 @@ def test_resolve_flavor_group_maps_major_categories() -> None:
     assert len(SENSORY_AXES) == 5
     for key in ("whisky", "wine", "sake", "beer", "traditional", "spirits"):
         assert len(FLAVOR_TAXONOMY[key]) >= 8
+
+
+def test_every_sensory_axis_says_what_its_two_ends_mean() -> None:
+    assert SENSORY_SCALES.keys() == {key for key, _ in SENSORY_AXES}
+    assert all(low and high and low != high for low, high in SENSORY_SCALES.values())
 
 
 def test_opened_shelf_life_advice_varies_by_category() -> None:
