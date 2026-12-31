@@ -329,7 +329,7 @@ export function WishlistSection() {
               {wishQuery.data.map((item) => (
                 <Card key={item.id} className="space-y-3 p-4">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <h3 className="font-display text-base font-bold">{item.name}</h3>
                       <p className="text-xs text-[var(--ink-muted)]">{wishSpec(item)}</p>
                       {item.target_price != null && (

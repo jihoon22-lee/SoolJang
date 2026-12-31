@@ -37,7 +37,7 @@ export function ProductList({
 
 const CELL = "px-2 py-2 md:px-3";
 const NUMBER = `${CELL} tabular-nums whitespace-nowrap text-right text-xs`;
-const WIDE = "max-md:hidden";
+const WIDE = "max-lg:hidden";
 
 function ProductTable({
   products,
@@ -97,17 +97,18 @@ function ProductTable({
                   />
                 </Link>
               </td>
-              <td className={CELL}>
+              {/* 긴 낱말이 이 칸을 넓혀 오른쪽 평점을 밀어내지 않게 한다. */}
+              <td className={`${CELL} wrap-anywhere`}>
                 <Link
                   to={`/cellar/${p.id}`}
-                  className="line-clamp-2 font-medium break-keep hover:text-[var(--accent)]"
+                  className="line-clamp-2 font-medium hover:text-[var(--accent)]"
                 >
                   {p.name}
                 </Link>
                 {p.vintage && (
                   <span className={`text-xs text-[var(--ink-muted)] ${WIDE}`}>{p.vintage}</span>
                 )}
-                <p className="mt-0.5 line-clamp-1 text-xs text-[var(--ink-muted)] md:hidden">
+                <p className="tabular-nums mt-0.5 text-xs text-[var(--ink-muted)] lg:hidden">
                   {[
                     p.vintage,
                     p.category_path?.at(-1),
@@ -180,11 +181,11 @@ function ProductGridCard({
       <div className="flex-1 space-y-1">
         <Link
           to={`/cellar/${product.id}`}
-          className="font-display line-clamp-1 text-base font-bold hover:text-[var(--accent)]"
+          className="font-display line-clamp-2 text-base font-bold wrap-anywhere hover:text-[var(--accent)]"
         >
           {product.name}
         </Link>
-        <p className="line-clamp-1 text-xs text-[var(--ink-muted)]">
+        <p className="text-xs text-[var(--ink-muted)]">
           {formatCategoryPath(product.category_path)}
           {product.abv ? ` · ${formatAbv(product.abv)}` : ""}
           {product.vintage ? ` · ${product.vintage}` : ""}
@@ -210,7 +211,11 @@ function ProductGridCard({
         <Badge tone={(product.metrics?.in_stock_count ?? 0) > 0 ? "success" : "default"}>
           {(product.metrics?.in_stock_count ?? 0) > 0
             ? `보유 ${product.metrics?.in_stock_count ?? 0}병`
-            : "소진"}
+            : product.metrics?.consumed_count
+              ? "소진"
+              : product.metrics?.purchased_count
+                ? "보유 없음"
+                : "산 적 없음"}
         </Badge>
       </div>
     </Card>

@@ -294,7 +294,7 @@ export function StoreScanDrawer({
             {lookup.source === "local" && localProduct ? (
               <>
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <Badge tone="success">내 술장 보유/기록 있음</Badge>
                     <p className="text-xs text-[var(--ink-muted)]">
                       {formatVolume(match?.volume_ml)} 규격 기준

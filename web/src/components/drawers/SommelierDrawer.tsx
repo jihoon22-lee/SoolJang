@@ -131,7 +131,7 @@ export function SommelierDrawer({
                   className="rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)]/60 p-3.5"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <span className="text-[11px] font-bold text-[var(--accent)]">
                         추천 #{idx + 1}
                       </span>

@@ -103,7 +103,7 @@ async function primeSnapshot(qc: QueryClient) {
     }),
     qc.fetchQuery({
       queryKey: ["bottles", "drink-soon"],
-      queryFn: () => api.listDrinkSoonBottles(6),
+      queryFn: () => api.listDrinkSoonBottles(50),
       staleTime: 0,
     }),
     qc.fetchQuery({

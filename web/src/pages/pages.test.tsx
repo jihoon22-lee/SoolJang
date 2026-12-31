@@ -6,6 +6,7 @@ import { ApiError, api } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
 import { ToastProvider } from "@/components/ui/Toast";
+import { todayLocal } from "@/format";
 import { ThemeProvider } from "@/lib/theme";
 import { CellarPage } from "./CellarPage";
 import { HomePage } from "./HomePage";
@@ -296,7 +297,14 @@ describe("v2 Pages", () => {
   it("ProductDetailPage handles overview, bottles, photos, tastings, purchases, edit, AI, and delete", async () => {
     vi.mocked(api.getProduct).mockResolvedValue(SAMPLE_PRODUCT);
     vi.mocked(api.listBottles).mockResolvedValue([
-      { id: "b1", purchase_id: "pu1", label_no: 1, status: "unopened", storage_location_id: null },
+      {
+        id: "b1",
+        purchase_id: "pu1",
+        label_no: 1,
+        status: "unopened",
+        storage_location_id: null,
+        updated_at: "2026-10-01T00:00:00Z",
+      },
       {
         id: "b2",
         purchase_id: "pu1",
@@ -304,6 +312,7 @@ describe("v2 Pages", () => {
         status: "finished",
         finished_on: "2026-11-10",
         storage_location_id: "loc1",
+        updated_at: "2026-11-10T00:00:00Z",
       },
     ] as never);
     vi.mocked(api.listTastings).mockResolvedValue({
@@ -383,22 +392,32 @@ describe("v2 Pages", () => {
 
     expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "개봉하기" }));
-    await waitFor(() => expect(api.openBottle).toHaveBeenCalled());
+    const seen = { if_unmodified_since: "2026-10-01T00:00:00Z" };
+    await waitFor(() =>
+      expect(api.openBottle).toHaveBeenCalledWith("b1", { opened_on: todayLocal(), ...seen }),
+    );
     // 다 마신 병은 바로 옮기지 않고 평점을 남길 수 있는 창부터 연다.
     fireEvent.click(screen.getByRole("button", { name: "다 마심" }));
     expect(onPourBottle).toHaveBeenLastCalledWith("b1", { productId: "p1", finishing: true });
     expect(api.finishBottle).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "시음 남기기" }));
+    fireEvent.click(screen.getByText("다 마신 병 1병"));
+    fireEvent.click(await screen.findByRole("button", { name: "시음 남기기" }));
     expect(onPourBottle).toHaveBeenLastCalledWith("b2", {
       productId: "p1",
       tastedOn: "2026-11-10",
     });
     fireEvent.click(screen.getByRole("button", { name: "증여" }));
-    await waitFor(() => expect(api.giftBottle).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(api.giftBottle).toHaveBeenCalledWith("b1", { on: todayLocal(), ...seen }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "개봉으로 되돌리기" }));
-    await waitFor(() => expect(api.reopenBottle).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(api.reopenBottle).toHaveBeenCalledWith("b2", "2026-11-10T00:00:00Z"),
+    );
     fireEvent.change(screen.getByLabelText("병 1 보관 위치"), { target: { value: "loc1" } });
-    await waitFor(() => expect(api.moveBottleLocation).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(api.moveBottleLocation).toHaveBeenCalledWith("b1", "loc1", seen.if_unmodified_since),
+    );
 
     // Gallery actions
     fireEvent.click(screen.getByRole("button", { name: /내 사진 크게 보기/ }));
@@ -808,6 +827,33 @@ describe("v2 Pages", () => {
     await waitFor(() => expect(api.commitLegacyCsv).toHaveBeenCalledWith(csv, "a".repeat(64)));
   });
 
+  it("다 마신 술만 소진이라고 적고, 선물했거나 산 적이 없는 술과 구분한다", async () => {
+    const counts = [
+      { purchased_count: 3, in_stock_count: 2, consumed_count: 1 },
+      { purchased_count: 3, in_stock_count: 0, consumed_count: 1 },
+      { purchased_count: 1, in_stock_count: 0, consumed_count: 0 },
+      { purchased_count: 0, in_stock_count: 0, consumed_count: 0 },
+    ];
+    vi.mocked(api.listProducts).mockResolvedValueOnce({
+      items: counts.map((metrics, n) => ({
+        ...(SAMPLE_PRODUCT as Record<string, unknown>),
+        id: `p${n}`,
+        name: `표본 ${n}`,
+        metrics: { ...metrics, avg_paid_price: null },
+      })),
+      next_cursor: null,
+    } as never);
+    wrap(<CellarPage quickActions={QUICK_MOCK} />);
+    await screen.findByText("표본 0");
+    const badges = screen.getAllByText(/^(보유 \d+병|소진|보유 없음|산 적 없음)$/);
+    expect(badges.map((el) => el.textContent)).toEqual([
+      "보유 2병",
+      "소진",
+      "보유 없음",
+      "산 적 없음",
+    ]);
+  });
+
   it("handles empty states, not-found states, calendar day filter, and error branches across pages", async () => {
     // 1. CellarPage empty state + sold-out item + toggle deselect
     vi.mocked(api.listProducts).mockResolvedValueOnce({ items: [], next_cursor: null });
@@ -825,7 +871,13 @@ describe("v2 Pages", () => {
           vintage: null,
           effective_rating: null,
           tags: [],
-          metrics: { in_stock_count: 0, avg_paid_price: null, price_per_100ml: null },
+          metrics: {
+            purchased_count: 3,
+            in_stock_count: 0,
+            consumed_count: 3,
+            avg_paid_price: null,
+            price_per_100ml: null,
+          },
         },
       ],
       next_cursor: null,

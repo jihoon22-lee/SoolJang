@@ -197,6 +197,65 @@ describe("카드와 목록 전환", () => {
     expect(within(recent).getByText("8 / 10")).toBeInTheDocument();
   });
 
+  it("홈의 먼저 마실 병은 세 병부터 모두 펼쳐 볼 수 있고, 잔량을 모르면 모른다고 적는다", async () => {
+    vi.mocked(api.listDrinkSoonBottles).mockResolvedValue(
+      [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+        ...bottle,
+        id: `soon${n}`,
+        product_name: `먼저 ${n}`,
+        remaining_ml: n === 1 ? null : 300,
+      })),
+    );
+    const { onPourBottle } = mount("/");
+    const soon = within(await screen.findByRole("list", { name: "지금 먼저 마시면 좋은 병" }));
+    expect(soon.getAllByRole("listitem")).toHaveLength(3);
+    expect(soon.getAllByText(/^잔량/).map((el) => el.textContent)).toEqual([
+      "잔량 미기록",
+      "잔량 300ml / 750ml",
+      "잔량 300ml / 750ml",
+    ]);
+    // 받아 온 만큼만 더 보인다고 적으므로 서버가 한 번에 주는 최대치로 묻는다.
+    expect(api.listDrinkSoonBottles).toHaveBeenCalledWith(50);
+    fireEvent.click(screen.getByRole("button", { name: "5병 더 보기" }));
+    expect(soon.getAllByRole("listitem")).toHaveLength(8);
+    fireEvent.click(soon.getAllByRole("button", { name: "한 잔" }).at(-1) as HTMLElement);
+    expect(onPourBottle).toHaveBeenCalledWith("soon8", { productId: "p1" });
+  });
+
+  it("홈의 큰 수는 천 단위로 끊어 적는다", async () => {
+    vi.mocked(api.statsSummary).mockResolvedValue({
+      in_stock_count: 1730,
+      unopened_count: 1715,
+      opened_count: 15,
+      consumed_count: 2450,
+      purchased_count: 4200,
+      vendor_count: 7,
+      inventory_value_at_cost: "61234500",
+    } as never);
+    mount("/");
+    expect(await screen.findByText("1,730")).toBeInTheDocument();
+    expect(screen.getByText("미개봉 1,715 · 개봉 15")).toBeInTheDocument();
+    expect(screen.getByText("61,234,500원")).toBeInTheDocument();
+    expect(screen.getByText("총 구매 4,200병 · 거래처 7곳")).toBeInTheDocument();
+  });
+
+  it("시음 노트 카드는 평점과 병 없이 마신 기록을 이름 아래 한 줄에 적는다", async () => {
+    vi.mocked(api.listTastings).mockResolvedValue({
+      items: [
+        { ...tasting, companions: "가족" },
+        { ...tasting, id: "t2", rating: null, bottle_id: null, place: null },
+      ],
+      next_cursor: null,
+    });
+    mount("/tastings");
+    await screen.findAllByText("시험용 버번");
+    const lines = screen.getAllByText("2026-12-01").map((date) => date.parentElement?.textContent);
+    expect(lines).toEqual([
+      "8 / 10 · 2026-12-01 · 30ml · 집 · 가족",
+      "2026-12-01 · 30ml · 병 없이",
+    ]);
+  });
+
   it("위시리스트 목록에서도 시세 조회와 구매 전환을 할 수 있다", async () => {
     mount("/wish");
     await screen.findByText("시험용 위시");

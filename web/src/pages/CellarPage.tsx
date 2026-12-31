@@ -227,7 +227,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
       </div>
 
       {/* Search + View Toggle + Sort Bar */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" />
           <Input
@@ -249,7 +249,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
               next.set("order", o || "desc");
               setSearchParams(next, { replace: true });
             }}
-            className="min-w-0 flex-1 sm:w-44 sm:flex-none"
+            className="min-w-0 flex-1 lg:w-44 lg:flex-none"
           >
             <option value="updated_at:desc">최근 수정순</option>
             <option value="personal_rating:desc">평점 높은순</option>
@@ -281,7 +281,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
           <button
             type="button"
             onClick={() => setParam("storage_location_id", "")}
-            className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`min-h-11 rounded-full border px-3.5 text-xs font-medium transition-colors md:min-h-7 md:px-2.5 ${
               !storageLocationId
                 ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                 : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -296,7 +296,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
               onClick={() =>
                 setParam("storage_location_id", storageLocationId === loc.id ? "" : loc.id)
               }
-              className={`tabular-nums rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`tabular-nums min-h-11 rounded-full border px-3.5 text-xs font-medium transition-colors md:min-h-7 md:px-2.5 ${
                 storageLocationId === loc.id
                   ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                   : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
@@ -310,7 +310,7 @@ export function CellarPage({ quickActions }: { quickActions: ShellQuickActions }
 
       {/* Expandable Filter Panel */}
       {showFilters && (
-        <Card className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-5">
+        <Card className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-5">
           <div>
             <label htmlFor="flt-cat" className="mb-1 block text-xs text-[var(--ink-muted)]">
               주종
