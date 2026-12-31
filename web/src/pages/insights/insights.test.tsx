@@ -501,6 +501,15 @@ describe("기간별 기록", () => {
     expect(api.statsStory).toHaveBeenCalledTimes(1);
   });
 
+  it("올해의 첫날에도 시작한 날을 날짜로 적는다", async () => {
+    vi.setSystemTime(new Date(2027, 0, 1, 9, 0, 0));
+    show();
+    const period = await part("기간별 기록");
+    press("올해");
+    expect(period).toHaveTextContent("1월 1일부터 산 날과 마신 날 기준");
+    expect(period).not.toHaveTextContent("오늘부터");
+  });
+
   it("평균과 그래프가 몇 건을 근거로 했고 무엇을 뺐는지 적는다", async () => {
     vi.mocked(api.statsInsights).mockResolvedValue({
       ...QUIET,

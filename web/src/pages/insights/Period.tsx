@@ -9,7 +9,7 @@ import {
   formatPoints,
   formatRating,
   formatVolume,
-  spokenDate,
+  plainDate,
   todayLocal,
 } from "@/format";
 import { Fold, Loaded, NotYet, Section } from "./parts";
@@ -43,7 +43,7 @@ export function Period({
   return (
     <Section
       title="기간별 기록"
-      basis={range && `${spokenDate(range.date_from)}부터 산 날과 마신 날 기준`}
+      basis={range && `${plainDate(range.date_from)}부터 산 날과 마신 날 기준`}
     >
       <div className="flex flex-wrap gap-1.5">
         {Object.entries(PERIODS).map(([key, label]) => (

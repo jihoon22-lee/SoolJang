@@ -16,6 +16,7 @@ import {
   MAX_RATING,
   NO_PRICE_LABEL,
   NO_PRICE_SHORT,
+  plainDate,
   spokenDate,
   todayLocal,
 } from "@/format";
@@ -29,6 +30,9 @@ it("가까운 날은 말로, 먼 날은 해까지 읽는다", () => {
     "2025년 1월 9일",
   ]);
   expect(spokenDate("2026-12-31", "2027-01-01")).toBe("어제");
+  // "…부터"처럼 기간을 적을 때는 오늘도 날짜로 적는다.
+  expect(plainDate("2027-01-01", "2027-01-01")).toBe("1월 1일");
+  expect(plainDate("2026-12-31", "2027-01-01")).toBe("2026년 12월 31일");
 });
 
 describe("formatMoney", () => {
