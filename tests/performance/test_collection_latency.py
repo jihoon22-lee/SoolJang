@@ -1,4 +1,4 @@
-"""제품 수에 따른 API 지연을 동일한 12개 요청으로 측정하는 선택형 검사."""
+"""제품 수에 따른 API 지연을 동일한 13개 요청으로 측정하는 선택형 검사."""
 
 import json
 import math
@@ -52,6 +52,7 @@ async def test_collection_latency(
         ("similar", f"products/{pid}/similar", {"limit": 4}),
         ("summary", "stats/summary", {}),
         ("insights", "stats/insights", {}),
+        ("story", "stats/story", {}),
         ("rankings", "stats/rankings", {}),
         ("category", "stats/by-category", {}),
         (
@@ -92,6 +93,8 @@ async def test_collection_latency(
                     assert len(res.json()) == 100 and len(res.content) <= 80_000
                 if name == "summary":
                     assert res.json()["purchased_count"] == count
+                if name == "story":
+                    assert res.json()["types"] and res.json()["now"]
                 if i >= 0:
                     samples[name].append(round(elapsed, 3))
                     sql[name].append(executed)
