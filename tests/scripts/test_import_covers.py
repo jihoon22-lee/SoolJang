@@ -125,6 +125,25 @@ def test_cover_picked_in_the_app_is_never_overwritten(
     assert api_client.get(f"{prefix}/products/{product['id']}").json() == before
 
 
+def test_long_run_reports_how_far_it_has_got(
+    api_client: TestClient,
+    prefix: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("scripts.import_covers.PROGRESS_EVERY", 2)
+    raw = _prepared()
+    items = [
+        _item(_product(api_client, prefix, f"가상 위스키 {n}"), raw, "a.png") for n in range(5)
+    ]
+    bundle = _bundle(tmp_path / "bundle", items, {"a.png": raw})
+    assert _run(api_client, str(bundle)) == 0
+    printed = capsys.readouterr()
+    assert printed.err.split() == ["2/5", "4/5"]
+    assert "적용할 이미지: 5" in printed.out
+
+
 def test_unusable_bundles_stop_before_writing(
     api_client: TestClient, prefix: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -2,7 +2,8 @@
 
 묶음은 `manifest.json` 과 배경을 다듬은 이미지 파일로 이루어진다. 준비한 뒤 이름이나
 빈티지가 바뀐 제품, 지워진 제품, 사용자가 직접 고른 대표 이미지는 건너뛴다. 중간에 멈추면
-같은 명령을 다시 실행해 이어 간다. 출력에는 술 이름을 남기지 않는다.
+같은 명령을 다시 실행해 이어 간다. 몇 분이 걸리므로 처리한 수를 알린다. 출력에는 술 이름을
+남기지 않는다.
 
 사용 예:
     python scripts/import_covers.py /tmp/covers            # 미리보기
@@ -27,6 +28,9 @@ from sooljang.config import get_settings
 from sooljang.infrastructure.database.models import Product
 from sooljang.infrastructure.database.session import get_session_factory
 from sooljang.infrastructure.media import InvalidImageError, process_cover_image
+
+#: 이만큼 처리할 때마다 진행을 알린다.
+PROGRESS_EVERY = 50
 
 LABELS = {
     "ready": "적용할 이미지",
@@ -96,10 +100,12 @@ async def import_covers(bundle: Path, *, write: bool) -> dict[str, list[uuid.UUI
     if repeated := [str(key) for key, count in counts.items() if count > 1]:
         raise ValueError(f"같은 제품이 두 번 들어 있습니다: {', '.join(repeated)}")
     results: dict[str, list[uuid.UUID]] = {}
-    for item in manifest.items:
+    for done, item in enumerate(manifest.items, 1):
         async with get_session_factory()() as session:
             state = await _place(session, bundle, item, write=write)
         results.setdefault(state, []).append(item.product_id)
+        if done % PROGRESS_EVERY == 0:
+            print(f"{done}/{len(manifest.items)}", file=sys.stderr, flush=True)
     return results
 
 
