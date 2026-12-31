@@ -63,9 +63,6 @@ export default defineConfig({
           if (!id.includes("node_modules")) return undefined;
           // ReactDOM 공용 모듈이 지연 로드하는 Dialog 청크로 묶이지 않게 분리한다.
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "vendor-react";
-          if (id.includes("recharts") || id.includes("d3-") || id.includes("victory-vendor")) {
-            return "vendor-charts";
-          }
           if (id.includes("@zxing")) {
             return "vendor-barcode";
           }
