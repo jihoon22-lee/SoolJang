@@ -4118,6 +4118,11 @@ export interface components {
             sku_id?: string | null;
             /** Poured Ml */
             poured_ml?: number | null;
+            /**
+             * Bottle Remaining Ml
+             * @description 마신 뒤 병에 남은 양. 0이면 소진하고, 그 밖에는 잔량을 모르던 병에만 적는다
+             */
+            bottle_remaining_ml?: number | null;
             /** Rating */
             rating?: number | null;
             /** Nose */

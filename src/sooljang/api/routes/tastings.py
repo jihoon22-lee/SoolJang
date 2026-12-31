@@ -763,6 +763,8 @@ async def create_tasting(
     bottle: Bottle | None = None
     sku_id = payload.sku_id
     product_id = payload.product_id
+    if payload.bottle_id is None and payload.bottle_remaining_ml is not None:
+        raise ValidationFailedError("남은 양은 병을 고른 시음에만 적을 수 있습니다")
 
     if payload.bottle_id is not None:
         bottle = await _get_bottle(session, user_id, payload.bottle_id, for_update=True)
@@ -802,6 +804,7 @@ async def create_tasting(
                 sensory_profile=payload.sensory_profile,
                 place=payload.place,
                 companions=payload.companions,
+                bottle_remaining_ml=payload.bottle_remaining_ml,
             ),
         )
     except (BottleTransitionError, InsufficientRemainingError, InvalidRatingError) as error:

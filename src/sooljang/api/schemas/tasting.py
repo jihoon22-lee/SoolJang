@@ -104,6 +104,12 @@ class TastingCreate(BaseModel):
     bottle_id: uuid.UUID | None = None
     sku_id: uuid.UUID | None = None
     poured_ml: int | None = Field(default=None, gt=0, le=100_000)
+    bottle_remaining_ml: int | None = Field(
+        default=None,
+        ge=0,
+        le=100_000,
+        description="마신 뒤 병에 남은 양. 0이면 소진하고, 그 밖에는 잔량을 모르던 병에만 적는다",
+    )
     rating: int | None = Field(default=None, ge=0, le=10)
     nose: str | None = None
     palate: str | None = None
