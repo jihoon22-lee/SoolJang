@@ -192,7 +192,7 @@ describe("카드와 목록 전환", () => {
     expect(within(open).getByText(/300ml/)).toBeInTheDocument();
     expect(within(open).getByText("먼저 마시기")).toBeInTheDocument();
     fireEvent.click(within(open).getByRole("button", { name: /한 잔/ }));
-    expect(onPourBottle).toHaveBeenCalledWith("b1");
+    expect(onPourBottle).toHaveBeenCalledWith("b1", { productId: "p1" });
     const recent = screen.getByRole("list", { name: "최근 시음 목록" });
     expect(within(recent).getByText("8 / 10")).toBeInTheDocument();
   });

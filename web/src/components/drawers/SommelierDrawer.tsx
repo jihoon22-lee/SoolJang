@@ -7,6 +7,7 @@ import { Drawer } from "@/components/ui/ModalDrawer";
 import { Badge, Button, FieldLabel, Input } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { formatBottleStatus, formatVolume } from "@/format";
+import type { PourBottle } from "./tastingForm";
 
 const MOOD_PRESETS = [
   "퇴근 후 편하게 마실 한 잔",
@@ -22,7 +23,7 @@ export function SommelierDrawer({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onPourBottle: (bottleId: string) => void;
+  onPourBottle: PourBottle;
 }) {
   const toast = useToast();
   const navigate = useNavigate();
@@ -158,7 +159,8 @@ export function SommelierDrawer({
                         variant="secondary"
                         onClick={() => {
                           onOpenChange(false);
-                          if (pick.bottle_id) onPourBottle(pick.bottle_id);
+                          if (pick.bottle_id)
+                            onPourBottle(pick.bottle_id, { productId: pick.product_id });
                         }}
                       >
                         <GlassWater className="h-3.5 w-3.5" />한 잔

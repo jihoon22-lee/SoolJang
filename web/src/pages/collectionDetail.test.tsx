@@ -1,5 +1,5 @@
 import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -515,7 +515,8 @@ describe("기록별 변경 이력과 정정", () => {
     expect(screen.queryByText("마지막 수정 되돌리기")).toBeNull();
     expect(api.revertTasting).toHaveBeenCalledTimes(1);
     click("시음 수정하기");
-    expect(await screen.findByText(/시음 수정: 합성 표본/)).toBeInTheDocument();
+    const editor = await screen.findByRole("dialog", { name: "시음 수정" });
+    expect(within(editor).getByText("합성 표본")).toBeInTheDocument();
   });
   it("삭제된 시음은 같은 버전으로만 명시적으로 복구한다", async () => {
     vi.spyOn(api, "recordHistory").mockResolvedValue([
@@ -626,7 +627,7 @@ describe("제품 상세의 시음 대상", () => {
     const { onPourBottle, onPourBarProduct } = openPage();
     await screen.findByText("병 더 보기");
     click("한 잔 기록");
-    await waitFor(() => expect(onPourBottle).toHaveBeenCalledWith("outside"));
+    await waitFor(() => expect(onPourBottle).toHaveBeenCalledWith("outside", { productId: "p1" }));
     expect(api.listBottles).toHaveBeenCalledWith({ product_id: "p1", in_stock: true, limit: 1 });
     expect(onPourBarProduct).not.toHaveBeenCalled();
   });
@@ -638,7 +639,7 @@ describe("제품 상세의 시음 대상", () => {
     const view = openPage("?tab=tastings");
     await screen.findByText("첫 시음 기록하기");
     click("첫 시음 기록하기");
-    expect(view.onPourBottle).toHaveBeenCalledWith("b1");
+    expect(view.onPourBottle).toHaveBeenCalledWith("b1", { productId: "p1" });
     view.unmount();
     const { onPourBarProduct } = openPage();
     await screen.findByText("등록된 병이 없습니다");

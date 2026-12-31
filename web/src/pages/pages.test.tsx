@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "@/api/client";
@@ -269,7 +269,7 @@ describe("v2 Pages", () => {
     expect(await screen.findByText("오늘 어떤 한 잔으로 시작할까요?")).toBeInTheDocument();
     expect(await screen.findByText("곧 마시기 추천")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^한 잔$/ }));
-    expect(onPourBottle).toHaveBeenCalledWith("b1");
+    expect(onPourBottle).toHaveBeenCalledWith("b1", { productId: "p1" });
   });
 
   it("CellarPage filters, sorts, exports CSV, toggles grid/table, and runs bulk update", async () => {
@@ -331,6 +331,7 @@ describe("v2 Pages", () => {
         purchase_id: "pu1",
         label_no: 2,
         status: "finished",
+        finished_on: "2026-11-10",
         storage_location_id: "loc1",
       },
     ] as never);
@@ -375,7 +376,6 @@ describe("v2 Pages", () => {
       total: 1,
     } as never);
     vi.mocked(api.openBottle).mockResolvedValue({ id: "b1", status: "open" } as never);
-    vi.mocked(api.finishBottle).mockResolvedValue({ id: "b1", status: "finished" } as never);
     vi.mocked(api.giftBottle).mockResolvedValue({ id: "b1", status: "gifted" } as never);
     vi.mocked(api.reopenBottle).mockResolvedValue({ id: "b2", status: "open" } as never);
     vi.mocked(api.moveBottleLocation).mockResolvedValue({ id: "b1", status: "unopened" } as never);
@@ -398,11 +398,12 @@ describe("v2 Pages", () => {
     vi.mocked(api.deleteProduct).mockResolvedValue(undefined);
 
     // Overview tab
+    const onPourBottle = vi.fn();
     const { unmount } = wrap(
       <Routes>
         <Route
           path="/cellar/:productId"
-          element={<ProductDetailPage onPourBottle={vi.fn()} onPourBarProduct={vi.fn()} />}
+          element={<ProductDetailPage onPourBottle={onPourBottle} onPourBarProduct={vi.fn()} />}
         />
         <Route path="/cellar" element={<div>셀러 목록</div>} />
       </Routes>,
@@ -412,8 +413,15 @@ describe("v2 Pages", () => {
     expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "개봉하기" }));
     await waitFor(() => expect(api.openBottle).toHaveBeenCalled());
+    // 다 마신 병은 바로 옮기지 않고 평점을 남길 수 있는 창부터 연다.
     fireEvent.click(screen.getByRole("button", { name: "다 마심" }));
-    await waitFor(() => expect(api.finishBottle).toHaveBeenCalled());
+    expect(onPourBottle).toHaveBeenLastCalledWith("b1", { productId: "p1", finishing: true });
+    expect(api.finishBottle).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "시음 남기기" }));
+    expect(onPourBottle).toHaveBeenLastCalledWith("b2", {
+      productId: "p1",
+      tastedOn: "2026-11-10",
+    });
     fireEvent.click(screen.getByRole("button", { name: "증여" }));
     await waitFor(() => expect(api.giftBottle).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "개봉으로 되돌리기" }));
@@ -1192,7 +1200,7 @@ describe("v2 Pages", () => {
     expect(await screen.findByText("술장 요약 통계를 불러오지 못했습니다")).toBeInTheDocument();
     expect(await screen.findByText(/지금 먼저 마시면 좋은 병/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "한 잔" }));
-    expect(onPour).toHaveBeenCalledWith("b-urg");
+    expect(onPour).toHaveBeenCalledWith("b-urg", { productId: "p1" });
     uHome.unmount();
 
     // 2. CellarPage cabinet chips + infinite pagination "더 보기"
@@ -1420,7 +1428,8 @@ describe("v2 Pages", () => {
     fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
     expect(await screen.findByText("두번째 페이지")).toBeInTheDocument();
     fireEvent.click(screen.getAllByLabelText("시음 수정")[0] as HTMLButtonElement);
-    expect(await screen.findByText(/시음 수정: 맥캘란 12년/)).toBeInTheDocument();
+    const editor = await screen.findByRole("dialog", { name: "시음 수정" });
+    expect(within(editor).getByText("맥캘란 12년")).toBeInTheDocument();
     uTastInf.unmount();
 
     // 5. SettingsPage decryption_error banner + Quality Workbench vendor merge + CSV preview

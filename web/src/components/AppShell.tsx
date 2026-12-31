@@ -305,7 +305,7 @@ export function AppShell({
                 <GlassWater className="h-5 w-5 text-[var(--accent)]" />
                 <div>
                   <p className="text-sm font-semibold">한 잔 기록</p>
-                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">열린 병 또는 바 한 잔</p>
+                  <p className="mt-0.5 text-xs text-[var(--ink-muted)]">집에서도, 밖에서도</p>
                 </div>
               </button>
               <button

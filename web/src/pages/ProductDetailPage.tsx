@@ -16,6 +16,7 @@ import { EditTastingModal } from "@/components/drawers/EditTastingModal";
 import { HistoryModal } from "@/components/drawers/HistoryModal";
 import { EditProductModal, SkuModal } from "@/components/drawers/ProductEditors";
 import { PurchaseDrawer } from "@/components/drawers/PurchaseDrawer";
+import type { PourBottle } from "@/components/drawers/tastingForm";
 import { MarketEvidence, productLookupQuery } from "@/components/MarketEvidence";
 import { ProductGallery } from "@/components/ProductGallery";
 import { PurchaseBasisCard, usePurchaseBasis } from "@/components/PurchaseBasisCard";
@@ -53,7 +54,7 @@ function daysSinceIso(isoDate: string | null | undefined): number | null {
 }
 
 interface DetailProps {
-  onPourBottle: (bottleId: string) => void;
+  onPourBottle: PourBottle;
   onPourBarProduct: (productId: string) => void;
 }
 
@@ -242,14 +243,12 @@ function Detail({
       locationId,
     }: {
       bottle: BottleItem;
-      action: "open" | "finish" | "reopen" | "gift" | "sell" | "move";
+      action: "open" | "reopen" | "gift" | "sell" | "move";
       locationId?: string | null;
     }) => {
       const if_unmodified_since = bottle.updated_at;
       if (action === "open")
         return api.openBottle(bottle.id, { opened_on: todayLocal(), if_unmodified_since });
-      if (action === "finish")
-        return api.finishBottle(bottle.id, { finished_on: todayLocal(), if_unmodified_since });
       if (action === "reopen") return api.reopenBottle(bottle.id, if_unmodified_since);
       if (action === "gift")
         return api.giftBottle(bottle.id, { on: todayLocal(), if_unmodified_since });
@@ -310,11 +309,12 @@ function Detail({
   function startTasting() {
     const available =
       bottles.find((b) => b.status === "open") ?? bottles.find((b) => b.status === "unopened");
-    if (available) return onPourBottle(available.id);
+    if (available) return onPourBottle(available.id, { productId });
     if (!bottlesQuery.hasNextPage && bottlesQuery.isSuccess) return onPourBarProduct(productId);
     // 일부 페이지만 받았거나 목록 조회가 실패했다면 보유 병 여부를 별도로 확인한다.
     findAvailable.mutate(undefined, {
-      onSuccess: ([first]) => (first ? onPourBottle(first.id) : onPourBarProduct(productId)),
+      onSuccess: ([first]) =>
+        first ? onPourBottle(first.id, { productId }) : onPourBarProduct(productId),
     });
   }
 
@@ -753,7 +753,7 @@ function Detail({
                             <Button
                               size="sm"
                               variant="secondary"
-                              onClick={() => onPourBottle(bottle.id)}
+                              onClick={() => onPourBottle(bottle.id, { productId })}
                             >
                               한 잔
                             </Button>
@@ -761,7 +761,7 @@ function Detail({
                               size="sm"
                               variant="secondary"
                               onClick={() =>
-                                bottleActionMutation.mutate({ bottle, action: "finish" })
+                                onPourBottle(bottle.id, { productId, finishing: true })
                               }
                             >
                               다 마심
@@ -776,6 +776,20 @@ function Detail({
                               증여
                             </Button>
                           </>
+                        )}
+                        {bottle.status === "finished" && bottle.finished_on && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              onPourBottle(bottle.id, {
+                                productId,
+                                tastedOn: bottle.finished_on ?? null,
+                              })
+                            }
+                          >
+                            시음 남기기
+                          </Button>
                         )}
                         {bottle.status !== "open" && bottle.status !== "unopened" && (
                           <Button
@@ -838,7 +852,7 @@ function Detail({
                     <span className="tabular-nums text-sm font-semibold">{t.tasted_on}</span>
                     {t.poured_ml && <Badge>{t.poured_ml}ml</Badge>}
                     {t.place && <Badge>{t.place}</Badge>}
-                    {!t.bottle_id && <Badge tone="accent">비보유 한 잔</Badge>}
+                    {!t.bottle_id && <Badge tone="accent">병 없이</Badge>}
                   </div>
                   <div className="flex items-center gap-1">
                     <span className="tabular-nums mr-1 text-sm font-bold text-[var(--accent)]">

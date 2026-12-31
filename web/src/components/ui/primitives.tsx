@@ -127,6 +127,28 @@ export function Card({ className, children }: { className?: string; children: Re
   return <div className={cn("surface-card rounded-2xl p-4 sm:p-5", className)}>{children}</div>;
 }
 
+/** 눌러서 고르는 작은 값. 고른 상태는 색과 `aria-pressed`로 함께 알린다. */
+export function Chip({
+  pressed = false,
+  className,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { pressed?: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      className={cn(
+        "tabular-nums inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50 md:min-h-9",
+        pressed
+          ? "border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
+          : "border-[var(--border-strong)] text-[var(--ink)] hover:border-[var(--accent)]/60",
+        className,
+      )}
+      {...rest}
+    />
+  );
+}
+
 export type BadgeTone = "default" | "accent" | "success" | "warn" | "danger";
 
 export function Badge({

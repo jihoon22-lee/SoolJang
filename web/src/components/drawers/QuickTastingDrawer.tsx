@@ -1,226 +1,130 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Sparkles } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
-import { ApiError, api, type DrinkableBottleItem } from "@/api/client";
-import { Drawer } from "@/components/ui/ModalDrawer";
-import {
-  Button,
-  FieldLabel,
-  Input,
-  Rating10Picker,
-  SelectField,
-  Textarea,
-} from "@/components/ui/primitives";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { ApiError, api, type CategoryNode } from "@/api/client";
+import { Drawer, DrawerFooter } from "@/components/ui/ModalDrawer";
+import { Button, FieldLabel, SelectField } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
-import { categoryAccentOf, formatVolume, todayLocal } from "@/format";
+import { formatRating } from "@/format";
 import { isOffline, OFFLINE_MESSAGE, type Submission, useRecordDraft } from "@/lib/recordDraft";
+import { ChosenDrink, type Drink, DrinkPicker, useDrink } from "./DrinkPicker";
 import { type FailedPhoto, PhotoRecovery, uploadPhotos } from "./PhotoRecovery";
 import { RecordNotice } from "./RecordNotice";
+import { PourAmount, TastingFields } from "./TastingFields";
+import {
+  afterPour,
+  isWorthKeeping,
+  newTasting,
+  pourOf,
+  pourTargetOf,
+  spokenDate,
+  type TastingDraft,
+  type TastingTarget,
+  tastingBody,
+  upgradeTasting,
+} from "./tastingForm";
 
-const POUR_PRESETS = [15, 30, 45, 60, 150];
-const PAGE_SIZE = 100;
-
-interface DraftState {
-  mode: "bottle" | "bar";
-  bottleId: string;
-  productId: string;
-  tastedOn: string;
-  pouredMl: string;
-  rating: number | null;
-  place: string;
-  companions: string;
-  nose: string;
-  palate: string;
-  finish: string;
-  note: string;
-  flavorTags: string[];
-  sensory: Record<string, number>;
+interface Progress {
+  /** 시음 저장이 끊겨도 새 술을 두 번 만들지 않게 기억한다. */
+  product?: { id: string; name: string };
 }
 
 interface TastingProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  initialBottleId?: string | null;
-  initialProductId?: string | null;
+  target?: TastingTarget;
 }
 
-export function QuickTastingDrawer(props: TastingProps) {
-  if (!props.open) return null;
-  const scope = props.initialBottleId
-    ? `bottle.${props.initialBottleId}`
-    : props.initialProductId
-      ? `product.${props.initialProductId}`
+export function QuickTastingDrawer({ open, onOpenChange, target = {} }: TastingProps) {
+  if (!open) return null;
+  const { bottleId, productId, finishing } = target;
+  const scope = bottleId
+    ? `${finishing ? "finish" : "bottle"}.${bottleId}`
+    : productId
+      ? `product.${productId}`
       : "quick";
-  return <TastingForm key={scope} {...props} scope={scope} />;
-}
-
-function bottleLabel(b: DrinkableBottleItem) {
-  const volume =
-    b.status === "open" && b.remaining_ml == null
-      ? "잔량 미기록"
-      : formatVolume(b.remaining_ml ?? b.volume_ml);
-  return [
-    b.status === "open" ? "[개봉]" : "[미개봉]",
-    b.product_name,
-    `#${b.label_no} (${volume})`,
-    b.purchased_on,
-    b.vendor_name,
-    b.storage_location_name,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  return <TastingForm key={scope} scope={scope} target={target} onOpenChange={onOpenChange} />;
 }
 
 function TastingForm({
   onOpenChange,
-  initialBottleId,
-  initialProductId,
+  target,
   scope,
-}: TastingProps & { scope: string }) {
+}: {
+  onOpenChange: (open: boolean) => void;
+  target: TastingTarget;
+  scope: string;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
-  const initial: DraftState = {
-    mode: initialProductId ? "bar" : "bottle",
-    bottleId: initialBottleId ?? "",
-    productId: initialProductId ?? "",
-    tastedOn: todayLocal(),
-    pouredMl: "30",
-    rating: null,
-    place: "",
-    companions: "",
-    nose: "",
-    palate: "",
-    finish: "",
-    note: "",
-    flavorTags: [],
-    sensory: {},
-  };
-  const draft = useRecordDraft(`tasting.${scope}`, initial, {});
+  const finishing = Boolean(target.finishing);
+  const [initial] = useState(() => newTasting(target));
+  const draft = useRecordDraft<TastingDraft, Progress>(
+    `tasting.${scope}`,
+    initial,
+    {},
+    { fields: upgradeTasting },
+  );
   const { fields, update } = draft;
-  const {
-    mode,
-    bottleId,
-    productId,
-    tastedOn,
-    pouredMl,
-    rating,
-    place,
-    companions,
-    nose,
-    palate,
-    finish,
-    note,
-    flavorTags,
-    sensory,
-  } = fields;
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
   const [recovery, setRecovery] = useState<{ failed: FailedPhoto[]; done: boolean } | null>(null);
-  const [search, setSearch] = useState("");
-  const [q, setQ] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  // 병 없이 적는 술은 대개 밖에서 마신 것이라 장소부터 묻는다.
+  const [askPlace, setAskPlace] = useState(initial.mode === "bar");
+  const keep = useRef(false);
+  const chosenRef = useRef<HTMLDivElement>(null);
+
+  const nothing = !fields.bottleId && !fields.productId && !fields.newName;
+  const picking = choosing || nothing;
+  const categories = useQuery({
+    queryKey: ["categories"],
+    queryFn: () => api.listCategories(),
+    enabled: Boolean(fields.newName),
+  });
+  const newCategory = categories.data?.items.find((c) => c.id === fields.newCategoryId);
+  const drink = useDrink(fields, newCategory?.path ?? []);
+  const bottleGone =
+    fields.mode === "bottle" && Boolean(fields.bottleId) && !drink.bottle && !drink.loading;
+  const pourTarget = drink.bottle ? pourTargetOf(drink.bottle) : null;
+  const pour = pourOf(fields, drink.categoryPath, drink.abv, pourTarget);
+  const after = afterPour(pourTarget, pour, fields.tastedOn);
+  const lastRecord = useLastRecord(drink);
+
+  // 고르고 나면 목록이 사라지므로 초점을 고른 술로 옮긴다.
+  const wasPicking = useRef(picking);
   useEffect(() => {
-    const timer = window.setTimeout(() => setQ(search.trim()), 200);
-    return () => window.clearTimeout(timer);
-  }, [search]);
+    if (wasPicking.current && !picking) chosenRef.current?.focus();
+    wasPicking.current = picking;
+  }, [picking]);
 
-  const drinkables = useInfiniteQuery({
-    queryKey: ["bottles", "drinkable", "selection", q],
-    queryFn: ({ pageParam }) =>
-      api.listDrinkableBottles({ limit: PAGE_SIZE, q: q || undefined, after_id: pageParam }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => (page.length === PAGE_SIZE ? page.at(-1)?.id : undefined),
-    enabled: mode === "bottle",
-  });
-  const products = useInfiniteQuery({
-    queryKey: ["products", "tasting-picker", q],
-    queryFn: ({ pageParam }) =>
-      api.listProducts({ q: q || undefined, limit: PAGE_SIZE, cursor: pageParam }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
-    enabled: mode === "bar",
-  });
-  const bottles = drinkables.data?.pages.flat() ?? [];
-  const choices = products.data?.pages.flatMap((page) => page.items) ?? [];
-  const foundBottle = bottles.find((b) => b.id === bottleId);
-  const foundProduct = choices.find((p) => p.id === productId);
-  const pinnedBottle = useQuery({
-    queryKey: ["bottles", "drinkable", "selected", bottleId],
-    queryFn: () => api.listDrinkableBottles({ bottle_id: bottleId, limit: 1 }),
-    enabled: mode === "bottle" && Boolean(bottleId) && !foundBottle && !drinkables.isPending,
-  });
-  const pinnedProduct = useQuery({
-    queryKey: ["products", productId],
-    queryFn: () => api.getProduct(productId),
-    enabled: mode === "bar" && Boolean(productId) && !foundProduct && !products.isPending,
-  });
-  const selectedBottle = foundBottle ?? pinnedBottle.data?.find((b) => b.id === bottleId);
-  const selectedProduct = foundProduct ?? pinnedProduct.data;
-  const activeCategoryPath =
-    (mode === "bottle" ? selectedBottle : selectedProduct)?.category_path ?? [];
-  const list = mode === "bottle" ? drinkables : products;
-  const taxonomy = useQuery({
-    queryKey: ["tastings", "taxonomy"],
-    queryFn: () => api.tastingTaxonomy(),
-    staleTime: 3600000,
-  });
-  const suggestedChips = taxonomy.data?.flavors[categoryAccentOf(activeCategoryPath)] ?? [];
-  const sensoryAxes = taxonomy.data?.sensory_axes ?? [];
-
-  const aiSuggestMutation = useMutation({
-    mutationFn: async (revision: string) => ({
-      revision,
-      res: await api.aiSuggestFlavors({
-        note: [nose, palate, finish, note].filter(Boolean).join(" "),
-        category_path: activeCategoryPath,
-      }),
-    }),
-    onSuccess: ({ res, revision }) => {
-      if (!draft.isMounted() || !draft.sameOwner()) return;
-      if (draft.revision !== revision || !draft.isCurrent()) {
-        toast.push("입력이 바뀌어 이전 추천을 적용하지 않았습니다.", "info");
-        return;
-      }
-      update({
-        flavorTags: Array.from(new Set([...flavorTags, ...res.flavor_tags])).slice(0, 20),
-        sensory: { ...sensory, ...res.sensory_profile },
-      });
-      toast.success(`AI(${res.provider})가 향미 태그 ${res.flavor_tags.length}개를 추천했습니다`);
-    },
-    onError: (err) =>
-      toast.error(err instanceof ApiError ? err.detail : "AI 향미 추천에 실패했습니다"),
-  });
   const createMutation = useMutation({
     mutationFn: async ({
       submission,
-      photo,
+      photos,
     }: {
-      submission: Submission<DraftState>;
-      photo: File | null;
+      submission: Submission<TastingDraft>;
+      photos: File[];
+      emptied: boolean;
     }) => {
       const { fields: f, key } = submission;
       draft.checkOwner();
-      const created = await api.createTasting(
-        {
-          bottle_id: f.mode === "bottle" ? f.bottleId : null,
-          product_id: f.mode === "bar" ? f.productId : null,
-          tasted_on: f.tastedOn,
-          poured_ml: f.pouredMl ? Number(f.pouredMl) : null,
-          rating: f.rating,
-          place: f.place.trim() || null,
-          companions: f.companions.trim() || null,
-          nose: f.nose.trim() || null,
-          palate: f.palate.trim() || null,
-          finish: f.finish.trim() || null,
-          note: f.note.trim() || null,
-          flavor_tags: f.flavorTags,
-          sensory_profile: Object.keys(f.sensory).length > 0 ? f.sensory : null,
-        },
-        key,
+      let productId = f.productId;
+      if (f.mode === "bar" && f.newName) {
+        const saved = draft.progress.product;
+        if (saved?.name === f.newName) productId = saved.id;
+        else {
+          const product = await createDrink(f, `${key}-product`);
+          productId = product.id;
+          draft.remember({ product: { id: product.id, name: f.newName } });
+        }
+        draft.checkOwner();
+      }
+      const created = await api.createTasting(tastingBody(f, productId), key);
+      return uploadPhotos(
+        photos.map((file) => ({ kind: "tasting", id: created.id, file })),
+        draft.checkOwner,
       );
-      return photo
-        ? uploadPhotos([{ kind: "tasting", id: created.id, file: photo }], draft.checkOwner)
-        : [];
     },
-    onSuccess: (failed, { submission, photo }) => {
+    onSuccess: (failed, { submission, photos, emptied }) => {
       if (!draft.sameOwner()) return;
       for (const key of [
         "tastings",
@@ -231,17 +135,20 @@ function TastingForm({
         "stats",
         "attachments",
         "storage-locations",
+        ...(submission.fields.newName ? ["categories"] : []),
       ]) {
         void qc.invalidateQueries({ queryKey: [key] });
       }
       const done = draft.finish(submission);
-      if (photo) setPhotoFile(null);
+      if (photos.length) setPhotoFiles([]);
       if (failed.length && draft.isMounted()) {
         setRecovery({ failed, done });
         return;
       }
       if (done) {
-        toast.success("시음 기록을 저장했습니다");
+        toast.success(
+          emptied ? "시음 기록을 저장하고 다 마신 병으로 옮겼습니다" : "시음 기록을 저장했습니다",
+        );
         onOpenChange(false);
       }
     },
@@ -252,30 +159,74 @@ function TastingForm({
     },
   });
 
-  function chooseMode(mode: DraftState["mode"]) {
-    setSearch("");
-    setQ("");
-    update({ mode });
+  const finishOnly = useMutation({
+    mutationFn: ({ id, version }: { id: string; version: string }) =>
+      api.finishBottle(id, {
+        finished_on: fields.tastedOn || null,
+        if_unmodified_since: version,
+      }),
+    onSuccess: () => {
+      for (const key of ["bottles", "products", "stats", "storage-locations", "quality", "history"])
+        void qc.invalidateQueries({ queryKey: [key] });
+      if (draft.revision) draft.discard();
+      toast.success("다 마신 병으로 옮겼습니다");
+      onOpenChange(false);
+    },
+    onError: (err) => {
+      void qc.invalidateQueries({ queryKey: ["bottles"] });
+      toast.error(err instanceof ApiError ? err.detail : "병 상태를 바꾸지 못했습니다");
+    },
+  });
+  const busy = createMutation.isPending || finishOnly.isPending;
+
+  function close() {
+    const untouched =
+      draft.revision &&
+      !draft.pending &&
+      !draft.savedEarlier &&
+      !keep.current &&
+      !isWorthKeeping(fields, initial);
+    if (untouched) draft.discard();
+    onOpenChange(false);
   }
-  function toggleFlavor(tag: string) {
-    if (flavorTags.includes(tag)) update({ flavorTags: flavorTags.filter((t) => t !== tag) });
-    else if (flavorTags.length < 20) update({ flavorTags: [...flavorTags, tag] });
-    else toast.error("향미 태그는 최대 20개까지 선택할 수 있습니다.");
+  function pickBottle(bottleId: string) {
+    // 병을 바꾸면 그 병에 맞춰 다시 셈한다. 직접 적은 양만 남긴다.
+    const amount = { pouredMl: fields.left === "" ? fields.pouredMl : null, left: "" };
+    setAskPlace(!bottleId);
+    update({
+      ...amount,
+      mode: bottleId ? "bottle" : "bar",
+      bottleId,
+      productId: drink.productId,
+    });
   }
   function submit(replay = false) {
-    if (createMutation.isPending) return;
-    if (isOffline()) return toast.error(OFFLINE_MESSAGE);
-    if (!replay && mode === "bottle" && !selectedBottle) return toast.error("마실 병을 선택하세요");
-    if (!replay && mode === "bar" && !selectedProduct) return toast.error("제품을 선택하세요");
+    if (busy) return;
+    if (isOffline()) {
+      keep.current = true;
+      return toast.error(OFFLINE_MESSAGE);
+    }
+    if (!replay) {
+      if (nothing) return toast.error("무엇을 마셨는지 먼저 골라 주세요");
+      if (bottleGone) return toast.error("마신 병을 다시 골라 주세요");
+      if (!drink.ready) return toast.error("술 정보를 불러온 뒤 저장할 수 있습니다");
+      if (!fields.tastedOn) return toast.error("마신 날짜를 골라 주세요");
+      if (after?.blocked) return toast.error(after.text);
+      // 손대지 않은 양도 지금 보이는 값으로 굳힌다. 다시 보낼 때 같은 내용이어야 한다.
+      update(pour);
+    }
     const submission = draft.start(replay);
     if (submission)
-      createMutation.mutate({ submission, photo: draft.changedWhilePending ? null : photoFile });
+      createMutation.mutate({
+        submission,
+        photos: draft.changedWhilePending ? [] : photoFiles,
+        emptied: Boolean(!replay && after?.emptied),
+      });
   }
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     submit();
   };
-  const combinedNoteLength = [nose, palate, finish, note].join("").trim().length;
 
   if (recovery)
     return (
@@ -288,329 +239,194 @@ function TastingForm({
         }}
       />
     );
+  // 고르는 동안에는 목록만 보인다. 술 없이 적어 둔 초안은 사라진 듯 보이지 않게 함께 둔다.
+  const showFields = !picking || (nothing && isWorthKeeping(fields, initial));
   return (
     <Drawer
       open
-      onOpenChange={onOpenChange}
-      title="한 잔 시음 기록"
-      description="선택한 병에서 잔량을 차감하거나 바·식당에서 마신 한 잔을 남깁니다."
+      onOpenChange={(next) => !next && close()}
+      title={finishing ? "다 마신 병 기록" : "한 잔 기록"}
+      description="양과 평점만 남겨도 됩니다."
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <RecordNotice
           draft={draft}
-          busy={createMutation.isPending}
+          busy={busy}
           onReplay={() => submit(true)}
-          onReset={() => setPhotoFile(null)}
+          onReset={() => setPhotoFiles([])}
         />
-        <div className="grid grid-cols-2 gap-2 rounded-xl bg-[var(--surface-raised)] p-1">
-          {(["bottle", "bar"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => chooseMode(value)}
-              aria-pressed={mode === value}
-              className="min-h-11 rounded-lg py-2 text-xs font-semibold text-[var(--ink-muted)] transition-colors aria-pressed:bg-[var(--accent)] aria-pressed:text-[var(--accent-ink)]"
+        {!nothing && (
+          <div ref={chosenRef} tabIndex={-1} className="focus:outline-none">
+            <ChosenDrink
+              choice={fields}
+              drink={drink}
+              onBottle={pickBottle}
+              onChange={() => setChoosing(!choosing)}
             >
-              {value === "bottle" ? "내 술장 병에서" : "바·식당 한 잔 (비보유)"}
-            </button>
-          ))}
-        </div>
-        <div className="space-y-2">
-          <div>
-            <FieldLabel htmlFor="tasting-search">
-              {mode === "bottle" ? "병 검색" : "제품 검색"}
-            </FieldLabel>
-            <Input
-              id="tasting-search"
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="술 이름, 초성, 영문명으로 필터..."
-            />
-          </div>
-          {mode === "bottle" ? (
-            <div>
-              <FieldLabel htmlFor="tasting-bottle">병 선택</FieldLabel>
-              <SelectField
-                id="tasting-bottle"
-                value={bottleId}
-                onChange={(e) => update({ bottleId: e.target.value })}
-                required
-              >
-                <option value="">마실 병을 고르세요...</option>
-                {!foundBottle && selectedBottle && (
-                  <option value={selectedBottle.id}>{bottleLabel(selectedBottle)} · 선택됨</option>
-                )}
-                {bottles.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {bottleLabel(b)}
-                  </option>
-                ))}
-              </SelectField>
-              {bottleId && !selectedBottle && pinnedBottle.isSuccess && (
-                <p role="alert">선택한 병을 사용할 수 없습니다. 다른 병을 선택해 주세요.</p>
+              {fields.newName && (
+                <NewDrinkCategory
+                  categories={categories.data?.items ?? []}
+                  value={fields.newCategoryId}
+                  onChange={(newCategoryId) => update({ newCategoryId })}
+                />
               )}
-            </div>
-          ) : (
-            <div>
-              <FieldLabel htmlFor="tasting-product">제품 선택</FieldLabel>
-              <SelectField
-                id="tasting-product"
-                value={productId}
-                onChange={(e) => update({ productId: e.target.value })}
-                required
-              >
-                <option value="">제품을 고르세요...</option>
-                {!foundProduct && selectedProduct && (
-                  <option value={selectedProduct.id}>{selectedProduct.name} · 선택됨</option>
-                )}
-                {choices.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} {p.vintage ? `(${p.vintage})` : ""}
-                  </option>
-                ))}
-              </SelectField>
-            </div>
-          )}
-          {list.isError && (
-            <p role="alert">
-              목록을 불러오지 못했습니다.{" "}
-              <Button onClick={() => void list.refetch()}>다시 시도</Button>
-            </p>
-          )}
-          {list.hasNextPage && (
-            <Button loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-              {mode === "bottle" ? "병 더 보기" : "제품 더 보기"}
-            </Button>
-          )}
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <FieldLabel htmlFor="tasting-date">시음 날짜</FieldLabel>
-            <Input
-              id="tasting-date"
-              type="date"
-              value={tastedOn}
-              onChange={(e) => update({ tastedOn: e.target.value })}
-              required
-            />
+            </ChosenDrink>
+            {drink.error && !drink.ready ? (
+              <p role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                술 정보를 불러오지 못했습니다.
+                <Button size="sm" onClick={drink.retry}>
+                  다시 시도
+                </Button>
+              </p>
+            ) : (
+              bottleGone &&
+              !draft.pending && (
+                <p role="alert" className="mt-2 text-sm text-[var(--warn)]">
+                  고른 병은 이제 시음을 적을 수 없습니다. 다른 병이나 술을 골라 주세요.
+                </p>
+              )
+            )}
           </div>
-          <div>
-            <FieldLabel htmlFor="tasting-ml" hint="선택">
-              따른 양 (ml)
-            </FieldLabel>
-            <Input
-              id="tasting-ml"
-              type="number"
-              min={1}
-              max={5000}
-              value={pouredMl}
-              onChange={(e) => update({ pouredMl: e.target.value })}
-              placeholder="30"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          {POUR_PRESETS.map((ml) => (
-            <button
-              key={ml}
-              type="button"
-              onClick={() => update({ pouredMl: String(ml) })}
-              className={`tabular-nums min-h-11 min-w-11 rounded-full border px-2.5 py-1 text-xs ${
-                pouredMl === String(ml)
-                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              }`}
-            >
-              {ml}ml
-            </button>
-          ))}
-        </div>
-
-        <Rating10Picker value={rating} onChange={(rating) => update({ rating })} />
-
-        <div>
-          <div className="mb-1.5 flex items-center justify-between">
-            <FieldLabel htmlFor="tasting-note">시음 메모</FieldLabel>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={combinedNoteLength < 3}
-              loading={aiSuggestMutation.isPending}
-              onClick={() => aiSuggestMutation.mutate(draft.revision)}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              AI 향미 추천
-            </Button>
-          </div>
-          <Textarea
-            id="tasting-note"
-            rows={3}
-            value={note}
-            onChange={(e) => update({ note: e.target.value })}
-            placeholder="향, 첫 모금, 여운, 오늘의 인상을 자유롭게 적어보세요..."
+        )}
+        {picking && (
+          <DrinkPicker
+            onPick={(choice) => {
+              setChoosing(false);
+              setAskPlace(choice.mode === "bar");
+              update({ ...choice, pouredMl: null, left: "" });
+            }}
           />
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          <div>
-            <FieldLabel htmlFor="tasting-nose">향 (Nose)</FieldLabel>
-            <Input
-              id="tasting-nose"
-              value={nose}
-              onChange={(e) => update({ nose: e.target.value })}
-              placeholder="바닐라, 꿀"
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="tasting-palate">맛 (Palate)</FieldLabel>
-            <Input
-              id="tasting-palate"
-              value={palate}
-              onChange={(e) => update({ palate: e.target.value })}
-              placeholder="부드러운 오크"
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="tasting-finish">여운 (Finish)</FieldLabel>
-            <Input
-              id="tasting-finish"
-              value={finish}
-              onChange={(e) => update({ finish: e.target.value })}
-              placeholder="길고 스파이시"
-            />
-          </div>
-        </div>
-
-        {suggestedChips.length > 0 && (
-          <div>
-            <FieldLabel hint={`${flavorTags.length}개 선택`}>향미 태그</FieldLabel>
-            <div className="flex flex-wrap gap-1.5">
-              {Array.from(new Set([...suggestedChips, ...flavorTags])).map((tag) => {
-                const selected = flavorTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => toggleFlavor(tag)}
-                    className={`min-h-11 rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                      selected
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--border-strong)]"
-                    }`}
-                  >
-                    #{tag}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         )}
-
-        {sensoryAxes.length > 0 && (
-          <div className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]/50 p-3">
-            <p className="text-xs font-medium text-[var(--ink-muted)]">
-              5축 감각 프로필 (선택, 1~5)
-            </p>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {sensoryAxes.map((axis) => {
-                const key = axis.key ?? "";
-                const label = axis.label ?? key;
-                const val = sensory[key] ?? 0;
-                return (
-                  <div
-                    key={key}
-                    className="flex flex-wrap items-center justify-between gap-2 text-xs"
-                  >
-                    <span className="w-20 text-[var(--ink-muted)]">{label}</span>
-                    <div className="flex gap-1">
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => {
-                            const next = { ...sensory };
-                            if (next[key] === n) delete next[key];
-                            else next[key] = n;
-                            update({ sensory: next });
-                          }}
-                          className={`tabular-nums min-h-11 min-w-11 rounded-md text-xs font-semibold ${
-                            val === n
-                              ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                              : "bg-[var(--surface)] text-[var(--ink-muted)]"
-                          }`}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+        {showFields && (
+          <TastingFields
+            id="tasting"
+            values={fields}
+            update={update}
+            categoryPath={drink.categoryPath}
+            draft={draft}
+            startPanel={askPlace ? "place" : null}
+            lastRecord={lastRecord}
+            photos={{ files: photoFiles, onChange: setPhotoFiles, disabled: busy }}
+            amount={
+              <PourAmount
+                id="tasting"
+                categoryPath={drink.categoryPath}
+                abv={drink.abv}
+                target={pourTarget}
+                pour={pour}
+                after={nothing ? null : after}
+                finishing={finishing}
+                onChange={update}
+              />
+            }
+          />
         )}
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <FieldLabel htmlFor="tasting-place">장소</FieldLabel>
-            <Input
-              id="tasting-place"
-              value={place}
-              onChange={(e) => update({ place: e.target.value })}
-              placeholder="집, 청담 바"
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="tasting-comp">함께한 사람</FieldLabel>
-            <Input
-              id="tasting-comp"
-              value={companions}
-              onChange={(e) => update({ companions: e.target.value })}
-              placeholder="혼술, 친구"
-            />
-          </div>
-        </div>
-
-        <div>
-          <FieldLabel htmlFor="tasting-photo" hint="선택">
-            시음 사진
-          </FieldLabel>
-          <label
-            htmlFor="tasting-photo"
-            className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-[var(--border-strong)] px-3 py-2.5 text-xs text-[var(--ink-muted)] hover:border-[var(--accent)]"
-          >
-            <Camera className="h-4 w-4 text-[var(--accent)]" />
-            {photoFile ? photoFile.name : "잔·병 사진 첨부하기 (WebP 자동 최적화)"}
-            <input
-              id="tasting-photo"
-              disabled={createMutation.isPending}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                setPhotoFile(e.target.files?.[0] ?? null);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </div>
-
-        <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-3">
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            취소
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={createMutation.isPending}
-            disabled={draft.conflict || draft.changedWhilePending || draft.savedEarlier}
-          >
-            시음 저장
-          </Button>
-        </div>
+        {showFields && (
+          <DrawerFooter>
+            {finishing && drink.bottle?.status !== "finished" ? (
+              <Button
+                variant="ghost"
+                size="lg"
+                loading={finishOnly.isPending}
+                disabled={busy || !drink.bottle || Boolean(draft.pending)}
+                onClick={() => {
+                  if (isOffline())
+                    return toast.error("오프라인입니다. 연결한 뒤 다시 눌러 주세요.");
+                  if (drink.bottle)
+                    finishOnly.mutate({ id: drink.bottle.id, version: drink.bottle.updated_at });
+                }}
+              >
+                기록 없이 비움만 표시
+              </Button>
+            ) : (
+              <Button variant="ghost" size="lg" onClick={close}>
+                취소
+              </Button>
+            )}
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              className="flex-1"
+              loading={createMutation.isPending}
+              disabled={
+                finishOnly.isPending ||
+                draft.conflict ||
+                draft.changedWhilePending ||
+                draft.savedEarlier
+              }
+            >
+              기록 저장
+            </Button>
+          </DrawerFooter>
+        )}
       </form>
     </Drawer>
+  );
+}
+
+async function createDrink(f: TastingDraft, key: string) {
+  try {
+    return await api.createProduct({ name: f.newName, category_id: f.newCategoryId || null }, key);
+  } catch (error) {
+    // 띄어쓰기만 다른 이름처럼 검색 결과에서 지나친 술이다. 할 일을 알려 준다.
+    if (error instanceof ApiError && error.status === 409)
+      throw new ApiError({
+        status: 409,
+        type: error.type,
+        detail: "이미 술장에 있는 술입니다. ‘바꾸기’를 눌러 목록에서 골라 주세요.",
+      });
+    throw error;
+  }
+}
+
+/** 지난 시음 한 줄. 시음이 없으면 내 총평과 메모를 보인다. */
+function useLastRecord({ productId, product }: Drink): string | null {
+  const last = useQuery({
+    queryKey: ["tastings", "latest", productId],
+    queryFn: () => api.listTastings({ product_id: productId, limit: 1 }),
+    enabled: Boolean(productId),
+  });
+  if (!productId || last.isPending) return null;
+  const tasting = last.data?.items[0];
+  const line = (head: string, rating: string | number | null | undefined, words?: string | null) =>
+    [head, rating != null && formatRating(rating), words?.trim()].filter(Boolean).join(" · ");
+  if (tasting)
+    return line(
+      `지난번 ${spokenDate(tasting.tasted_on)}`,
+      tasting.rating,
+      tasting.note || tasting.palate || tasting.nose,
+    );
+  if (product?.personal_rating == null && !product?.note) return null;
+  return line("내 총평", product.personal_rating, product.note);
+}
+
+function NewDrinkCategory({
+  categories,
+  value,
+  onChange,
+}: {
+  categories: CategoryNode[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <div>
+      <FieldLabel htmlFor="tasting-new-category" hint="선택">
+        주종
+      </FieldLabel>
+      <SelectField
+        id="tasting-new-category"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">고르지 않음</option>
+        {categories.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.path.join(" › ")}
+          </option>
+        ))}
+      </SelectField>
+    </div>
   );
 }

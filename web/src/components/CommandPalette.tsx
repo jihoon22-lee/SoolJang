@@ -100,7 +100,7 @@ export function CommandPalette({
               onClick={() => trigger("pour")}
               className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2 text-left text-xs font-medium hover:border-[var(--accent)]"
             >
-              <GlassWater className="h-4 w-4 text-[var(--accent)]" />한 잔 시음 기록
+              <GlassWater className="h-4 w-4 text-[var(--accent)]" />한 잔 기록
             </button>
             <button
               type="button"

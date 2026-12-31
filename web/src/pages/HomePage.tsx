@@ -3,6 +3,7 @@ import { ArrowRight, Camera, Clock, GlassWater, ScanBarcode, Sparkles, Wine } fr
 import { Link } from "react-router";
 import { api, type DrinkableBottleItem } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
+import type { PourBottle } from "@/components/drawers/tastingForm";
 import { RowItem, RowList, RowSkeleton } from "@/components/RowList";
 import {
   Badge,
@@ -22,9 +23,11 @@ export function HomePage({
   onPourBottle,
 }: {
   quickActions: ShellQuickActions;
-  onPourBottle: (bottleId: string) => void;
+  onPourBottle: PourBottle;
 }) {
   const [viewMode, setViewMode] = useViewMode("home");
+  const pour = (bottle: DrinkableBottleItem) =>
+    onPourBottle(bottle.id, { productId: bottle.product_id });
   const summaryQuery = useQuery({
     queryKey: ["stats", "summary"],
     queryFn: () => api.statsSummary(),
@@ -177,7 +180,7 @@ export function HomePage({
                     <span className="tabular-nums">잔량 {formatVolume(bottle.remaining_ml)}</span>
                   </div>
                 </div>
-                <Button size="sm" variant="secondary" onClick={() => onPourBottle(bottle.id)}>
+                <Button size="sm" variant="secondary" onClick={() => pour(bottle)}>
                   한 잔
                 </Button>
               </div>
@@ -250,7 +253,7 @@ export function HomePage({
                     {bottle.storage_location_name && <span>· {bottle.storage_location_name}</span>}
                   </span>
                 }
-                trailing={<PourButton onClick={() => onPourBottle(bottle.id)} />}
+                trailing={<PourButton onClick={() => pour(bottle)} />}
               />
             ))}
           </RowList>
@@ -289,7 +292,7 @@ export function HomePage({
                     </strong>{" "}
                     / {formatVolume(bottle.volume_ml)}
                   </div>
-                  <PourButton onClick={() => onPourBottle(bottle.id)} />
+                  <PourButton onClick={() => pour(bottle)} />
                 </div>
               </Card>
             ))}

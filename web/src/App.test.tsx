@@ -221,7 +221,7 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
     fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "ArrowUp" });
     fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "Enter" });
     expect(onOpenChange).toHaveBeenCalledWith(false);
-    fireEvent.click(screen.getByText("한 잔 시음 기록"));
+    fireEvent.click(screen.getByText("한 잔 기록"));
     expect(onQuickAction).toHaveBeenCalledWith("pour");
     fireEvent.click(screen.getByText("산 술 등록 / AI OCR"));
     expect(onQuickAction).toHaveBeenCalledWith("intake");
@@ -267,7 +267,7 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
     fireEvent.click(screen.getByLabelText("닫기"));
 
     fireEvent.click(screen.getByRole("button", { name: /한 잔 기록/ }));
-    expect(await screen.findByText("한 잔 시음 기록")).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "한 잔 기록" })).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("닫기"));
 
     fireEvent.click(screen.getByRole("button", { name: /매장 스캔/ }));

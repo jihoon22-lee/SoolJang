@@ -107,6 +107,15 @@ export function Drawer({
   );
 }
 
+/** 내용이 길어도 늘 손에 닿는 저장 줄. `Drawer`의 안쪽 여백까지 덮어 바닥에 붙는다. */
+export function DrawerFooter({ children }: { children: ReactNode }) {
+  return (
+    <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:-mx-6 md:-mb-6 md:px-6">
+      {children}
+    </div>
+  );
+}
+
 export function ConfirmDialog({
   open,
   onOpenChange,

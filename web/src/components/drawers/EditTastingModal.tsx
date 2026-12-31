@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { ApiError, api, type TastingItem } from "@/api/client";
-import { Modal } from "@/components/ui/ModalDrawer";
-import { Button, FieldLabel, Input, Rating10Picker, Textarea } from "@/components/ui/primitives";
+import { Drawer, DrawerFooter } from "@/components/ui/ModalDrawer";
+import { BottleVisual, Button, FieldLabel, Input } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
+import { formatCategoryPath } from "@/format";
 import {
   isOffline,
   isVersionConflict,
@@ -13,6 +14,8 @@ import {
 } from "@/lib/recordDraft";
 import { dirtyFields } from "./purchaseForm";
 import { RecordNotice } from "./RecordNotice";
+import { TastingFields } from "./TastingFields";
+import { editBody, editValues, type TastingValues, upgradeEdit } from "./tastingForm";
 
 interface EditProps {
   tasting: TastingItem | null;
@@ -25,62 +28,21 @@ export function EditTastingModal(props: EditProps) {
   return <TastingEditor {...props} key={props.tasting.id} tasting={props.tasting} />;
 }
 
-function editValues(tasting: TastingItem) {
-  return {
-    tastedOn: tasting.tasted_on,
-    pouredMl: tasting.poured_ml != null ? String(tasting.poured_ml) : "",
-    rating: tasting.rating ?? null,
-    place: tasting.place ?? "",
-    companions: tasting.companions ?? "",
-    nose: tasting.nose ?? "",
-    palate: tasting.palate ?? "",
-    finish: tasting.finish ?? "",
-    note: tasting.note ?? "",
-    flavorTagsText: (tasting.flavor_tags ?? []).join(", "),
-  };
-}
-
-function normalized(fields: ReturnType<typeof editValues>) {
-  return {
-    tasted_on: fields.tastedOn,
-    poured_ml: fields.pouredMl.trim() ? Number(fields.pouredMl) : null,
-    rating: fields.rating,
-    place: fields.place.trim() || null,
-    companions: fields.companions.trim() || null,
-    nose: fields.nose.trim() || null,
-    palate: fields.palate.trim() || null,
-    finish: fields.finish.trim() || null,
-    note: fields.note.trim() || null,
-    flavor_tags: fields.flavorTagsText
-      .split(",")
-      .map((t) => t.trim().replace(/^#/, ""))
-      .filter(Boolean),
-  };
-}
-
 function TastingEditor({ tasting, onClose, onSaved }: EditProps & { tasting: TastingItem }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [base] = useState(() => ({ values: editValues(tasting), updatedAt: tasting.updated_at }));
-  const draft = useRecordDraft(`edit-tasting.${tasting.id}`, base.values, base);
+  const convert = (saved: TastingValues) => upgradeEdit(saved, tasting);
+  const draft = useRecordDraft(`edit-tasting.${tasting.id}`, base.values, base, {
+    fields: convert,
+    progress: (saved) => ({ ...saved, values: convert(saved.values) }),
+  });
   const { fields, update } = draft;
-  const {
-    tastedOn,
-    pouredMl,
-    rating,
-    place,
-    companions,
-    nose,
-    palate,
-    finish,
-    note,
-    flavorTagsText,
-  } = fields;
-  const changes = (values: typeof fields) =>
-    dirtyFields(normalized(draft.progress.values), normalized(values));
+  const changes = (values: TastingValues) =>
+    dirtyFields(editBody(draft.progress.values), editBody(values));
   const stale = draft.progress.updatedAt !== tasting.updated_at;
   const mutation = useMutation({
-    mutationFn: (submission: Submission<typeof fields>) => {
+    mutationFn: (submission: Submission<TastingValues>) => {
       draft.checkOwner();
       const body = { ...changes(submission.fields), if_unmodified_since: draft.progress.updatedAt };
       return api.updateTasting(tasting.id, body);
@@ -104,6 +66,7 @@ function TastingEditor({ tasting, onClose, onSaved }: EditProps & { tasting: Tas
   function save(replay = false) {
     if (mutation.isPending || conflict) return;
     if (isOffline()) return toast.error(OFFLINE_MESSAGE);
+    if (!replay && !fields.tastedOn) return toast.error("마신 날짜를 골라 주세요");
     if (!replay && !Object.keys(changes(fields)).length)
       return toast.push("바뀐 내용이 없습니다.", "info");
     const submission = draft.start(replay);
@@ -114,8 +77,8 @@ function TastingEditor({ tasting, onClose, onSaved }: EditProps & { tasting: Tas
     save();
   }
   return (
-    <Modal open onOpenChange={(o) => !o && onClose()} title={`시음 수정: ${tasting.product_name}`}>
-      <form onSubmit={handleSubmit} className="space-y-3.5">
+    <Drawer open onOpenChange={(o) => !o && onClose()} title="시음 수정">
+      <form onSubmit={handleSubmit} className="space-y-4">
         <RecordNotice editing draft={draft} busy={mutation.isPending} onReplay={() => save(true)} />
         {conflict && (
           <div role="alert" className="space-y-2 text-sm text-[var(--warn)]">
@@ -133,118 +96,64 @@ function TastingEditor({ tasting, onClose, onSaved }: EditProps & { tasting: Tas
             </Button>
           </div>
         )}
-        <fieldset disabled={mutation.isPending} className="space-y-3.5">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <FieldLabel htmlFor="edit-tasting-date">시음 날짜</FieldLabel>
-              <Input
-                id="edit-tasting-date"
-                type="date"
-                value={tastedOn}
-                onChange={(e) => update({ tastedOn: e.target.value })}
-                required
-              />
-            </div>
-            <div>
-              <FieldLabel htmlFor="edit-tasting-ml">따른 양 (ml)</FieldLabel>
-              <Input
-                id="edit-tasting-ml"
-                type="number"
-                min={1}
-                max={5000}
-                value={pouredMl}
-                onChange={(e) => update({ pouredMl: e.target.value })}
-              />
-            </div>
+        <div className="flex items-center gap-3">
+          <BottleVisual
+            coverId={tasting.cover_attachment_id}
+            categoryPath={tasting.category_path}
+            alt=""
+            size="sm"
+          />
+          <div className="min-w-0">
+            <p className="line-clamp-2 text-sm font-semibold break-keep">{tasting.product_name}</p>
+            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+              {formatCategoryPath(tasting.category_path?.slice(-1))}
+            </p>
           </div>
-
-          <Rating10Picker value={rating} onChange={(rating) => update({ rating })} />
-
-          <div>
-            <FieldLabel htmlFor="edit-tasting-note">시음 메모</FieldLabel>
-            <Textarea
-              id="edit-tasting-note"
-              rows={3}
-              value={note}
-              onChange={(e) => update({ note: e.target.value })}
-            />
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <div>
-              <FieldLabel htmlFor="edit-tasting-nose">향 (Nose)</FieldLabel>
-              <Input
-                id="edit-tasting-nose"
-                value={nose}
-                onChange={(e) => update({ nose: e.target.value })}
-              />
-            </div>
-            <div>
-              <FieldLabel htmlFor="edit-tasting-palate">맛 (Palate)</FieldLabel>
-              <Input
-                id="edit-tasting-palate"
-                value={palate}
-                onChange={(e) => update({ palate: e.target.value })}
-              />
-            </div>
-            <div>
-              <FieldLabel htmlFor="edit-tasting-finish">여운 (Finish)</FieldLabel>
-              <Input
-                id="edit-tasting-finish"
-                value={finish}
-                onChange={(e) => update({ finish: e.target.value })}
-              />
-            </div>
-          </div>
-
-          <div>
-            <FieldLabel htmlFor="edit-tasting-flavors">향미 태그 (쉼표 구분)</FieldLabel>
-            <Input
-              id="edit-tasting-flavors"
-              value={flavorTagsText}
-              onChange={(e) => update({ flavorTagsText: e.target.value })}
-              placeholder="바닐라, 셰리, 스모크"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <FieldLabel htmlFor="edit-tasting-place">장소</FieldLabel>
-              <Input
-                id="edit-tasting-place"
-                value={place}
-                onChange={(e) => update({ place: e.target.value })}
-              />
-            </div>
-            <div>
-              <FieldLabel htmlFor="edit-tasting-comp">함께한 사람</FieldLabel>
-              <Input
-                id="edit-tasting-comp"
-                value={companions}
-                onChange={(e) => update({ companions: e.target.value })}
-              />
-            </div>
-          </div>
+        </div>
+        <fieldset disabled={mutation.isPending} className="min-w-0 space-y-4">
+          <TastingFields
+            id="edit-tasting"
+            values={fields}
+            update={update}
+            categoryPath={tasting.category_path ?? []}
+            draft={draft}
+            amount={
+              <div>
+                <FieldLabel
+                  htmlFor="edit-tasting-ml"
+                  hint={tasting.bottle_id ? "양을 고쳐도 병의 잔량은 그대로입니다" : undefined}
+                >
+                  마신 양 (ml)
+                </FieldLabel>
+                <Input
+                  id="edit-tasting-ml"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={100000}
+                  value={fields.pouredMl ?? ""}
+                  onChange={(e) => update({ pouredMl: e.target.value })}
+                />
+              </div>
+            }
+          />
         </fieldset>
-        {tasting.bottle_id && (
-          <p className="text-xs text-[var(--ink-muted)]">
-            날짜와 양을 고쳐도 현재 병 잔량은 유지됩니다.
-          </p>
-        )}
-        <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-3">
-          <Button variant="ghost" onClick={onClose}>
+        <DrawerFooter>
+          <Button variant="ghost" size="lg" onClick={onClose}>
             취소
           </Button>
           <Button
             type="submit"
             variant="primary"
+            size="lg"
+            className="flex-1"
             loading={mutation.isPending}
             disabled={conflict || draft.conflict || draft.changedWhilePending || draft.savedEarlier}
           >
             수정 저장
           </Button>
-        </div>
+        </DrawerFooter>
       </form>
-    </Modal>
+    </Drawer>
   );
 }

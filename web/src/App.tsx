@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { AppShell, type ShellQuickActions } from "@/components/AppShell";
 import { AuthGate } from "@/components/AuthGate";
+import type { PourBottle, TastingTarget } from "@/components/drawers/tastingForm";
 import { HomePage } from "@/pages/HomePage";
 
 const CellarPage = lazy(() =>
@@ -45,9 +46,7 @@ function RouteFallback() {
 }
 
 export function App() {
-  const [tastingOpen, setTastingOpen] = useState(false);
-  const [tastingBottleId, setTastingBottleId] = useState<string | null>(null);
-  const [tastingProductId, setTastingProductId] = useState<string | null>(null);
+  const [tasting, setTasting] = useState<TastingTarget | null>(null);
 
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [intakePrefill, setIntakePrefill] = useState<
@@ -67,24 +66,10 @@ export function App() {
   const [sommelierOpen, setSommelierOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
 
-  const openPourForBottle = (bottleId: string) => {
-    setTastingProductId(null);
-    setTastingBottleId(bottleId);
-    setTastingOpen(true);
-  };
-
-  const openPourForBarProduct = (productId: string) => {
-    setTastingBottleId(null);
-    setTastingProductId(productId);
-    setTastingOpen(true);
-  };
+  const openPourForBottle: PourBottle = (bottleId, more) => setTasting({ ...more, bottleId });
 
   const quickActions: ShellQuickActions = {
-    openQuickPour: () => {
-      setTastingBottleId(null);
-      setTastingProductId(null);
-      setTastingOpen(true);
-    },
+    openQuickPour: () => setTasting({}),
     openQuickIntake: () => {
       setIntakePrefill(undefined);
       setIntakeOpen(true);
@@ -108,7 +93,7 @@ export function App() {
               element={
                 <ProductDetailPage
                   onPourBottle={openPourForBottle}
-                  onPourBarProduct={openPourForBarProduct}
+                  onPourBarProduct={(productId) => setTasting({ productId })}
                 />
               }
             />
@@ -124,12 +109,11 @@ export function App() {
       </Suspense>
 
       <Suspense fallback={null}>
-        {tastingOpen && (
+        {tasting && (
           <QuickTastingDrawer
-            open={tastingOpen}
-            onOpenChange={setTastingOpen}
-            initialBottleId={tastingBottleId}
-            initialProductId={tastingProductId}
+            open
+            onOpenChange={(open) => !open && setTasting(null)}
+            target={tasting}
           />
         )}
         {intakeOpen && (

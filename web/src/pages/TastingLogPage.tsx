@@ -254,7 +254,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
                     {` · ${t.tasted_on}`}
                     {t.poured_ml ? ` · ${t.poured_ml}ml` : ""}
                     {t.place ? ` · ${t.place}` : ""}
-                    {t.bottle_id ? "" : " · 비보유"}
+                    {t.bottle_id ? "" : " · 병 없이"}
                   </span>
                 }
                 note={t.note || [t.nose, t.palate, t.finish].filter(Boolean).join(" · ")}
@@ -297,7 +297,7 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
                       </p>
                     </div>
                     <div className="flex items-center gap-1">
-                      {!t.bottle_id && <Badge tone="accent">바/비보유</Badge>}
+                      {!t.bottle_id && <Badge tone="accent">병 없이</Badge>}
                       <span className="tabular-nums mr-1 text-sm font-bold whitespace-nowrap text-[var(--accent)]">
                         {formatRating(t.rating)}
                       </span>
