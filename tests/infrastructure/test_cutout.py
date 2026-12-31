@@ -113,6 +113,41 @@ def test_white_can_with_a_visible_outline_is_cut() -> None:
     assert _alpha(cut, 150, 500) == 255 and _alpha(cut, 20, 500) == 0
 
 
+def _bottle() -> tuple[Image.Image, ImageDraw.ImageDraw]:
+    """흰 배경 위의 목이 가는 병."""
+    image = Image.new("RGB", (400, 800), WHITE)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((175, 80, 225, 260), fill=(70, 40, 20))
+    draw.rectangle((130, 260, 270, 720), fill=(70, 40, 20))
+    return image, draw
+
+
+@pytest.mark.parametrize(
+    "white_part",
+    [
+        pytest.param((130, 400, 240, 520), id="옆면까지 이어진 흰 라벨"),
+        pytest.param((170, 200, 230, 262), id="목을 가로지르는 흰 띠"),
+        pytest.param((185, 80, 215, 240), id="속이 비치는 병목"),
+    ],
+)
+def test_photo_is_kept_whole_when_part_of_the_bottle_would_be_lost(
+    white_part: tuple[int, int, int, int],
+) -> None:
+    """배경색과 같은 부분으로 배경이 새어 들면 한쪽이 파이거나 목이 떨어져 나간다."""
+    image, draw = _bottle()
+    assert remove_plain_background(image) is not None
+    draw.rectangle(white_part, fill=WHITE)
+    assert remove_plain_background(image) is None
+
+
+def test_notch_under_a_plastic_bottle_is_not_damage() -> None:
+    image, draw = _bottle()
+    draw.polygon([(180, 720), (220, 720), (200, 680)], fill=WHITE)
+    cut = remove_plain_background(image)
+    assert cut is not None
+    assert _alpha(cut, 200, 715) == 0 and _alpha(cut, 200, 600) == 255
+
+
 def test_opaque_photo_with_transparent_margins_loses_its_background_too() -> None:
     """투명한 여백 안에 흰 배경 사진이 통째로 든 그림."""
     image = Image.new("RGBA", (600, 1000), (0, 0, 0, 0))

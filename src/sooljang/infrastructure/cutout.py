@@ -2,8 +2,8 @@
 
 축소본의 가장자리부터 배경색과 비슷한 화소를 따라가 "바깥"을 정한다. 병 안쪽의 흰 라벨이나
 투명한 유리는 바깥과 이어지지 않으므로 남는다. 원래 해상도에서는 바깥과 맞닿은 몇 화소만
-배경색과의 차이로 다듬는다. 배경이 고르지 않은 사진과, 윤곽이 없어 병을 파먹게 되는 사진은
-건드리지 않는다.
+배경색과의 차이로 다듬는다. 배경이 고르지 않은 사진과, 윤곽이 없어 병을 파먹거나 병의 일부를
+잃게 되는 사진은 건드리지 않는다.
 """
 
 from __future__ import annotations
@@ -26,6 +26,9 @@ _BACKGROUND_SHARE = (0.05, 0.97)
 #: 넘으면 흰 병이나 흰 라벨을 배경으로 보고 파먹은 것이다. 실제 상품 사진 249장으로 정했다.
 _CLEAR_EDGE = 32
 _FAINT_SHARE = 0.1
+#: 병은 좌우가 같고 가운데가 차 있다. 그렇지 않은 줄이 이 비율을 넘으면 배경색과 같은 라벨이나
+#: 투명한 유리로 배경이 새어 든 것이다. 실제 상품 사진 559장으로 정했다.
+_BROKEN_ROWS = 0.03
 
 
 def remove_plain_background(image: Image.Image) -> Image.Image | None:
@@ -40,10 +43,13 @@ def remove_plain_background(image: Image.Image) -> Image.Image | None:
     low, high = _BACKGROUND_SHARE
     if not low <= sum(outside) / len(outside) <= high:
         return None
-    parts = _main_parts(outside, small.size)
-    if _faint_share(small, outside, parts, color) > _FAINT_SHARE:
+    parts = _large_parts(outside, small.width)
+    solid = _mask(parts, small.size)
+    if _faint_share(small, outside, solid, color) > _FAINT_SHARE:
         return None
-    return _refine(rgb, parts.filter(ImageFilter.MedianFilter(3)), color)
+    if _broken_rows(outside, parts[0], small.width) > _BROKEN_ROWS:
+        return None
+    return _refine(rgb, solid.filter(ImageFilter.MedianFilter(3)), color)
 
 
 def drop_small_parts(image: Image.Image) -> Image.Image:
@@ -54,7 +60,7 @@ def drop_small_parts(image: Image.Image) -> Image.Image:
     empty = bytearray(value < 24 for value in small.tobytes())
     if all(empty):
         return image
-    kept = _main_parts(empty, small.size).filter(ImageFilter.MaxFilter(5))
+    kept = _mask(_large_parts(empty, small.width), small.size).filter(ImageFilter.MaxFilter(5))
     result = image.copy()
     result.putalpha(ImageChops.darker(alpha, kept.resize(image.size, Image.Resampling.BILINEAR)))
     return result
@@ -153,21 +159,24 @@ def _outside(image: Image.Image, color: Color) -> bytearray:
     return outside
 
 
-def _main_parts(empty: bytearray, size: tuple[int, int]) -> Image.Image:
-    """`empty` 가 아닌 화소를 덩어리로 나눠 큰 것만 남긴 마스크."""
+def _large_parts(empty: bytearray, width: int) -> list[list[int]]:
+    """`empty` 가 아닌 화소의 덩어리 가운데 큰 것. 가장 큰 것이 맨 앞이다."""
     visited = bytearray(empty)
     parts: list[list[int]] = []
     start = visited.find(0)
     while start >= 0:
         visited[start] = 1
-        parts.append([start, *_spread(visited, [start], size[0], lambda _here, _there: True)])
+        parts.append([start, *_spread(visited, [start], width, lambda _here, _there: True)])
         start = visited.find(0, start)
-    largest = max(len(part) for part in parts)
-    kept = bytearray(len(empty))
+    parts.sort(key=len, reverse=True)
+    return [part for part in parts if len(part) >= len(parts[0]) * _SMALL_PART]
+
+
+def _mask(parts: Iterable[list[int]], size: tuple[int, int]) -> Image.Image:
+    kept = bytearray(size[0] * size[1])
     for part in parts:
-        if len(part) >= largest * _SMALL_PART:
-            for i in part:
-                kept[i] = 255
+        for i in part:
+            kept[i] = 255
     return Image.frombytes("L", size, bytes(kept))
 
 
@@ -178,6 +187,32 @@ def _faint_share(image: Image.Image, outside: bytearray, parts: Image.Image, col
     inner = ImageChops.darker(_difference(image, color), parts).filter(ImageFilter.MaxFilter(5))
     counts = inner.histogram(edge)
     return sum(counts[:_CLEAR_EDGE]) / max(1, sum(counts))
+
+
+def _broken_rows(outside: bytearray, body: list[int], width: int) -> float:
+    """병의 높이에서 한쪽이 파이거나 가운데가 빈 줄과, 위로 떨어져 나간 목이 차지하는 비율."""
+    kept = bytearray(len(outside))
+    for i in body:
+        kept[i] = 1
+    top, bottom = min(body) // width, max(body) // width + 1
+    rows = [kept[y * width : (y + 1) * width] for y in range(top, bottom)]
+    edges = [(row.find(1), row.rfind(1)) for row in rows]
+    axis = sorted(left + right for left, right in edges)[len(edges) // 2] / 2
+    span = max(right - left for left, right in edges) + 1
+
+    def near_axis(reach: float) -> slice:
+        return slice(max(0, int(axis - reach * span)), int(axis + reach * span) + 1)
+
+    middle, neck = near_axis(0.02), near_axis(0.05)
+    filled = [any(row[middle]) for row in rows]
+    # 페트병 바닥의 홈은 파인 것이 아니므로 가운데가 마지막으로 차 있는 줄까지만 본다.
+    base = len(filled) - filled[::-1].index(True) if any(filled) else len(filled)
+    broken = sum(
+        abs((left + right) / 2 - axis) > 0.06 * span or (y < base and not filled[y])
+        for y, (left, right) in enumerate(edges)
+    )
+    lost = sum(not all(outside[y * width : (y + 1) * width][neck]) for y in range(top))
+    return (broken + lost) / len(rows)
 
 
 def _refine(rgb: Image.Image, solid: Image.Image, color: Color) -> Image.Image:
