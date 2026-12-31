@@ -220,6 +220,8 @@ class RecommendationFeedbackOut(RecommendationVote):
 class SimilarProductOut(BaseModel):
     product_id: uuid.UUID
     product_name: str
+    category_path: list[str] = Field(default_factory=list)
+    cover_attachment_id: uuid.UUID | None = None
     score: float
     shared_flavors: list[str] = Field(default_factory=list)
     axis_differences: dict[str, float] = Field(default_factory=dict)

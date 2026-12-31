@@ -3779,6 +3779,10 @@ export interface components {
             product_id: string;
             /** Product Name */
             product_name: string;
+            /** Category Path */
+            category_path?: string[];
+            /** Cover Attachment Id */
+            cover_attachment_id?: string | null;
             /** Score */
             score: number;
             /** Shared Flavors */

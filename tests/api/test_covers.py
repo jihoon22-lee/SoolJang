@@ -293,3 +293,27 @@ def test_database_refuses_a_cover_without_product_or_source(
     _call(api_client, partial(insert, product_id=product, source=source))
     with pytest.raises(IntegrityError, match="uq_attachment_live_cover"):
         _call(api_client, partial(insert, product_id=product, source=source))
+
+
+def test_similar_drinks_carry_their_own_cover_and_category(
+    api_client: TestClient, api_user_id: uuid.UUID, prefix: str
+) -> None:
+    whisky = api_client.post(f"{prefix}/categories", json={"name": "위스키"}).json()
+    malt = api_client.post(
+        f"{prefix}/categories", json={"name": "싱글몰트", "parent_id": whisky["id"]}
+    ).json()
+    drinks = [
+        api_client.post(
+            f"{prefix}/products", json={"name": name, "category_id": malt["id"]}
+        ).json()["id"]
+        for name in ("기준 술", "사진 있는 술", "사진 없는 술")
+    ]
+    _set_cover(api_client, api_user_id, drinks[0], color="navy")
+    cover = _set_cover(api_client, api_user_id, drinks[1])
+
+    rows = api_client.get(f"{prefix}/products/{drinks[0]}/similar").json()
+    assert {row["product_id"]: row["cover_attachment_id"] for row in rows} == {
+        drinks[1]: cover,
+        drinks[2]: None,
+    }
+    assert [row["category_path"] for row in rows] == [["위스키", "싱글몰트"]] * 2
