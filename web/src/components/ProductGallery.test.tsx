@@ -195,7 +195,10 @@ describe("대표 이미지와 내 사진 갤러리", () => {
 
     vi.mocked(api.productPhotos).mockResolvedValue(gallery([photo("b")], null));
     click("삭제");
-    await waitFor(() => expect(screen.getByText("1 / 1")).toBeInTheDocument());
+    // 한 장만 남으면 넘길 것이 없으므로 화살표와 장 수를 보이지 않는다.
+    await waitFor(() => expect(screen.queryByText(/^\d+ \/ \d+$/)).toBeNull());
+    expect(screen.queryByRole("button", { name: "다음 사진" })).toBeNull();
+    expect(screen.getByRole("button", { name: "사진 삭제" })).toBeInTheDocument();
     expect(api.deleteAttachment).toHaveBeenLastCalledWith("a");
     vi.mocked(api.productPhotos).mockResolvedValue(gallery([], null));
     click("사진 삭제");

@@ -84,9 +84,11 @@ export function PhotoViewer({
             <Dialog.Title className="min-w-0 flex-1 truncate pl-1 text-sm font-semibold">
               {name}
             </Dialog.Title>
-            <span className="tabular-nums text-sm text-[#f2ece1]/75">
-              {index + 1} / {items.length}
-            </span>
+            {items.length > 1 && (
+              <span className="tabular-nums text-sm text-[#f2ece1]/75">
+                {index + 1} / {items.length}
+              </span>
+            )}
             <Dialog.Close className={CONTROL} aria-label="닫기">
               <X className="h-5 w-5" />
             </Dialog.Close>
@@ -112,24 +114,28 @@ export function PhotoViewer({
                 isCover ? "cover-tile w-full max-w-xl p-6" : "max-w-full",
               )}
             />
-            <button
-              type="button"
-              aria-label="이전 사진"
-              disabled={index <= 0}
-              onClick={() => move(-1)}
-              className={cn(CONTROL, "absolute top-1/2 left-3 -translate-y-1/2 bg-black/50")}
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              aria-label="다음 사진"
-              disabled={index >= items.length - 1}
-              onClick={() => move(1)}
-              className={cn(CONTROL, "absolute top-1/2 right-3 -translate-y-1/2 bg-black/50")}
-            >
-              <ChevronRight className="h-5 w-5" />
-            </button>
+            {items.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="이전 사진"
+                  disabled={index <= 0}
+                  onClick={() => move(-1)}
+                  className={cn(CONTROL, "absolute top-1/2 left-3 -translate-y-1/2 bg-black/50")}
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="다음 사진"
+                  disabled={index >= items.length - 1}
+                  onClick={() => move(1)}
+                  className={cn(CONTROL, "absolute top-1/2 right-3 -translate-y-1/2 bg-black/50")}
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
