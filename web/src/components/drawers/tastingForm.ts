@@ -71,7 +71,15 @@ export function upgradeTasting(fields: Partial<TastingDraft>): TastingDraft {
   return { ...ADDED_LATER, ...fields, ...unused } as TastingDraft;
 }
 
-const TARGET_AND_AMOUNT = new Set(["mode", "bottleId", "productId", "pouredMl", "left"]);
+const TARGET_AND_AMOUNT = new Set([
+  "mode",
+  "bottleId",
+  "productId",
+  "newName",
+  "newCategoryId",
+  "pouredMl",
+  "left",
+]);
 
 /** 술과 양은 다시 고르기 쉽다. 그 밖에 적은 것이 있을 때만 초안으로 남긴다. */
 export function isWorthKeeping(fields: TastingDraft, initial: TastingDraft): boolean {
@@ -167,17 +175,17 @@ export function pourChoices(
   return choices;
 }
 
-/** 맥주·도수 낮은 탁주·미니어처는 대개 한 번에 비운다. 남은 양을 모르는 병은 넘겨짚지 않는다. */
+/** 맥주와 미니어처는 대개 한 번에 비운다. 남은 양을 모르는 병은 넘겨짚지 않는다. */
 export function defaultPour(
   path: string[],
   abv: string | number | null | undefined,
   target: PourTarget | null,
 ): Pour {
   const glass = glassMl(path, abv);
-  const group = categoryAccentOf(path);
-  const light = group === "beer" || (group === "traditional" && glass === 200);
-  if (target && roomIn(target) !== null && (light || target.volumeMl <= glass * 2))
-    return wholeOf(target);
+  const small = categoryAccentOf(path) === "beer" || (target?.volumeMl ?? 0) <= glass * 2;
+  if (target && roomIn(target) !== null && small) return wholeOf(target);
+  // 다 마신 뒤에 적는 큰 병은 그날 얼마나 마셨는지 알 수 없다. 어림한 양을 사실처럼 남기지 않는다.
+  if (target?.status === "finished") return { pouredMl: "", left: "" };
   return pourChoices(path, abv, target)[0] ?? { pouredMl: "", left: "" };
 }
 

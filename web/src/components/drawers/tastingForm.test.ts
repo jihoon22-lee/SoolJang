@@ -86,24 +86,25 @@ describe("술에 맞는 한 잔", () => {
     ]);
   });
 
-  it("맥주와 도수 낮은 탁주, 작은 병은 한 병을 다 마신 것으로 시작한다", () => {
+  it("맥주와 작은 병은 한 병을 다 마신 것으로, 나머지는 한 잔으로 시작한다", () => {
     const start = (path: string[], abv: string | null, target: PourTarget | null) => {
       const { pouredMl, left } = defaultPour(path, abv, target);
       return [pouredMl, left];
     };
     expect(start(BEER, "5", unopened(500))).toEqual(["500", "0"]);
     expect(start(BEER, "5", open(500, 200))).toEqual(["200", "0"]);
-    expect(start(MAKGEOLLI, "6", unopened(750))).toEqual(["750", "0"]);
+    expect(start(MAKGEOLLI, "6", unopened(750))).toEqual(["200", ""]);
+    expect(start(MAKGEOLLI, "6", unopened(360))).toEqual(["360", "0"]);
     expect(start(MAKGEOLLI, "12", unopened(500))).toEqual(["90", ""]);
     expect(start(WHISKY, "46", unopened(50))).toEqual(["50", "0"]);
     expect(start(WHISKY, "46", unopened(700))).toEqual(["30", ""]);
     // 남은 양을 모르는 병을 묻지 않고 비우지는 않는다.
     expect(start(BEER, "5", open(500, null))).toEqual(["250", ""]);
     expect(start(BEER, "5", null)).toEqual(["250", ""]);
-    expect(start(BEER, "5", { status: "finished", volumeMl: 500, remainingMl: 0 })).toEqual([
-      "500",
-      "",
-    ]);
+    const finished = (volumeMl: number) => ({ status: "finished", volumeMl, remainingMl: 0 });
+    expect(start(BEER, "5", finished(500))).toEqual(["500", ""]);
+    // 큰 병은 여러 날에 걸쳐 비웠을 수 있어 양을 비워 둔다.
+    expect(start(WHISKY, "46", finished(700))).toEqual(["", ""]);
   });
 
   it("손대지 않은 양은 병을 따라가고, 적은 양은 그대로 둔다", () => {
@@ -254,7 +255,8 @@ describe("보내는 내용", () => {
       false,
     );
     expect(isWorthKeeping({ ...initial, rating: 7 }, initial)).toBe(true);
-    expect(isWorthKeeping({ ...initial, newName: "새 술" }, initial)).toBe(true);
+    expect(isWorthKeeping({ ...initial, newName: "새 술" }, initial)).toBe(false);
+    expect(isWorthKeeping({ ...initial, newName: "새 술", note: "향이 좋다" }, initial)).toBe(true);
   });
 });
 

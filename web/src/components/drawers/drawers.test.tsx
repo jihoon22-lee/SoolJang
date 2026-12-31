@@ -137,7 +137,7 @@ describe("v2 Drawers", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "장소" }), {
       target: { value: "몰트바" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "함께한 사람" }));
+    fireEvent.click(screen.getByRole("button", { name: "누구와" }));
     fireEvent.change(screen.getByRole("textbox", { name: "함께한 사람" }), {
       target: { value: "친구" },
     });
@@ -593,7 +593,7 @@ describe("v2 Drawers", () => {
     fireEvent.change(screen.getByLabelText("여운"), { target: { value: "길다" } });
     fireEvent.click(screen.getByRole("button", { name: "장소 집" }));
     fireEvent.change(screen.getByRole("textbox", { name: "장소" }), { target: { value: "바" } });
-    fireEvent.click(screen.getByRole("button", { name: "함께한 사람 혼술" }));
+    fireEvent.click(screen.getByRole("button", { name: "누구와 혼술" }));
     fireEvent.change(screen.getByRole("textbox", { name: "함께한 사람" }), {
       target: { value: "친구" },
     });

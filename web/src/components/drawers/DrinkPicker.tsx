@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Search } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ApiError, api, type DrinkableBottleItem, type ProductItem } from "@/api/client";
 import { BottleVisual, Button, Input, SelectField, Skeleton } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
@@ -223,7 +223,8 @@ export function ChosenDrink({
 export function DrinkPicker({ onPick }: { onPick: (choice: Choice) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const heading = useRef<HTMLHeadingElement>(null);
+  // 휴대폰에서는 자판이 목록을 가리므로 마우스를 쓰는 화면에서만 바로 적게 한다.
+  const [typing] = useState(() => window.matchMedia("(pointer: fine)").matches);
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [expanded, setExpanded] = useState({ open: false, stock: false });
@@ -281,11 +282,10 @@ export function DrinkPicker({ onPick }: { onPick: (choice: Choice) => void }) {
   const failed = [open, products].filter((query) => query.isError);
   const loading = open.isPending || products.isPending;
   return (
-    <section className="space-y-4">
+    // 결과가 줄어도 창 높이가 바뀌지 않아야 적는 동안 찾기 칸이 움직이지 않는다.
+    <section className="min-h-[calc(92vh-7.75rem)] space-y-4 md:min-h-0">
       <div>
-        <h3 ref={heading} tabIndex={-1} className="mb-1.5 text-sm font-semibold focus:outline-none">
-          무엇을 마셨나요?
-        </h3>
+        <h3 className="mb-1.5 text-sm font-semibold">무엇을 마셨나요?</h3>
         <div className="relative">
           <Search
             className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
@@ -293,6 +293,7 @@ export function DrinkPicker({ onPick }: { onPick: (choice: Choice) => void }) {
           />
           <Input
             type="search"
+            data-autofocus={typing || undefined}
             aria-label="술 찾기"
             value={search}
             onChange={(e) => setSearch(e.target.value)}

@@ -257,7 +257,7 @@ export function Rating10Picker({
             <button
               type="button"
               onClick={() => onChange(null)}
-              className="text-[11px] text-[var(--ink-muted)] underline hover:text-[var(--ink)]"
+              className="-my-3.5 -mr-2 min-h-11 px-2 text-[11px] text-[var(--ink-muted)] underline hover:text-[var(--ink)]"
             >
               초기화
             </button>

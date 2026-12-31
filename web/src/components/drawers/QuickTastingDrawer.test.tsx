@@ -406,7 +406,7 @@ describe("곁들여 남기는 것", () => {
     expect(screen.queryByLabelText("시음 날짜")).toBeNull();
     await pick("단골 바");
     expect(screen.getByRole("button", { name: "장소 단골 바" })).toBeInTheDocument();
-    click("함께한 사람");
+    click("누구와");
     await pick("친구");
     click("기록 저장");
     await waitFor(() => expect(sent()).toMatchObject({ place: "단골 바", companions: "친구" }));
@@ -419,7 +419,9 @@ describe("곁들여 남기는 것", () => {
       next_cursor: null,
     });
     const first = show({ bottleId: "b1", productId: "p1" });
-    expect(await screen.findByText("지난번 2025년 3월 4일 · 8 / 10 · 꿀 향")).toBeInTheDocument();
+    expect(
+      await screen.findByText("지난 기록 · 2025년 3월 4일 · 8 / 10 · 꿀 향"),
+    ).toBeInTheDocument();
     first.unmount();
     vi.mocked(api.listTastings).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(api.getProduct).mockResolvedValue({

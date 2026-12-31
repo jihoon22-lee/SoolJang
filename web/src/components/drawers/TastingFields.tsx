@@ -9,7 +9,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "@/api/client";
 import {
   Button,
@@ -64,6 +64,20 @@ interface FieldsProps {
 
 type Panel = "date" | "place" | "companions";
 
+/** 눌러서 편 칸이 저장 줄 아래에 숨지 않게 한다. 처음부터 펴진 칸은 창을 움직이지 않는다. */
+function useRevealed(shown: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  const before = useRef(shown);
+  useEffect(() => {
+    if (before.current === shown) return;
+    before.current = shown;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (shown)
+      ref.current?.scrollIntoView?.({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+  }, [shown]);
+  return ref;
+}
+
 export function TastingFields({
   id,
   values,
@@ -85,6 +99,12 @@ export function TastingFields({
     queryFn: () => api.listTastings({ limit: 100 }),
     enabled: panel === "place" || panel === "companions",
   });
+  const recentItems =
+    panel === "place" || panel === "companions"
+      ? recentValues(recent.data?.items ?? [], panel)
+      : [];
+  // 최근 값이 늦게 도착해 칸이 길어지면 한 번 더 맞춘다.
+  const opened = useRevealed(panel ? `${panel} ${recentItems.length}` : "");
 
   return (
     <>
@@ -124,7 +144,7 @@ export function TastingFields({
           />
           <InfoButton
             icon={Users}
-            label="함께한 사람"
+            label="누구와"
             value={values.companions}
             open={panel === "companions"}
             onClick={() => toggle("companions")}
@@ -154,40 +174,42 @@ export function TastingFields({
           )}
         </div>
 
-        {panel === "date" && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[0, 1].map((back) => {
-              const day = dayBefore(back);
-              return (
-                <Chip
-                  key={back}
-                  pressed={values.tastedOn === day}
-                  onClick={() => update({ tastedOn: day })}
-                >
-                  {back ? "어제" : "오늘"}
-                </Chip>
-              );
-            })}
-            <Input
-              type="date"
-              aria-label="시음 날짜"
-              value={values.tastedOn}
-              onChange={(e) => update({ tastedOn: e.target.value })}
-              className="w-auto flex-1"
+        <div ref={opened} className="scroll-mb-28 empty:hidden">
+          {panel === "date" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[0, 1].map((back) => {
+                const day = dayBefore(back);
+                return (
+                  <Chip
+                    key={back}
+                    pressed={values.tastedOn === day}
+                    onClick={() => update({ tastedOn: day })}
+                  >
+                    {back ? "어제" : "오늘"}
+                  </Chip>
+                );
+              })}
+              <Input
+                type="date"
+                aria-label="시음 날짜"
+                value={values.tastedOn}
+                onChange={(e) => update({ tastedOn: e.target.value })}
+                className="w-auto flex-1"
+              />
+            </div>
+          )}
+          {(panel === "place" || panel === "companions") && (
+            <RecentInput
+              key={panel}
+              label={panel === "place" ? "장소" : "함께한 사람"}
+              placeholder={panel === "place" ? "집, 단골 바" : "혼자, 친구"}
+              maxLength={panel === "place" ? 200 : undefined}
+              value={values[panel]}
+              recent={recentItems}
+              onChange={(value) => update({ [panel]: value })}
             />
-          </div>
-        )}
-        {(panel === "place" || panel === "companions") && (
-          <RecentInput
-            key={panel}
-            label={panel === "place" ? "장소" : "함께한 사람"}
-            placeholder={panel === "place" ? "집, 단골 바" : "혼자, 친구"}
-            maxLength={panel === "place" ? 200 : undefined}
-            value={values[panel]}
-            recent={recentValues(recent.data?.items ?? [], panel)}
-            onChange={(value) => update({ [panel]: value })}
-          />
-        )}
+          )}
+        </div>
         {photos && photos.files.length > 0 && (
           <ul aria-label="붙일 사진" className="flex flex-wrap gap-2">
             {photos.files.map((file, index) => (
@@ -359,7 +381,16 @@ export function PourAmount({
         { label: "1/4", ml: Math.round(target.volumeMl * 0.25) },
       ].filter(({ ml }) => poured + ml <= target.volumeMl)
     : [];
+  // 여럿이 나눠 마셔 내 잔은 한두 잔이어도 병은 비었을 수 있다.
   const canEmpty = target && target.status !== "finished" && (unknown || pour.pouredMl !== whole);
+  const emptied = canEmpty && (
+    <Chip
+      pressed={pour.left === "0"}
+      onClick={() => onChange({ ...pour, left: pour.left === "0" ? "" : "0" })}
+    >
+      병을 비웠음
+    </Chip>
+  );
 
   return (
     <fieldset className="min-w-0 space-y-2">
@@ -408,10 +439,11 @@ export function PourAmount({
           />
           ml
         </span>
+        {!unknown && emptied}
       </div>
-      {(unknown || canEmpty) && (
+      {unknown && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {unknown && <span className="text-xs text-[var(--ink-muted)]">병에 남은 양</span>}
+          <span className="text-xs text-[var(--ink-muted)]">병에 남은 양</span>
           {fractions.map(({ label, ml }) => (
             <Chip
               key={label}
@@ -423,14 +455,7 @@ export function PourAmount({
               {label}
             </Chip>
           ))}
-          {canEmpty && (
-            <Chip
-              pressed={pour.left === "0"}
-              onClick={() => onChange({ ...pour, left: pour.left === "0" ? "" : "0" })}
-            >
-              병을 비웠음
-            </Chip>
-          )}
+          {emptied}
         </div>
       )}
       {after && (
@@ -462,6 +487,7 @@ function SenseDetails({
     Object.keys(values.sensory).length +
     values.flavorTags.length;
   const [open, setOpen] = useState(written > 0);
+  const revealed = useRevealed(open ? "open" : "");
   const [typed, setTyped] = useState("");
   const taxonomy = useQuery({
     queryKey: ["tastings", "taxonomy"],
@@ -517,7 +543,10 @@ function SenseDetails({
   }
 
   return (
-    <div className="rounded-xl border border-[var(--border)]">
+    <div
+      ref={revealed}
+      className="scroll-mt-4 scroll-mb-28 rounded-xl border border-[var(--border)]"
+    >
       <button
         type="button"
         aria-expanded={open}
@@ -633,7 +662,7 @@ function SenseScale({
 }) {
   return (
     <fieldset className="flex items-center gap-2 border-0 p-0">
-      <legend className="float-left w-20 text-xs text-[var(--ink-muted)]">{label}</legend>
+      <legend className="float-left w-16 text-xs text-[var(--ink-muted)]">{label}</legend>
       <div className="grid min-w-0 flex-1 grid-cols-5 gap-1">
         {[1, 2, 3, 4, 5].map((score) => {
           const word = score === 1 ? low : score === 5 ? high : "";

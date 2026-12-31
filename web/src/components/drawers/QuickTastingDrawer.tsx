@@ -393,7 +393,7 @@ function useLastRecord({ productId, product }: Drink): string | null {
     [head, rating != null && formatRating(rating), words?.trim()].filter(Boolean).join(" · ");
   if (tasting)
     return line(
-      `지난번 ${spokenDate(tasting.tasted_on)}`,
+      `지난 기록 · ${spokenDate(tasting.tasted_on)}`,
       tasting.rating,
       tasting.note || tasting.palate || tasting.nose,
     );
