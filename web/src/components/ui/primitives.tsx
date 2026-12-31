@@ -72,7 +72,7 @@ export function FieldLabel({
   hint?: string | undefined;
 }) {
   return (
-    <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 break-keep">
+    <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
       <label htmlFor={htmlFor} className="text-xs font-medium text-[var(--ink-muted)]">
         {children}
       </label>
@@ -193,7 +193,7 @@ export function EmptyState({
       {icon && <div className="mb-3 text-[var(--ink-muted)]">{icon}</div>}
       <p className="font-display text-base font-bold text-[var(--ink)]">{title}</p>
       {description && (
-        <p className="mt-1.5 max-w-sm text-sm break-keep text-[var(--ink-muted)]">{description}</p>
+        <p className="mt-1.5 max-w-sm text-sm text-[var(--ink-muted)]">{description}</p>
       )}
       {action && <div className="mt-4">{action}</div>}
     </div>

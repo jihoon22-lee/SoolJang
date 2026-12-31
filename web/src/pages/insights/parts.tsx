@@ -1,11 +1,10 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChevronDown } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Schemas, StoryPick } from "@/api/client";
 import { RowItem, RowList } from "@/components/RowList";
-import { Button, QueryErrorState } from "@/components/ui/primitives";
+import { MoreButton } from "@/components/ui/Fold";
+import { QueryErrorState } from "@/components/ui/primitives";
 import { formatPoints } from "@/format";
-import { cn } from "@/lib/cn";
 
 /** 인사이트의 한 단락. 제목 아래에는 무엇을 근거로 했는지만 적는다. */
 export function Section({
@@ -21,9 +20,7 @@ export function Section({
     <section aria-label={title} className="min-w-0 space-y-3">
       <div>
         <h2 className="font-display text-xl font-bold">{title}</h2>
-        {basis && (
-          <p className="tabular-nums mt-1 text-xs break-keep text-[var(--ink-muted)]">{basis}</p>
-        )}
+        {basis && <p className="tabular-nums mt-1 text-xs text-[var(--ink-muted)]">{basis}</p>}
       </div>
       {children}
     </section>
@@ -65,59 +62,9 @@ export function Loaded<T>({
 /** 말할 근거가 아직 모자랄 때, 무엇을 남기면 채워지는지 적는다. */
 export function NotYet({ children }: { children: ReactNode }) {
   return (
-    <p className="rounded-2xl border border-dashed border-[var(--border-strong)] px-4 py-5 text-sm leading-relaxed break-keep text-[var(--ink-muted)]">
+    <p className="rounded-2xl border border-dashed border-[var(--border-strong)] px-4 py-5 text-sm leading-relaxed text-[var(--ink-muted)]">
       {children}
     </p>
-  );
-}
-
-/** 누르면 근거가 펼쳐지는 줄. 펼치기 전에는 안쪽을 그리지도 불러오지도 않는다. */
-export function Fold({
-  summary,
-  className,
-  children,
-}: {
-  summary: ReactNode;
-  className?: string;
-  children: ReactNode;
-}) {
-  const [opened, setOpened] = useState(false);
-  return (
-    <details onToggle={(event) => event.currentTarget.open && setOpened(true)}>
-      <summary
-        className={cn(
-          "flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-lg py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] [&::-webkit-details-marker]:hidden",
-          className,
-        )}
-      >
-        {summary}
-        <ChevronDown
-          aria-hidden="true"
-          className="h-4 w-4 shrink-0 text-[var(--ink-muted)] transition-transform motion-reduce:transition-none [details[open]>summary>&]:rotate-180"
-        />
-      </summary>
-      {opened && children}
-    </details>
-  );
-}
-
-/** 앞의 몇 줄만 보이는 목록을 끝까지 편다. */
-export function MoreButton({
-  open,
-  rest,
-  unit,
-  onToggle,
-}: {
-  open: boolean;
-  rest: number;
-  unit: string;
-  onToggle: () => void;
-}) {
-  if (rest <= 0) return null;
-  return (
-    <Button size="sm" variant="ghost" aria-expanded={open} onClick={onToggle}>
-      {open ? "접기" : `${rest}${unit} 더 보기`}
-    </Button>
   );
 }
 

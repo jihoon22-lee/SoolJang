@@ -104,7 +104,7 @@ function TastingEditor({ tasting, onClose, onSaved }: EditProps & { tasting: Tas
             size="sm"
           />
           <div className="min-w-0">
-            <p className="line-clamp-2 text-sm font-semibold break-keep">{tasting.product_name}</p>
+            <p className="line-clamp-2 text-sm font-semibold">{tasting.product_name}</p>
             <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
               {formatCategoryPath(tasting.category_path?.slice(-1))}
             </p>

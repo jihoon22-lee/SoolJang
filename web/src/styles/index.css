@@ -80,6 +80,12 @@
     min-height: 100%;
   }
 
+  /* 한글은 낱말 가운데에서 줄을 바꾸지 않는다. 한 줄보다 긴 낱말만 자른다. */
+  body {
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+
   h1,
   h2,
   .font-display {

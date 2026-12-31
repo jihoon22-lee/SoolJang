@@ -716,7 +716,7 @@ function SenseScale({
               aria-label={`${label} ${score}${word ? ` ${word}` : ""}`}
               onClick={() => onChange(pressed ? undefined : score)}
               className={cn(
-                "flex min-h-11 items-center justify-center rounded-lg px-0.5 text-center text-[11px] leading-tight break-keep focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] md:min-h-9",
+                "flex min-h-11 items-center justify-center rounded-lg px-0.5 text-center text-[11px] leading-tight focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] md:min-h-9",
                 pressed
                   ? "bg-[var(--accent)] font-semibold text-[var(--accent-ink)]"
                   : "bg-[var(--surface-raised)] text-[var(--ink-muted)] hover:text-[var(--ink)]",

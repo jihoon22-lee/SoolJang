@@ -10,7 +10,7 @@ type Entry = Schemas["RankingEntryOut"];
 /** 점수마다 이름을 이만큼만 늘어놓는다. */
 const NAMES = 12;
 /** 사진 없이 이름만 있는 링크라 휴대폰에서는 누를 자리를 넓힌다. */
-const TAP = "inline-flex min-h-11 min-w-0 items-center break-keep md:min-h-0";
+const TAP = "inline-flex min-h-11 min-w-0 items-center md:min-h-0";
 
 export function Rankings() {
   const query = useQuery({

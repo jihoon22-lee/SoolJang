@@ -25,9 +25,7 @@ export function DrinkNow({ story, onPourBottle }: { story: Story; onPourBottle: 
                   </span>
                 </h3>
                 {group.note && (
-                  <p className="tabular-nums text-xs break-keep text-[var(--ink-muted)]">
-                    {group.note}
-                  </p>
+                  <p className="tabular-nums text-xs text-[var(--ink-muted)]">{group.note}</p>
                 )}
               </div>
               <PickList

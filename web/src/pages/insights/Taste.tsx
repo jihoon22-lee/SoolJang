@@ -2,9 +2,10 @@ import { useState } from "react";
 import { Link } from "react-router";
 import type { Schemas, Story } from "@/api/client";
 import { Columns } from "@/components/Columns";
+import { Fold, MoreButton } from "@/components/ui/Fold";
 import { BottleVisual, Card } from "@/components/ui/primitives";
 import { formatMoney, formatPoints } from "@/format";
-import { Fold, MoreButton, NotYet, PickRow, Points, Section } from "./parts";
+import { NotYet, PickRow, Points, Section } from "./parts";
 
 /** 내 취향을 문장으로 먼저 말하고, 종류·맛·값의 근거를 그 아래에 둔다. */
 export function Taste({ story }: { story: Story }) {
@@ -12,7 +13,7 @@ export function Taste({ story }: { story: Story }) {
   return (
     <Section title="내 취향">
       {story.taste.length > 0 ? (
-        <p className="font-display max-w-3xl text-[1.375rem] leading-[1.75] break-keep sm:text-[1.75rem] sm:leading-[1.65]">
+        <p className="font-display max-w-3xl text-[1.375rem] leading-[1.75] sm:text-[1.75rem] sm:leading-[1.65]">
           {/* "피트·훈연" 같은 이름은 가운뎃점에서 줄을 나누지 않는다. */}
           {story.taste.join(" ").replaceAll("·", "\u2060·\u2060")}
         </p>
@@ -25,12 +26,12 @@ export function Taste({ story }: { story: Story }) {
         </NotYet>
       )}
       {rated > 0 && (
-        <p className="tabular-nums text-xs break-keep text-[var(--ink-muted)]">
+        <p className="tabular-nums text-xs text-[var(--ink-muted)]">
           점수를 남긴 술 {rated}종 · 술마다 준 점수의 평균 {formatPoints(story.mean)} · 8점 이상{" "}
           {story.liked_count}종
         </p>
       )}
-      <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
+      <div className="grid items-start gap-4 xl:grid-cols-[3fr_2fr]">
         {types.length > 0 && <Types types={types} />}
         <div className="grid min-w-0 gap-4">
           {words.length > 0 && <Words words={words} />}
@@ -50,7 +51,7 @@ function Types({ types }: { types: Schemas["StoryTypeOut"][] }) {
   const clear = types.filter((type) => type.stance !== "even");
   const brief = clear.length > 0 ? clear : types.slice(0, 6);
   return (
-    <Card className="min-w-0 p-4">
+    <Card className="@container min-w-0 p-4">
       <div className="flex items-end gap-3 text-[11px] text-[var(--ink-muted)]">
         <h3 className="font-display min-w-0 flex-1 text-base font-bold text-[var(--ink)]">
           종류마다 준 점수
@@ -89,12 +90,12 @@ function TypeRow({ type }: { type: Schemas["StoryTypeOut"] }) {
       summary={
         <>
           <span className="min-w-0 flex-1">
-            <span className="block font-semibold break-keep wrap-anywhere">{type.name}</span>
+            <span className="block font-semibold wrap-anywhere">{type.name}</span>
             <span className="tabular-nums block text-xs text-[var(--ink-muted)]">
               {type.count}종
             </span>
           </span>
-          <span className="flex shrink-0 gap-1 max-sm:hidden">
+          <span className="flex shrink-0 gap-1 @max-md:hidden">
             {type.favorites.map((drink) => (
               <BottleVisual
                 key={drink.id}
@@ -124,7 +125,7 @@ function TypeRow({ type }: { type: Schemas["StoryTypeOut"] }) {
       }
     >
       <div className="space-y-2 pb-3">
-        <p className="tabular-nums text-xs leading-relaxed break-keep text-[var(--ink-muted)]">
+        <p className="tabular-nums text-xs leading-relaxed text-[var(--ink-muted)]">
           {given.reverse().join(" · ")}
         </p>
         {type.words.length > 0 && (
@@ -156,7 +157,7 @@ function Words({ words }: { words: Schemas["StoryWordOut"][] }) {
   return (
     <Card className="min-w-0 p-4">
       <h3 className="font-display text-base font-bold">점수가 갈린 맛</h3>
-      <p className="mt-0.5 text-xs break-keep text-[var(--ink-muted)]">
+      <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
         그 맛을 적은 술을 같은 종류의 다른 술과 견준 평균 차이
       </p>
       <ul className="mt-1 divide-y divide-[var(--border)]">
@@ -168,9 +169,7 @@ function Words({ words }: { words: Schemas["StoryWordOut"][] }) {
                 summary={
                   <>
                     <span className="min-w-0 flex-1">
-                      <span className="block font-semibold break-keep wrap-anywhere">
-                        {word.word}
-                      </span>
+                      <span className="block font-semibold wrap-anywhere">{word.word}</span>
                       <span className="tabular-nums block text-xs text-[var(--ink-muted)]">
                         {word.count}종
                       </span>
@@ -230,7 +229,7 @@ function Prices({ prices }: { prices: Schemas["StoryPriceOut"][] }) {
       </div>
       {prices.map((price) => (
         <table key={price.path.join("/")} className="tabular-nums w-full text-xs">
-          <caption className="pb-1 text-left text-sm break-keep">{price.sentence}</caption>
+          <caption className="pb-1 text-left text-sm">{price.sentence}</caption>
           <thead className="sr-only">
             <tr>
               <th scope="col">100ml 값</th>

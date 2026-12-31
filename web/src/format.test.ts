@@ -4,6 +4,7 @@ import {
   formatAbv,
   formatBottleStatus,
   formatCategoryPath,
+  formatCount,
   formatDate,
   formatDays,
   formatMoney,
@@ -33,6 +34,12 @@ it("가까운 날은 말로, 먼 날은 해까지 읽는다", () => {
   // "…부터"처럼 기간을 적을 때는 오늘도 날짜로 적는다.
   expect(plainDate("2027-01-01", "2027-01-01")).toBe("1월 1일");
   expect(plainDate("2026-12-31", "2027-01-01")).toBe("2026년 12월 31일");
+});
+
+it("수는 천 단위로 끊고, 모르는 수를 0이라고 적지 않는다", () => {
+  expect(formatCount(1730)).toBe("1,730");
+  expect(formatCount(0)).toBe("0");
+  expect(formatCount(undefined)).toBe("—");
 });
 
 describe("formatMoney", () => {

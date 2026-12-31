@@ -1,8 +1,9 @@
 import { Link } from "react-router";
 import type { Schemas, Story } from "@/api/client";
+import { Fold } from "@/components/ui/Fold";
 import { Card } from "@/components/ui/primitives";
 import { formatMoney, formatPercent } from "@/format";
-import { Fold, NotYet, PickList, Points, Section } from "./parts";
+import { NotYet, PickList, Points, Section } from "./parts";
 
 const rating = ({ drink }: Schemas["StoryPickOut"]) => <Points value={drink.rating} />;
 
@@ -51,7 +52,7 @@ export function NextBuys({ story }: { story: Story }) {
       {sameMoney.length > 0 && (
         <Card className="p-4">
           <h3 className="font-display text-base font-bold">같은 돈이면</h3>
-          <ul className="mt-2 space-y-2 text-sm leading-relaxed break-keep">
+          <ul className="mt-2 space-y-2 text-sm leading-relaxed">
             {sameMoney.map((sentence) => (
               <li key={sentence}>{sentence}</li>
             ))}
@@ -89,7 +90,7 @@ export function Spending({ story }: { story: Story }) {
                 // 묶은 "기타"와 이름이 "기타"인 주종은 다른 줄이다.
                 <li key={row.category_id ?? row.name} className="space-y-1.5">
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-sm font-semibold break-keep">
+                    <span className="text-sm font-semibold">
                       {row.category_id ? (
                         <Link
                           to={`/cellar?category_id=${row.category_id}&in_stock=true`}

@@ -23,6 +23,10 @@ export function formatMoney(value: Money, options?: { short?: boolean }): string
   return `${amount.toLocaleString("ko-KR", { maximumFractionDigits: 0 })}원`;
 }
 
+export function formatCount(count: number | null | undefined): string {
+  return count == null ? "—" : count.toLocaleString("ko-KR");
+}
+
 export function formatVolume(volumeMl: number | null | undefined): string {
   if (volumeMl === null || volumeMl === undefined) return "—";
   if (volumeMl >= 1000 && volumeMl % 1000 === 0) return `${volumeMl / 1000}L`;

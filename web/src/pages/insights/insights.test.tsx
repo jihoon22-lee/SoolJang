@@ -109,7 +109,7 @@ function show() {
 }
 const part = (name: string) => screen.findByRole("region", { name });
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
-/** 접힌 줄을 편다. jsdom은 눌러도 toggle을 알리지 않아 브라우저가 하는 일을 대신한다. */
+/** 접힌 줄을 편다. toggle은 누른 뒤에 따로 오므로, 기다리지 않고 바로 편다. */
 function unfold(text: string | RegExp, within_: HTMLElement = document.body) {
   const details = within(within_).getByText(text).closest("details");
   if (!details) throw new Error(`접힌 줄이 없습니다: ${text}`);

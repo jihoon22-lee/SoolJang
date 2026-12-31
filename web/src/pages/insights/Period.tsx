@@ -3,8 +3,10 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api, type PeriodInsights, type Schemas, type TimeSeriesPoint } from "@/api/client";
 import { Columns } from "@/components/Columns";
+import { Fold } from "@/components/ui/Fold";
 import { Card, Chip, SelectField, Skeleton } from "@/components/ui/primitives";
 import {
+  formatCount,
   formatMoney,
   formatPoints,
   formatRating,
@@ -12,7 +14,7 @@ import {
   plainDate,
   todayLocal,
 } from "@/format";
-import { Fold, Loaded, NotYet, Section } from "./parts";
+import { Loaded, NotYet, Section } from "./parts";
 
 const PERIODS = { all: "전체 기간", year: "올해", "6m": "최근 6개월" } as const;
 export type PeriodKey = keyof typeof PERIODS;
@@ -83,17 +85,17 @@ function Figures({ insights, within }: { insights: PeriodInsights; within: boole
           <Figure
             label="쓴 돈"
             value={insights.purchases_count > 0 ? formatMoney(insights.spend_total) : "—"}
-            basis={`${insights.bottles_bought}병 구매`}
+            basis={`${formatCount(insights.bottles_bought)}병 구매`}
           />
           <Figure
             label="시음"
-            value={`${insights.tastings_count}회`}
+            value={`${formatCount(insights.tastings_count)}회`}
             basis={`마신 양 ${formatVolume(insights.poured_ml_total)}`}
           />
           <Figure
             label="시음 점수의 평균"
             value={formatPoints(insights.avg_tasting_rating)}
-            basis={`점수를 적은 시음 ${insights.rated_tastings_count}회`}
+            basis={`점수를 적은 시음 ${formatCount(insights.rated_tastings_count)}회`}
           />
         </dl>
       </Card>
@@ -133,7 +135,7 @@ function Figures({ insights, within }: { insights: PeriodInsights; within: boole
         </>
       )}
       {undated + unpriced > 0 && (
-        <ul className="tabular-nums space-y-1 text-xs break-keep text-[var(--ink-muted)]">
+        <ul className="tabular-nums space-y-1 text-xs text-[var(--ink-muted)]">
           {undated > 0 && (
             <li>
               산 날을 적지 않은 구매 {undated}건은{" "}
