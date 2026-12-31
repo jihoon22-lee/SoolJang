@@ -1,4 +1,4 @@
-"""통계·인사이트·향미 프로필 API 스키마 (v2.0)."""
+"""통계·인사이트 API 스키마 (v2.0)."""
 
 from __future__ import annotations
 
@@ -22,8 +22,9 @@ class RankingsOut(BaseModel):
     by_bottle_price: list[RankingEntryOut]
     by_total_spend: list[RankingEntryOut]
     by_price_per_100ml: list[RankingEntryOut]
-    by_personal_rating: list[RankingEntryOut]
-    by_value_for_money: list[RankingEntryOut] = Field(default_factory=list)
+    by_personal_rating: list[RankingEntryOut] = Field(
+        description="마지막 순위와 점수가 같은 술은 limit 을 넘어도 함께 보낸다"
+    )
 
 
 class CategoryStatOut(BaseModel):
@@ -103,25 +104,6 @@ class TimeSeriesPointOut(BaseModel):
     poured_ml: int = 0
 
 
-class FlavorStatOut(BaseModel):
-    tag: str
-    count: int
-    avg_rating: Decimal | None = None
-
-
-class SensoryAverageOut(BaseModel):
-    axis: str
-    label: str
-    average: Decimal | None = None
-    sample_count: int = 0
-
-
-class FlavorProfileOut(BaseModel):
-    top_flavors: list[FlavorStatOut]
-    sensory_averages: list[SensoryAverageOut]
-    total_tastings: int
-
-
 class PeriodInsightsOut(BaseModel):
     date_from: date | None
     date_to: date | None
@@ -131,19 +113,11 @@ class PeriodInsightsOut(BaseModel):
     tastings_count: int
     poured_ml_total: int
     avg_tasting_rating: Decimal | None
+    rated_tastings_count: int = Field(description="평균에 넣은, 평점을 적은 시음 수")
     monthly_series: list[TimeSeriesPointOut]
     unrated_in_stock_count: int = Field(description="전체 보유 제품 중 대표 평점 미기록 제품 수")
     missing_price_purchases_count: int = Field(description="전체 구매 중 실구매가 미기록 건수")
-
-
-class RebuyCandidateOut(BaseModel):
-    product_id: uuid.UUID
-    product_name: str
-    effective_rating: Decimal
-    avg_paid_price: Decimal | None = None
-    price_per_100ml: Decimal | None = None
-    value_for_money: Decimal | None = None
-    consumed_count: int = 0
+    undated_purchases_count: int = Field(description="전체 구매 중 구매일 미기록 건수")
 
 
 def _decimal(value: Any) -> Decimal:

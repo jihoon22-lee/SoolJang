@@ -5,7 +5,7 @@
 - 제품 소프트 삭제 시 시음·캘린더·통계 연쇄 제외
 - 유사 보틀 추천 (GET /products/{id}/similar)
 - 음용 우선 추천 (GET /bottles/drink-soon) 및 전통주 증류주 보관 기한 분류
-- 재구매 추천 후보 (GET /stats/rebuy-candidates)
+- 다시 살 만한 술 (GET /stats/story)
 - 전체 컬렉션 내보내기 (GET /exports/collection?format=json|csv, 수식 주입 방어)
 - 이미지 25MP/10000px 제한, 실저장 해상도 기록, OCR 단일 패스 리사이즈
 - AI 프로바이더 504 타임아웃 매핑 및 레이트 리밋(429)
@@ -114,15 +114,15 @@ def test_soft_delete_product_cascades_to_tastings_calendar_and_stats(
 
     cal_before = api_client.get(f"{prefix}/tastings/calendar", params={"month": "2026-11"}).json()
     assert len(cal_before) == 1
+    assert api_client.get(f"{prefix}/stats/story").json()["rated_count"] == 1
 
     # 제품 소프트 삭제
     assert api_client.delete(f"{prefix}/products/{pid}").status_code == 204
 
-    # 캘린더·향미 통계·기간 인사이트에서 제외되어야 한다
+    # 캘린더와 인사이트에서 제외되어야 한다
     cal_after = api_client.get(f"{prefix}/tastings/calendar", params={"month": "2026-11"}).json()
     assert cal_after == []
-    flavors_after = api_client.get(f"{prefix}/stats/flavors").json()
-    assert flavors_after["top_flavors"] == []
+    assert api_client.get(f"{prefix}/stats/story").json()["rated_count"] == 0
 
 
 def test_similar_products_drink_soon_rebuy_and_collection_export(
@@ -161,7 +161,7 @@ def test_similar_products_drink_soon_rebuy_and_collection_export(
         },
     ).json()
 
-    # p1 구매 후 소진 (재구매 추천 후보)
+    # p1 구매 후 소진 (다시 살 만한 술)
     pu1 = api_client.post(
         f"{prefix}/purchases",
         json={
@@ -233,10 +233,13 @@ def test_similar_products_drink_soon_rebuy_and_collection_export(
     assert drink_soon[0]["id"] == b3["id"]
     assert drink_soon[0]["shelf_life_advice"]["level"] == "drink_soon"
 
-    # 3) 재구매 추천 후보
-    rebuy = api_client.get(f"{prefix}/stats/rebuy-candidates").json()
-    assert any(item["product_id"] == p1["id"] for item in rebuy)
-    assert all(item["product_id"] != p3["id"] for item in rebuy)  # p3는 보유 중
+    # 3) 다시 살 만한 술과 먼저 비울 술. p3는 보유 중이고 홈과 같은 안내를 쓴다.
+    story = api_client.get(f"{prefix}/stats/story").json()
+    assert [item["drink"]["id"] for item in story["rebuy"]["items"]] == [p1["id"]]
+    [soon] = [group for group in story["now"] if group["key"] == "soon"]
+    [pick] = soon["picks"]["items"]
+    assert (pick["drink"]["id"], pick["bottle_id"]) == (p3["id"], b3["id"])
+    assert pick["reason"] == drink_soon[0]["shelf_life_advice"]["label"]
 
     # 4) 전체 컬렉션 JSON / CSV 내보내기 + CSV 수식 주입 방어
     exp_json = api_client.get(f"{prefix}/exports/collection", params={"format": "json"})

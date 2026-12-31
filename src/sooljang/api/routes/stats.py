@@ -1,4 +1,4 @@
-"""통계·인사이트·향미 프로필 라우터 (v2.0)."""
+"""통계·인사이트 라우터 (v2.0)."""
 
 from __future__ import annotations
 
@@ -11,13 +11,11 @@ from sooljang.api.deps import SessionDep, UserDep
 from sooljang.api.errors import ValidationFailedError
 from sooljang.api.schemas.stats import (
     CategoryStatOut,
-    FlavorProfileOut,
     PeriodInsightsOut,
     PivotCellOut,
     PivotRequest,
     RankingEntryOut,
     RankingsOut,
-    RebuyCandidateOut,
     StatsSummaryOut,
     StoryOut,
     TimeSeriesPointOut,
@@ -32,11 +30,9 @@ from sooljang.application.stats import (
     StatsSummary,
     TimeSeriesPoint,
     get_category_rollup,
-    get_flavor_profile,
     get_period_insights,
     get_pivot,
     get_rankings,
-    get_rebuy_candidates,
     get_summary,
     get_timeseries,
 )
@@ -62,7 +58,6 @@ def _rankings_out(rankings: Rankings) -> RankingsOut:
         by_total_spend=[_entry_out(e) for e in rankings.by_total_spend],
         by_price_per_100ml=[_entry_out(e) for e in rankings.by_price_per_100ml],
         by_personal_rating=[_entry_out(e) for e in rankings.by_personal_rating],
-        by_value_for_money=[_entry_out(e) for e in rankings.by_value_for_money],
     )
 
 
@@ -82,7 +77,7 @@ def _timeseries_point_out(point: TimeSeriesPoint) -> TimeSeriesPointOut:
     return TimeSeriesPointOut.model_validate(point, from_attributes=True)
 
 
-@router.get("/rankings", response_model=RankingsOut, summary="랭킹 5종")
+@router.get("/rankings", response_model=RankingsOut, summary="랭킹 4종")
 async def list_rankings(
     session: SessionDep,
     user_id: UserDep,
@@ -146,12 +141,6 @@ async def timeseries(
     return [_timeseries_point_out(point) for point in points]
 
 
-@router.get("/flavors", response_model=FlavorProfileOut, summary="내 취향 향미·감각 프로필")
-async def flavor_profile(session: SessionDep, user_id: UserDep) -> FlavorProfileOut:
-    data = await get_flavor_profile(session, user_id=user_id)
-    return FlavorProfileOut(**data)
-
-
 @router.get(
     "/story", response_model=StoryOut, summary="기록에서 고른 취향·돈값·지금 마실 술과 그 근거"
 )
@@ -170,17 +159,3 @@ async def period_insights(
     data = await get_period_insights(session, user_id=user_id, date_from=date_from, date_to=date_to)
     data["monthly_series"] = [_timeseries_point_out(p) for p in data["monthly_series"]]
     return PeriodInsightsOut(**data)
-
-
-@router.get(
-    "/rebuy-candidates",
-    response_model=list[RebuyCandidateOut],
-    summary="재구매 추천 후보 (평점 8점 이상 · 재고 0 · 다 마신 이력 있음)",
-)
-async def rebuy_candidates(
-    session: SessionDep,
-    user_id: UserDep,
-    limit: Annotated[int, Query(ge=1, le=30)] = 8,
-) -> list[RebuyCandidateOut]:
-    rows = await get_rebuy_candidates(session, user_id=user_id, limit=limit)
-    return [RebuyCandidateOut(**row) for row in rows]

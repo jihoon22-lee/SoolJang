@@ -183,13 +183,9 @@ def test_non_owned_tasting_integrates_effective_rating_and_insights(
     assert rankings["by_personal_rating"][0]["product_id"] == pid
     assert rankings["by_personal_rating"][0]["value"] == "9.0"
 
-    # 향미 프로필 & 감각 평균
-    flavors = api_client.get(f"{prefix}/stats/flavors").json()
-    assert flavors["total_tastings"] == 2
-    assert flavors["top_flavors"][0]["tag"] == "꿀"
-    assert flavors["top_flavors"][0]["count"] == 2
-    body_axis = next(a for a in flavors["sensory_averages"] if a["axis"] == "body")
-    assert body_axis["average"] == "4.0"
+    # 병 없이 마신 술도 내 취향의 점수에 들어간다
+    story = api_client.get(f"{prefix}/stats/story").json()
+    assert (story["rated_count"], story["liked_count"], story["mean"]) == (1, 1, "9.0")
 
     # 월별 음주 캘린더 & 기간 인사이트 & 향미 taxonomy
     calendar = api_client.get(f"{prefix}/tastings/calendar", params={"month": "2026-05"})

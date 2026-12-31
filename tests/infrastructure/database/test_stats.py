@@ -21,7 +21,6 @@ from sooljang.application.stats import (
     get_period_insights,
     get_pivot,
     get_rankings,
-    get_rebuy_candidates,
     get_summary,
     get_timeseries,
 )
@@ -407,10 +406,7 @@ async def test_stats_only_transfer_aggregate_rows_and_ignore_deleted_or_foreign_
         counts.clear()
         rankings = await get_rankings(session, user_id=user_id, limit=1)
         assert rankings.by_total_spend[0].value == Decimal("200")
-        assert counts == [5]
-        counts.clear()
-        candidates = await get_rebuy_candidates(session, user_id=user_id, limit=3)
-        assert len(candidates) == 3 and all(row["consumed_count"] == 2 for row in candidates)
-        assert counts == [3]
+        # 가격 순위 셋은 하나씩, 평점은 점수가 같은 열두 종을 모두 읽는다.
+        assert counts == [3 + 12]
     finally:
         event.remove(connection, "after_cursor_execute", record_rows)
