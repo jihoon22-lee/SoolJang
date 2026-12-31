@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -168,6 +169,36 @@ describe("UI primitives, Toast, ModalDrawer, ErrorBoundary", () => {
     expect(screen.getByText("서버 연결 끊김")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("창 위에 뜬 알림", () => {
+  it("알림을 닫아도 창은 남고, 창 밖을 누르면 창이 닫힌다", async () => {
+    function Page() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Drawer open={open} onOpenChange={setOpen} title="기록">
+          <ToastHarness />
+        </Drawer>
+      );
+    }
+    render(
+      <ToastProvider>
+        <Page />
+      </ToastProvider>,
+    );
+    // 창이 열린 동안 body는 pointer-events: none이라 검사를 끄고 누른다.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(screen.getByRole("button", { name: "오류" }));
+    const message = screen.getByText("오류 발생");
+    await user.click(within(message.closest("output") as HTMLElement).getByLabelText("닫기"));
+    expect(screen.queryByText("오류 발생")).toBeNull();
+    // 바깥을 눌렀는지는 누른 다음 차례에 판정한다.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByRole("dialog", { name: "기록" })).toBeInTheDocument();
+
+    await user.click(document.body);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 

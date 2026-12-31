@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronLeft, ChevronRight, ExternalLink, ImageDown, Trash2, X } from "lucide-react";
 import { type TouchEvent, useRef } from "react";
 import { attachmentUrl, type GalleryItem } from "@/api/client";
-import { useReturnFocus } from "@/components/ui/ModalDrawer";
+import { useDialogContent } from "@/components/ui/ModalDrawer";
 import { safeHttpUrl, todayLocal } from "@/format";
 import { cn } from "@/lib/cn";
 
@@ -42,7 +42,7 @@ export function PhotoViewer({
   onReplaceCover: () => void;
 }) {
   const touch = useRef<{ x: number; y: number } | null>(null);
-  const focus = useReturnFocus();
+  const content = useDialogContent();
   const index = items.findIndex((item) => item.id === current.id);
   const isCover = current.kind === "cover";
   const source = current.source;
@@ -68,9 +68,9 @@ export function PhotoViewer({
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black" />
-        {/* 삭제 확인 창(z-40·50)이 이 화면 위에 덮이도록 배경과 같은 층에 둔다. */}
+        {/* 삭제 확인 창의 배경이 이 화면까지 덮도록 다른 창과 같은 층(z-40)에 둔다. */}
         <Dialog.Content
-          {...focus}
+          {...content}
           className="fixed inset-0 z-40 flex flex-col text-[#f2ece1] focus:outline-none"
           onKeyDown={(event) => {
             if (event.key === "ArrowLeft") move(-1);
