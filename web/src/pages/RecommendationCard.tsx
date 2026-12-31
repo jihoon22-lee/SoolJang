@@ -12,7 +12,7 @@ const AXIS: Record<string, string> = {
   sweetness: "당도",
   acidity: "산미",
   intensity: "향 강도",
-  finish: "피니시 길이",
+  finish: "여운 길이",
 };
 type Vote = "helpful" | "irrelevant" | null;
 

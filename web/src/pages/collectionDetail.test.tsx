@@ -804,7 +804,7 @@ describe("추천 이유와 피드백", () => {
     expect(screen.getByText("공통 향미 · 바닐라 · 꿀")).toBeInTheDocument();
     expect(screen.getByText("바디감 +1.25")).toBeInTheDocument();
     expect(screen.getByText("산미 -0.5")).toBeInTheDocument();
-    expect(screen.getByText("피니시 길이 0")).toBeInTheDocument();
+    expect(screen.getByText("여운 길이 0")).toBeInTheDocument();
     expect(screen.getByText("시음 평점 3건")).toBeInTheDocument();
     expect(screen.getByText(/같은 주종으로 추천/)).toBeInTheDocument();
     const [first, second] = screen.getAllByRole("button", { name: "도움돼요" });

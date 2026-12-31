@@ -14,7 +14,7 @@ SENSORY_AXES: tuple[tuple[str, str], ...] = (
     ("sweetness", "당도"),
     ("acidity", "산미"),
     ("intensity", "향 강도"),
-    ("finish", "피니시 길이"),
+    ("finish", "여운 길이"),
 )
 
 # 1점과 5점이 무엇을 뜻하는지 알려 주는 말이다. 숫자만으로는 사람마다 다르게 읽는다.
