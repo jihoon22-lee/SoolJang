@@ -41,6 +41,7 @@ from sooljang.domain.cover_match import (
     FoundImage,
     Reading,
     is_certain,
+    is_shown,
     rank,
     search_query,
 )
@@ -243,15 +244,27 @@ async def _candidates(
     return candidates
 
 
-def _certain(drink: Drink, candidates: Sequence[Candidate], best: int | None) -> list[Candidate]:
-    """묻지 않고 써도 되는 후보. AI 가 가장 낫다고 한 것이 맨 앞이다."""
-    sure = [
-        candidate
-        for candidate in candidates
-        if candidate.reading is not None
-        and max(candidate.views.width, candidate.views.height) >= MIN_COVER_SIDE
-        and is_certain(drink, candidate.reading, candidate.image)
-    ]
+def _certain(
+    drink: Drink, named: Drink, candidates: Sequence[Candidate], best: int | None
+) -> list[Candidate]:
+    """묻지 않고 써도 되는 후보. AI 가 가장 낫다고 한 것이 맨 앞이다.
+
+    AI 가 알려 준 표기까지 담은 `named` 는 등록한 이름을 쓴 페이지에서도 같은 술이 확인될 때만
+    믿는다. 표기를 잘못 짚으면 엉뚱한 술의 페이지와 라벨이 서로 맞아떨어지기 때문이다.
+    """
+    read = [(c, c.reading) for c in candidates if c.reading is not None]
+
+    def confirmed(by: Drink) -> list[Candidate]:
+        return [
+            c
+            for c, reading in read
+            if max(c.views.width, c.views.height) >= MIN_COVER_SIDE
+            and is_certain(by, reading, c.image)
+        ]
+
+    sure = confirmed(drink)
+    if not sure and any(is_shown(drink, reading, c.image) for c, reading in read):
+        sure = confirmed(named)
     return sorted(sure, key=lambda candidate: candidate.number != best)
 
 
@@ -333,7 +346,7 @@ async def find_cover(
     candidates = [replace(c, reading=comparison.readings.get(c.number)) for c in candidates]
 
     applied: Attachment | None = None
-    sure = _certain(drink, candidates, comparison.best) if cover is None else []
+    sure = _certain(drink, named, candidates, comparison.best) if cover is None else []
     made = await _make_cover(sure)
     if made is not None and await _still_waiting(session, user_id, product_id, drink):
         pick, processed = made

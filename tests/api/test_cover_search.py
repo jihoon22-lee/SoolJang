@@ -69,6 +69,8 @@ class Internet:
         self.search_answers: list[httpx.Response | Exception] = []
         self.spelling: dict[str, Any] | Exception = {"label_name": "Imaginary 12 Years"}
         self.verdict: dict[str, Any] | Exception = {"same": "yes", "year": None, "whole": True}
+        #: 페이지 제목에 따라 달라지는 답.
+        self.verdict_by_title: dict[str, dict[str, Any]] = {}
         #: AI 가 비교하는 동안 벌어지는 일.
         self.while_comparing: Callable[[], Awaitable[None]] = _nothing
         self.queries: list[str] = []
@@ -103,7 +105,11 @@ class Internet:
         else:
             await self.while_comparing()
             pictures = json.loads(sent["user_prompt"].split("\n", 1)[1])["pictures"]
-            data = {"pictures": [{"n": row["n"], **self.verdict} for row in pictures], "best": 1}
+            read = [
+                {"n": row["n"], **self.verdict, **self.verdict_by_title.get(row["page_title"], {})}
+                for row in pictures
+            ]
+            data = {"pictures": read, "best": 1}
         if isinstance(data, Exception):
             raise data
         return AiResponse(text="", data=data, provider=sent["provider"], model=sent["model"])
@@ -190,6 +196,39 @@ def test_picture_whose_background_comes_off_is_used_first(
     internet.title = f"{NAME} 원액"
     found = _search(api_client, prefix, other)
     assert (found["status"], found["cover"]["source"]["image_url"]) == ("applied", PICTURE)
+
+
+@pytest.mark.usefixtures("keys")
+@pytest.mark.parametrize(
+    ("registered_page", "status"),
+    [
+        pytest.param({"same": "yes", "whole": False}, "applied", id="같은 술을 상자와 함께 실음"),
+        pytest.param({"same": "unsure", "whole": False}, "choose", id="같은 술인지 알 수 없음"),
+    ],
+)
+def test_other_spelling_counts_once_a_page_with_the_registered_name_backs_it(
+    api_client: TestClient,
+    prefix: str,
+    internet: Internet,
+    registered_page: dict[str, Any],
+    status: str,
+) -> None:
+    """AI 가 알려 준 표기는 틀릴 수 있다. 등록한 이름을 쓴 페이지에서도 확인될 때만 믿는다."""
+    boxed, clean = "https://cdn.example/boxed.png", "https://cdn.example/clean.png"
+    internet.pictures = {boxed: _photo("navy"), clean: _photo()}
+    pages = {f"{NAME} 선물 상자": boxed, "Imaginary 12 Years Old 70cl": clean}
+    internet.search_answers = [
+        httpx.Response(
+            200,
+            json={"results": [{"url": f"https://shop{n}.example", "title": title, "image": image}]},
+        )
+        for n, (title, image) in enumerate(pages.items())
+    ]
+    internet.verdict_by_title = {f"{NAME} 선물 상자": registered_page}
+    found = _search(api_client, prefix, _create(api_client, prefix))
+    assert found["status"] == status
+    if status == "applied":
+        assert found["cover"]["source"]["image_url"] == clean
 
 
 @pytest.mark.usefixtures("keys")

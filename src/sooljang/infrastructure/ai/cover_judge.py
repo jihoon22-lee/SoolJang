@@ -35,8 +35,9 @@ COMPARE_PROMPT = (
     "For every picture answer:\n"
     '- same: "yes" only if the label shows the same producer and the same expression. Age, '
     "batch, cask, strength, grade (VS, VSOP, XO), colour, grape, vineyard and sub-brand must all "
-    'agree with the recorded name. A sibling of the same brand is "no". Use "unsure" when the '
-    "label is too small, hidden or lacks the detail that tells siblings apart.\n"
+    'agree with the recorded name. A sibling of the same brand is "no", and so is a picture '
+    "without a bottle, can or label of a drink, such as a logo, a place, people or a notice. Use "
+    '"unsure" when the label is too small, hidden or lacks the detail that tells siblings apart.\n'
     "- year: the vintage year printed on the label, or null.\n"
     "- whole: true only if exactly one bottle or can is shown complete, upright and sharp, and "
     "nothing (text, price tag, watermark) covers it. A plain background is best. Boxes, several "

@@ -137,17 +137,18 @@ def rank(drink: Drink, images: Iterable[FoundImage], *, limit: int) -> list[Foun
     return kept
 
 
+def is_shown(drink: Drink, reading: Reading, image: FoundImage) -> bool:
+    """이 술의 이름을 쓴 페이지에 정말 이 술의 사진이 있는지."""
+    evidence = _evidence(image)
+    return reading.same == "yes" and any(_named(name, evidence) for name in drink.names)
+
+
 def is_certain(drink: Drink, reading: Reading, image: FoundImage) -> bool:
     """사용자에게 묻지 않고 대표 이미지로 써도 되는지."""
-    if reading.same != "yes" or not reading.whole:
+    if not reading.whole or not is_shown(drink, reading, image):
         return False
-    evidence = _evidence(image)
-    if not any(_named(name, evidence) for name in drink.names):
-        return False
-    if drink.vintage is None:
-        return True
-    return reading.year == drink.vintage or (
-        reading.year is None and str(drink.vintage) in evidence
+    return drink.vintage in (None, reading.year) or (
+        reading.year is None and str(drink.vintage) in _evidence(image)
     )
 
 
