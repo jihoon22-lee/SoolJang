@@ -46,6 +46,7 @@ export function Modal({
   description,
   children,
   size = "md",
+  atTop = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -53,6 +54,8 @@ export function Modal({
   description?: string;
   children: ReactNode;
   size?: "sm" | "md" | "lg";
+  /** 적는 동안 결과가 바뀌는 창. 위에 붙여, 높이가 달라져도 적는 칸이 움직이지 않게 한다. */
+  atTop?: boolean;
 }) {
   const content = useDialogContent();
   return (
@@ -62,14 +65,17 @@ export function Modal({
         <Dialog.Content
           {...content}
           className={cn(
-            "fixed top-1/2 left-1/2 z-40 max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl focus:outline-none sm:p-6",
+            "fixed left-1/2 z-40 w-[calc(100vw-2rem)] -translate-x-1/2 overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-5 shadow-2xl focus:outline-none sm:p-6",
+            atTop
+              ? "top-3 max-h-[calc(100vh-1.5rem)] sm:top-[10vh] sm:max-h-[80vh]"
+              : "top-1/2 max-h-[90vh] -translate-y-1/2",
             size === "sm" && "max-w-md",
             size === "md" && "max-w-xl",
             size === "lg" && "max-w-3xl",
           )}
         >
           <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <Dialog.Title className="font-display text-lg font-bold text-[var(--ink)]">
                 {title}
               </Dialog.Title>
@@ -121,7 +127,7 @@ export function Drawer({
         >
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)] md:hidden" />
           <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <Dialog.Title className="font-display text-lg font-bold text-[var(--ink)]">
                 {title}
               </Dialog.Title>

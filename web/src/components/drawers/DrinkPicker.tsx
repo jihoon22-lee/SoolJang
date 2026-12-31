@@ -163,7 +163,7 @@ export function ChosenDrink({
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="line-clamp-2 text-sm font-semibold break-keep">
+            <p className="line-clamp-2 text-sm font-semibold">
               {drink.name || "술 정보를 불러오는 중"}
             </p>
             <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{meta}</p>
@@ -262,6 +262,8 @@ export function DrinkPicker({ onPick }: { onPick: (choice: Choice) => void }) {
   const stocked = found.filter((p) => (p.metrics?.unopened_count ?? 0) > 0);
   const absent = q ? found.filter((p) => !p.metrics?.in_stock_count) : [];
   const exact = found.some((p) => p.name.trim().toLowerCase() === q.toLowerCase());
+  // 초성만 적었거나 아직 적는 중인 글자는 술 이름이 아니다.
+  const nameable = q !== "" && !/[ㄱ-ㅣ]/.test(q);
 
   const lookup = useMutation({
     mutationFn: (product: ProductItem) => qc.fetchQuery({ ...productBottles(product.id) }),
@@ -402,7 +404,7 @@ export function DrinkPicker({ onPick }: { onPick: (choice: Choice) => void }) {
           />
         )}
       </Section>
-      {q && !loading && !exact && (
+      {nameable && !loading && !exact && (
         <Button
           className="w-full justify-start"
           onClick={() => choose({ mode: "bar", bottleId: "", productId: "" }, q)}
@@ -410,6 +412,11 @@ export function DrinkPicker({ onPick }: { onPick: (choice: Choice) => void }) {
           <Plus className="h-4 w-4 shrink-0" />
           <span className="truncate">‘{q}’ 새 술로 적기</span>
         </Button>
+      )}
+      {q && !nameable && !loading && !failed.length && !openRows.length && !found.length && (
+        <p className="text-sm text-[var(--ink-muted)]">
+          찾는 술이 없습니다. 이름을 끝까지 적으면 새 술로 적을 수 있습니다.
+        </p>
       )}
       {!q && !loading && !failed.length && !openRows.length && !stocked.length && (
         <p className="text-sm text-[var(--ink-muted)]">
@@ -494,7 +501,7 @@ function PickRow({
           size="sm"
         />
         <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-sm font-semibold break-keep">{name}</span>
+          <span className="line-clamp-2 text-sm font-semibold">{name}</span>
           <span className="tabular-nums mt-0.5 block truncate text-xs text-[var(--ink-muted)]">
             {meta}
           </span>

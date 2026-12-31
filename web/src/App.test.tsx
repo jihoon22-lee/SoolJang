@@ -241,6 +241,31 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("빠른 검색은 적기 시작하면 결과만 남겨 휴대폰 자판에 가리지 않게 한다", async () => {
+    vi.mocked(api.listProducts).mockResolvedValue({
+      items: ["2019", "2021"].map((vintage) => ({
+        id: vintage,
+        name: "같은 이름",
+        vintage: Number(vintage),
+        category_path: ["와인", "레드와인"],
+        metrics: { in_stock_count: 1 },
+      })),
+      next_cursor: null,
+    } as unknown as ProductPage);
+    wrap(<CommandPalette open onOpenChange={vi.fn()} onQuickAction={vi.fn()} />);
+    const input = screen.getByPlaceholderText(/초성/);
+    expect(screen.getByText("빠른 실행")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "같은" } });
+    expect(screen.queryByText("빠른 실행")).toBeNull();
+    expect(screen.queryByRole("button", { name: "설정" })).toBeNull();
+    // 이름이 같은 술은 빈티지로 가린다.
+    expect(await screen.findByText("레드와인 · 2019 · 보유 1병")).toBeInTheDocument();
+    expect(screen.getByText("레드와인 · 2021 · 보유 1병")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.getByText("빠른 실행")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "설정" })).toBeInTheDocument();
+  });
+
   it("mounts root App routes and opens drawers via Quick-Log Hub", async () => {
     vi.mocked(api.setupStatus).mockResolvedValue({ needs_setup: false });
     vi.mocked(api.me).mockResolvedValue(USER);

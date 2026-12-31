@@ -322,6 +322,25 @@ describe("술장에 없는 술", () => {
     await screen.findByRole("list", { name: "지금 없는 술" });
     expect(screen.queryByRole("button", { name: /새 술로 적기/ })).toBeNull();
   });
+
+  it("초성만 적었거나 글자를 아직 다 적지 않았으면 그대로 새 술로 만들지 않는다", async () => {
+    vi.mocked(api.listDrinkableBottles).mockResolvedValue([]);
+    vi.mocked(api.listProducts).mockResolvedValue({ items: [], next_cursor: null });
+    show();
+    for (const unfinished of ["ㄱㄹㄷ", "글ㄹ"]) {
+      enter("술 찾기", unfinished);
+      await waitFor(() =>
+        expect(api.listProducts).toHaveBeenLastCalledWith(
+          expect.objectContaining({ q: unfinished }),
+        ),
+      );
+      await screen.findByText(/찾는 술이 없습니다/);
+      expect(screen.queryByRole("button", { name: /새 술로 적기/ })).toBeNull();
+    }
+    enter("술 찾기", "글렌");
+    expect(await screen.findByRole("button", { name: "‘글렌’ 새 술로 적기" })).toBeInTheDocument();
+    expect(screen.queryByText(/찾는 술이 없습니다/)).toBeNull();
+  });
 });
 
 describe("마신 양과 병 상태", () => {
