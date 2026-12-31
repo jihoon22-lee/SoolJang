@@ -41,6 +41,13 @@ export function formatRating(rating: string | number | null | undefined): string
   return Number.isNaN(value) ? "—" : `${trimZeros(value)} / ${MAX_RATING}`;
 }
 
+/** 7.80 → "7.8점". 문장과 좁은 칸에 쓴다. */
+export function formatPoints(rating: string | number | null | undefined): string {
+  if (rating === null || rating === undefined || rating === "") return "—";
+  const value = Number(rating);
+  return Number.isNaN(value) ? "—" : `${trimZeros(value)}점`;
+}
+
 export function formatPercent(ratio: string | number | null | undefined): string {
   if (ratio === null || ratio === undefined || ratio === "") return "—";
   const value = Number(ratio);

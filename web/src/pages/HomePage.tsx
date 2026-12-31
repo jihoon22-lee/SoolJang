@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { api, type DrinkableBottleItem } from "@/api/client";
 import type { ShellQuickActions } from "@/components/AppShell";
 import type { PourBottle } from "@/components/drawers/tastingForm";
+import { PourButton } from "@/components/PourButton";
 import { RowItem, RowList, RowSkeleton } from "@/components/RowList";
 import {
   Badge,
@@ -420,12 +421,4 @@ function ShelfLifeBadge({ bottle }: { bottle: DrinkableBottleItem }) {
   const advice = bottle.shelf_life_advice;
   if (!advice || advice.level === "fresh") return null;
   return <Badge tone={advice.level === "drink_soon" ? "danger" : "warn"}>{advice.label}</Badge>;
-}
-
-function PourButton({ onClick }: { onClick: () => void }) {
-  return (
-    <Button size="sm" variant="secondary" onClick={onClick}>
-      <GlassWater className="h-3.5 w-3.5 text-[var(--accent)]" />한 잔
-    </Button>
-  );
 }

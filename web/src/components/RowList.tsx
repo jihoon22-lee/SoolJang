@@ -63,7 +63,7 @@ export function RowItem({
           ) : (
             <h3 className="line-clamp-2 text-sm font-semibold break-keep">{title}</h3>
           )}
-          {meta && <div className="mt-0.5 text-xs text-[var(--ink-muted)]">{meta}</div>}
+          {meta && <div className="mt-0.5 text-xs break-keep text-[var(--ink-muted)]">{meta}</div>}
           {note && <p className="mt-0.5 truncate text-xs">{note}</p>}
         </div>
         {actions && <div className="flex gap-2 max-md:order-last max-md:w-full">{actions}</div>}

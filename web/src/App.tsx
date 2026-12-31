@@ -101,7 +101,10 @@ export function App() {
               path="/tastings"
               element={<TastingLogPage onOpenQuickPour={quickActions.openQuickPour} />}
             />
-            <Route path="/insights" element={<InsightsWishPage />} />
+            <Route
+              path="/insights"
+              element={<InsightsWishPage onPourBottle={openPourForBottle} />}
+            />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

@@ -8,6 +8,7 @@ import {
   formatDays,
   formatMoney,
   formatPercent,
+  formatPoints,
   formatRating,
   formatValueForMoney,
   formatVendorKind,
@@ -78,6 +79,15 @@ describe("formatRating", () => {
 
   it("없으면 대시로 표시한다", () => {
     expect(formatRating(null)).toBe("—");
+  });
+});
+
+describe("formatPoints", () => {
+  it("한국어 문장에 이어 쓰는 점수로 적고, 없으면 지어내지 않는다", () => {
+    expect(formatPoints("7.80")).toBe("7.8점");
+    expect(formatPoints("9.0")).toBe("9점");
+    expect(formatPoints(0)).toBe("0점");
+    for (const missing of [null, undefined, "", "bad"]) expect(formatPoints(missing)).toBe("—");
   });
 });
 

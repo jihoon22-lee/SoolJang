@@ -50,13 +50,12 @@ export type QualityReport = Schemas["QualityReportOut"];
 export type BarcodeLookup = Schemas["BarcodeLookupOut"];
 
 export type StatsSummary = Schemas["StatsSummaryOut"];
-export type CategoryStat = Schemas["CategoryStatOut"];
 export type RankingsOut = Schemas["RankingsOut"];
 export type TimeSeriesPoint = Schemas["TimeSeriesPointOut"];
 export type PivotCell = Schemas["PivotCellOut"];
-export type FlavorProfile = Schemas["FlavorProfileOut"];
 export type PeriodInsights = Schemas["PeriodInsightsOut"];
-export type RebuyCandidateItem = Schemas["RebuyCandidateOut"];
+export type Story = Schemas["StoryOut"];
+export type StoryPick = Schemas["StoryPickOut"];
 export type SavedView = Schemas["SavedViewOut"];
 export type ImportAnalysis = Schemas["ImportAnalysis"];
 export type ImportCommitResult = Schemas["ImportCommitResult"];
@@ -462,21 +461,15 @@ export const api = {
 
   // --- Stats & Insights ---
   statsSummary: () => request<StatsSummary>("GET", "/stats/summary"),
-  statsByCategory: (include_children = false, params?: Record<string, unknown>) =>
-    request<CategoryStat[]>("GET", "/stats/by-category", {
-      params: { ...params, include_children },
-    }),
+  statsStory: () => request<Story>("GET", "/stats/story"),
   statsRankings: (limit = 10) =>
     request<RankingsOut>("GET", "/stats/rankings", { params: { limit } }),
   statsTimeseries: (params?: Record<string, unknown>) =>
     request<TimeSeriesPoint[]>("GET", "/stats/timeseries", params ? { params } : undefined),
-  statsFlavors: () => request<FlavorProfile>("GET", "/stats/flavors"),
   statsInsights: (params?: Record<string, unknown>) =>
     request<PeriodInsights>("GET", "/stats/insights", params ? { params } : undefined),
   statsPivot: (body: Schemas["PivotRequest"]) =>
     request<PivotCell[]>("POST", "/stats/pivot", { body }),
-  statsRebuyCandidates: (limit = 8) =>
-    request<RebuyCandidateItem[]>("GET", "/stats/rebuy-candidates", { params: { limit } }),
   exportCollectionUrl: (format: "json" | "csv") =>
     `${API_BASE}/exports/collection?format=${format}`,
 
