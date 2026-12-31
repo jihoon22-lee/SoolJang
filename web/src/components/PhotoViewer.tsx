@@ -39,6 +39,8 @@ export function PhotoViewer({
   onDelete: (item: GalleryItem) => void;
 }) {
   const touch = useRef<{ x: number; y: number } | null>(null);
+  // 닫은 뒤 키보드 초점을 되돌릴 자리. 트리거 없이 여는 Radix Dialog는 스스로 되돌리지 않는다.
+  const opener = useRef(document.activeElement);
   const index = items.findIndex((item) => item.id === current.id);
   const isCover = current.kind === "cover";
   const source = current.source;
@@ -63,10 +65,14 @@ export function PhotoViewer({
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/95" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black" />
         {/* 삭제 확인 창(z-40·50)이 이 화면 위에 덮이도록 배경과 같은 층에 둔다. */}
         <Dialog.Content
           className="fixed inset-0 z-40 flex flex-col text-[#f2ece1] focus:outline-none"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (opener.current instanceof HTMLElement) opener.current.focus();
+          }}
           onKeyDown={(event) => {
             if (event.key === "ArrowLeft") move(-1);
             if (event.key === "ArrowRight") move(1);

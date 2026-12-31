@@ -87,6 +87,16 @@ describe("대표 이미지와 내 사진 갤러리", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("크게 보기를 닫으면 열었던 사진으로 키보드 초점이 돌아온다", async () => {
+    open(gallery([photo("a"), photo("b")]));
+    const [opener] = await screen.findAllByRole("button", { name: /내 사진 크게 보기/ });
+    opener?.focus();
+    if (opener) fireEvent.click(opener);
+    expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it("화면을 밀어 넘기고 세로로 움직이거나 두 손가락으로 확대할 때는 넘기지 않는다", async () => {
     open(gallery([photo("a"), photo("b")], null));
     await openFirstPhoto();
