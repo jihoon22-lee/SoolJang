@@ -49,6 +49,8 @@ class ProcessedImage:
     height: int
     sha256: str
     etag: str
+    #: 배경 없이 술만 남은 그림인지.
+    cut_out: bool = False
 
 
 def _validate_dimensions(img: Image.Image) -> None:
@@ -129,6 +131,7 @@ def process_cover_image(raw_bytes: bytes, *, isolate: bool = True) -> ProcessedI
         full_bytes = _encode_webp_inplace(cover, max_px=MEDIUM_MAX_PX, quality=86, method=4)
         width, height = cover.size
         thumb_bytes = _encode_webp_inplace(cover, max_px=THUMB_MAX_PX, quality=80, method=4)
+        cut_out = cover.mode == "RGBA"
     sha256 = hashlib.sha256(full_bytes).hexdigest()
     return ProcessedImage(
         original_bytes=full_bytes,
@@ -140,6 +143,7 @@ def process_cover_image(raw_bytes: bytes, *, isolate: bool = True) -> ProcessedI
         height=height,
         sha256=sha256,
         etag=sha256[:32],
+        cut_out=cut_out,
     )
 
 

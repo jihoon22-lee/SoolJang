@@ -58,6 +58,7 @@ from sooljang.infrastructure.external.web_images import ImageFetchError, WebImag
 from sooljang.infrastructure.media import (
     CandidateViews,
     InvalidImageError,
+    ProcessedImage,
     process_candidate_image,
     process_cover_image,
 )
@@ -71,6 +72,8 @@ SHOWN = 8
 MIN_SIDE = 250
 #: 묻지 않고 대표로 쓰기에 모자라지 않은 긴 변.
 MIN_COVER_SIDE = 400
+#: 배경을 딸 수 있는 사진을 찾으려고 다듬어 보는 확실한 후보 수.
+CUT_TRIES = 3
 MAX_HELD_BYTES = 32 * 1024 * 1024
 DOWNLOADS_AT_ONCE = 6
 DOWNLOAD_SECONDS = 20.0
@@ -240,7 +243,8 @@ async def _candidates(
     return candidates
 
 
-def _certain(drink: Drink, candidates: Sequence[Candidate], best: int | None) -> Candidate | None:
+def _certain(drink: Drink, candidates: Sequence[Candidate], best: int | None) -> list[Candidate]:
+    """묻지 않고 써도 되는 후보. AI 가 가장 낫다고 한 것이 맨 앞이다."""
     sure = [
         candidate
         for candidate in candidates
@@ -248,7 +252,21 @@ def _certain(drink: Drink, candidates: Sequence[Candidate], best: int | None) ->
         and max(candidate.views.width, candidate.views.height) >= MIN_COVER_SIDE
         and is_certain(drink, candidate.reading, candidate.image)
     ]
-    return next((pick for pick in sure if pick.number == best), sure[0] if sure else None)
+    return sorted(sure, key=lambda candidate: candidate.number != best)
+
+
+async def _make_cover(sure: Sequence[Candidate]) -> tuple[Candidate, ProcessedImage] | None:
+    """대표 이미지를 만든다. 술만 딸 수 있는 사진이 있으면 연출 사진보다 먼저 쓴다."""
+    made: tuple[Candidate, ProcessedImage] | None = None
+    for candidate in sure[:CUT_TRIES]:
+        try:
+            image = await run_in_threadpool(process_cover_image, candidate.web.data)
+        except InvalidImageError:
+            continue
+        if image.cut_out:
+            return candidate, image
+        made = made or (candidate, image)
+    return made
 
 
 def _source(image: FoundImage, web: WebImage, match: CoverMatch) -> CoverSource:
@@ -315,21 +333,18 @@ async def find_cover(
     candidates = [replace(c, reading=comparison.readings.get(c.number)) for c in candidates]
 
     applied: Attachment | None = None
-    pick = _certain(drink, candidates, comparison.best) if cover is None else None
-    if pick is not None:
-        try:
-            processed = await run_in_threadpool(process_cover_image, pick.web.data)
-        except InvalidImageError:
-            processed = None  # 다듬을 수 없는 그림이면 사용자가 고르게 한다.
-        if processed is not None and await _still_waiting(session, user_id, product_id, drink):
-            applied = await apply_cover(
-                session,
-                user_id=user_id,
-                product_id=product_id,
-                image=processed,
-                source=_source(pick.image, pick.web, "exact"),
-                upload_dir=settings.upload_dir,
-            )
+    sure = _certain(drink, candidates, comparison.best) if cover is None else []
+    made = await _make_cover(sure)
+    if made is not None and await _still_waiting(session, user_id, product_id, drink):
+        pick, processed = made
+        applied = await apply_cover(
+            session,
+            user_id=user_id,
+            product_id=product_id,
+            image=processed,
+            source=_source(pick.image, pick.web, "exact"),
+            upload_dir=settings.upload_dir,
+        )
     candidates.sort(key=lambda c: (_ORDER.index(c.hint), c.number != comparison.best, c.number))
     worth_asking = any(c.hint != "other" for c in candidates)
     return CoverSearch(

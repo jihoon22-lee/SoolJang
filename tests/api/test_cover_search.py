@@ -48,6 +48,13 @@ def _photo(color: str = "maroon", size: tuple[int, int] = (300, 600)) -> bytes:
     return buffer.getvalue()
 
 
+def _scene() -> bytes:
+    """배경이 고르지 않아 병만 딸 수 없는 합성 사진."""
+    buffer = io.BytesIO()
+    Image.effect_noise((300, 600), 90).convert("RGB").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 async def _nothing() -> None:
     return None
 
@@ -165,6 +172,24 @@ def test_certain_picture_becomes_the_cover_with_its_source(
     # 등록한 이름과 AI 가 알려 준 라벨 표기로 한 번씩 찾는다.
     assert len(internet.queries) == 2
     assert internet.queries[0].startswith(NAME) and "Imaginary 12 Years" in internet.queries[1]
+
+
+@pytest.mark.usefixtures("keys")
+def test_picture_whose_background_comes_off_is_used_first(
+    api_client: TestClient, prefix: str, internet: Internet
+) -> None:
+    """같은 술이 여러 장이면 AI 가 고른 연출 사진보다 병만 딸 수 있는 사진을 쓴다."""
+    plain = "https://cdn.example/plain.png"
+    internet.pictures = {PICTURE: _scene(), plain: _photo()}
+    assert (
+        _search(api_client, prefix, _create(api_client, prefix))["cover"]["source"]["image_url"]
+        == plain
+    )
+    internet.pictures = {PICTURE: _scene()}
+    other = _create(api_client, prefix, name=f"{NAME} 원액")
+    internet.title = f"{NAME} 원액"
+    found = _search(api_client, prefix, other)
+    assert (found["status"], found["cover"]["source"]["image_url"]) == ("applied", PICTURE)
 
 
 @pytest.mark.usefixtures("keys")
