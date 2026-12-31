@@ -70,7 +70,7 @@ vi.mock("@/api/client", async (orig) => {
       updateProduct: vi.fn(),
       deleteProduct: vi.fn(),
       bulkUpdateProducts: vi.fn(),
-      setProductCover: vi.fn(),
+      productPhotos: vi.fn(async () => ({ cover: null, photos: [], total: 0 })),
       addSku: vi.fn(),
       listBottles: vi.fn(),
       openBottle: vi.fn(),
@@ -369,16 +369,16 @@ describe("v2 Pages", () => {
         discount_note: "할인",
       },
     ] as never);
-    vi.mocked(api.listAttachments).mockResolvedValue([
-      { id: "att-1", kind: "label", content_type: "image/webp", size_bytes: 12000 },
-      { id: "att-2", kind: "bottle", content_type: "image/webp", size_bytes: 12000 },
-    ] as never);
+    vi.mocked(api.productPhotos).mockResolvedValue({
+      cover: null,
+      photos: [{ id: "att-2", kind: "bottle", created_at: "2026-10-01T00:00:00Z" }],
+      total: 1,
+    } as never);
     vi.mocked(api.openBottle).mockResolvedValue({ id: "b1", status: "open" } as never);
     vi.mocked(api.finishBottle).mockResolvedValue({ id: "b1", status: "finished" } as never);
     vi.mocked(api.giftBottle).mockResolvedValue({ id: "b1", status: "gifted" } as never);
     vi.mocked(api.reopenBottle).mockResolvedValue({ id: "b2", status: "open" } as never);
     vi.mocked(api.moveBottleLocation).mockResolvedValue({ id: "b1", status: "unopened" } as never);
-    vi.mocked(api.setProductCover).mockResolvedValue(SAMPLE_PRODUCT);
     vi.mocked(api.deleteAttachment).mockResolvedValue(undefined);
     vi.mocked(api.uploadAttachment).mockResolvedValue({ id: "att-3" } as never);
     vi.mocked(api.aiLookupProduct).mockResolvedValue({
@@ -422,16 +422,12 @@ describe("v2 Pages", () => {
     await waitFor(() => expect(api.moveBottleLocation).toHaveBeenCalled());
 
     // Gallery actions
-    fireEvent.click(screen.getByRole("button", { name: "대표로 지정" }));
-    await waitFor(() =>
-      expect(api.setProductCover).toHaveBeenCalledWith("p1", "att-2", "2026-10-01T00:00:00Z"),
-    );
-    const delAttBtns = screen.getAllByLabelText("사진 삭제");
-    if (delAttBtns[0]) fireEvent.click(delAttBtns[0]);
+    fireEvent.click(screen.getByRole("button", { name: /내 사진 크게 보기/ }));
+    fireEvent.click(screen.getByRole("button", { name: "사진 삭제" }));
     expect(await screen.findByText("이 사진을 삭제할까요?")).toBeInTheDocument();
-    const confirmAttBtns = screen.getAllByRole("button", { name: /^삭제$/ });
-    fireEvent.click(confirmAttBtns[confirmAttBtns.length - 1] as HTMLButtonElement);
-    await waitFor(() => expect(api.deleteAttachment).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: /^삭제$/ }));
+    await waitFor(() => expect(api.deleteAttachment).toHaveBeenCalledWith("att-2"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     // AI lookup + Edit modal + Add Purchase drawer
     fireEvent.click(screen.getByRole("button", { name: /AI 시세·정보/ }));

@@ -405,21 +405,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/products/{product_id}/cover": {
+    "/api/v1/products/{product_id}/photos": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 제품 갤러리
+         * @description 대표 이미지와, 제품·병·시음에 붙은 내 사진을 함께 돌려준다. 영수증은 뺀다.
+         */
+        get: operations["product_gallery_api_v1_products__product_id__photos_get"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** 제품 대표 사진 설정 */
-        patch: operations["set_product_cover_api_v1_products__product_id__cover_patch"];
+        patch?: never;
         trace?: never;
     };
     "/api/v1/products/bulk-update": {
@@ -1245,7 +1248,10 @@ export interface paths {
         put?: never;
         /**
          * Upload Attachment
-         * @description 이미지를 검증·EXIF 제거·WebP 리사이즈(원본/미디엄/썸네일)해 저장한다.
+         * @description 내 사진을 검증·EXIF 제거·WebP 리사이즈(원본/미디엄/썸네일)해 저장한다.
+         *
+         *     올린 사진은 갤러리에 쌓이고 대표 이미지가 되지 않는다. 업데이트 전 화면이 보내는
+         *     `set_as_cover` 는 선언하지 않아 무시된다.
          */
         post: operations["upload_attachment_api_v1_attachments_post"];
         delete?: never;
@@ -1264,6 +1270,9 @@ export interface paths {
         /**
          * Attachment Content
          * @description ETag/304 캐싱을 지원해 썸네일·미디엄·원본 이미지를 반환한다.
+         *
+         *     목록 한 쪽이 이미지 수십 장을 동시에 읽으므로 쓰기 잠금을 잡지 않는다. 그 사이 삭제된
+         *     이미지는 행이나 파일을 찾지 못해 404 가 된다.
          */
         get: operations["attachment_content_api_v1_attachments__attachment_id__content_get"];
         put?: never;
@@ -1766,7 +1775,7 @@ export interface components {
          * @description 첨부 이미지 종류.
          * @enum {string}
          */
-        AttachmentKind: "label" | "tasting" | "bottle" | "receipt" | "other";
+        AttachmentKind: "label" | "tasting" | "bottle" | "receipt" | "other" | "cover";
         /** AttachmentOut */
         AttachmentOut: {
             /**
@@ -1807,6 +1816,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            source?: components["schemas"]["CoverSourceOut"] | null;
         };
         /** BackupCheck */
         BackupCheck: {
@@ -1946,11 +1956,6 @@ export interface components {
             tasting_session_id?: string | null;
             /** Caption */
             caption?: string | null;
-            /**
-             * Set As Cover
-             * @default false
-             */
-            set_as_cover: boolean;
         };
         /** BottleLocationUpdate */
         BottleLocationUpdate: {
@@ -2135,6 +2140,26 @@ export interface components {
             sort_order?: number | null;
             /** Note */
             note?: string | null;
+        };
+        /** @enum {string} */
+        CoverMatch: "exact" | "edition" | "pack" | "chosen";
+        /**
+         * CoverSourceOut
+         * @description 대표 이미지를 구한 곳. 화면에 출처로 보인다.
+         */
+        CoverSourceOut: {
+            /** Image Url */
+            image_url: string;
+            /** Page Url */
+            page_url: string;
+            /** Title */
+            title?: string | null;
+            match: components["schemas"]["CoverMatch"];
+            /**
+             * Fetched At
+             * Format: date-time
+             */
+            fetched_at: string;
         };
         /**
          * DeleteStrategy
@@ -2327,6 +2352,50 @@ export interface components {
             /** Category Path */
             category_path?: string[];
             provider?: components["schemas"]["ProviderKind"] | null;
+        };
+        /** GalleryPhotoOut */
+        GalleryPhotoOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            kind: components["schemas"]["AttachmentKind"];
+            /** Original Filename */
+            original_filename: string | null;
+            /** Content Type */
+            content_type: string;
+            /** Byte Size */
+            byte_size: number;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Etag */
+            etag?: string | null;
+            /**
+             * Has Thumb
+             * @default false
+             */
+            has_thumb: boolean;
+            /** Caption */
+            caption: string | null;
+            /** Product Id */
+            product_id: string | null;
+            /** Purchase Id */
+            purchase_id: string | null;
+            /** Bottle Id */
+            bottle_id: string | null;
+            /** Tasting Session Id */
+            tasting_session_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            source?: components["schemas"]["CoverSourceOut"] | null;
+            /** Tasted On */
+            tasted_on?: string | null;
         };
         /** HandOverRequest */
         HandOverRequest: {
@@ -2881,13 +2950,6 @@ export interface components {
             /** Add Tag Names */
             add_tag_names?: string[];
         };
-        /** ProductCoverUpdate */
-        ProductCoverUpdate: {
-            /** If Unmodified Since */
-            if_unmodified_since?: string | null;
-            /** Attachment Id */
-            attachment_id?: string | null;
-        };
         /** ProductCreate */
         ProductCreate: {
             /** Name */
@@ -2925,6 +2987,14 @@ export interface components {
             skus?: components["schemas"]["SkuCreate"][];
             /** Producer Name */
             producer_name?: string | null;
+        };
+        /** ProductGalleryOut */
+        ProductGalleryOut: {
+            cover: components["schemas"]["AttachmentOut"] | null;
+            /** Photos */
+            photos: components["schemas"]["GalleryPhotoOut"][];
+            /** Total */
+            total: number;
         };
         /** ProductLookupOut */
         ProductLookupOut: {
@@ -6712,7 +6782,7 @@ export interface operations {
             };
         };
     };
-    set_product_cover_api_v1_products__product_id__cover_patch: {
+    product_gallery_api_v1_products__product_id__photos_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -6721,11 +6791,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProductCoverUpdate"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -6733,7 +6799,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductOut"];
+                    "application/json": components["schemas"]["ProductGalleryOut"];
                 };
             };
             /** @description 잘못된 요청 */

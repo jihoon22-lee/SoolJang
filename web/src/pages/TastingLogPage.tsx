@@ -244,7 +244,8 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
                 title={t.product_name}
                 to={`/cellar/${t.product_id}`}
                 visual={{
-                  attachmentId: t.photo_attachment_id ?? t.cover_attachment_id,
+                  photoId: t.photo_attachment_id,
+                  coverId: t.cover_attachment_id,
                   categoryPath: t.category_path,
                 }}
                 meta={
@@ -272,7 +273,8 @@ export function TastingLogPage({ onOpenQuickPour }: { onOpenQuickPour: () => voi
               <Card key={t.id} className="flex items-start gap-3.5 p-4">
                 <Link to={`/cellar/${t.product_id}`} className="shrink-0">
                   <BottleVisual
-                    attachmentId={t.photo_attachment_id ?? t.cover_attachment_id}
+                    photoId={t.photo_attachment_id}
+                    coverId={t.cover_attachment_id}
                     categoryPath={t.category_path}
                     alt={t.product_name}
                     size="sm"

@@ -39,6 +39,9 @@ export type TastingSummary = Schemas["TastingSummaryOut"];
 export type TastingCalendarDay = Schemas["TastingCalendarDay"];
 export type TaxonomyOut = Schemas["TaxonomyOut"];
 export type AttachmentItem = Schemas["AttachmentOut"];
+export type ProductGalleryData = Schemas["ProductGalleryOut"];
+/** 대표 이미지 또는 내 사진. 대표 이미지에는 출처가, 시음 사진에는 마신 날이 있다. */
+export type GalleryItem = AttachmentItem & Partial<Pick<Schemas["GalleryPhotoOut"], "tasted_on">>;
 export type WishlistItem = Schemas["WishlistOut"];
 export type WishlistConvertResult = Schemas["WishlistConvertResult"];
 export type QualityReport = Schemas["QualityReportOut"];
@@ -272,10 +275,7 @@ export const api = {
     request<ProductItem>("PATCH", `/products/${id}`, { body }),
   deleteProduct: (id: string, if_unmodified_since?: string) =>
     request<void>("DELETE", `/products/${id}`, { params: { if_unmodified_since } }),
-  setProductCover: (id: string, attachment_id: string | null, if_unmodified_since?: string) =>
-    request<ProductItem>("PATCH", `/products/${id}/cover`, {
-      body: { attachment_id, if_unmodified_since },
-    }),
+  productPhotos: (id: string) => request<ProductGalleryData>("GET", `/products/${id}/photos`),
   bulkUpdateProducts: (body: Schemas["ProductBulkUpdate"]) =>
     request<{ updated: number }>("POST", "/products/bulk-update", { body }),
   purchaseBasis: (id: string) => request<PurchaseBasis[]>("GET", `/products/${id}/purchase-basis`),

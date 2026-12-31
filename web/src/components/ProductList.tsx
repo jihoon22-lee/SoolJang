@@ -90,7 +90,7 @@ function ProductTable({
                 {/* 이름 링크와 같은 곳으로 가므로 키보드와 화면 낭독기에는 한 번만 노출한다. */}
                 <Link to={`/cellar/${p.id}`} tabIndex={-1} aria-hidden="true" className="block">
                   <BottleVisual
-                    attachmentId={p.cover_attachment_id}
+                    coverId={p.cover_attachment_id}
                     categoryPath={p.category_path}
                     alt=""
                     size="sm"
@@ -154,7 +154,7 @@ function ProductGridCard({
       <div className="relative">
         <Link to={`/cellar/${product.id}`} aria-label={`${product.name} 상세`} className="block">
           <BottleVisual
-            attachmentId={product.cover_attachment_id}
+            coverId={product.cover_attachment_id}
             categoryPath={product.category_path}
             alt={product.name}
           />

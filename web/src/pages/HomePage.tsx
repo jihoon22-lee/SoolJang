@@ -237,7 +237,7 @@ export function HomePage({
                 title={bottle.product_name}
                 to={`/cellar/${bottle.product_id}`}
                 visual={{
-                  attachmentId: bottle.cover_attachment_id,
+                  coverId: bottle.cover_attachment_id,
                   categoryPath: bottle.category_path,
                   fillRatio: fillRatioOf(bottle),
                 }}
@@ -260,7 +260,7 @@ export function HomePage({
               <Card key={bottle.id} className="group flex flex-col gap-3 p-3.5">
                 <Link to={`/cellar/${bottle.product_id}`} className="block">
                   <BottleVisual
-                    attachmentId={bottle.cover_attachment_id}
+                    coverId={bottle.cover_attachment_id}
                     categoryPath={bottle.category_path}
                     fillRatio={fillRatioOf(bottle)}
                     alt={bottle.product_name}
@@ -338,7 +338,8 @@ export function HomePage({
                 title={t.product_name}
                 to={`/cellar/${t.product_id}`}
                 visual={{
-                  attachmentId: t.photo_attachment_id ?? t.cover_attachment_id,
+                  photoId: t.photo_attachment_id,
+                  coverId: t.cover_attachment_id,
                   categoryPath: t.category_path,
                 }}
                 meta={
@@ -366,7 +367,8 @@ export function HomePage({
                 className="surface-card flex items-start gap-3 rounded-2xl p-3.5 transition-colors hover:border-[var(--accent)]/60"
               >
                 <BottleVisual
-                  attachmentId={t.photo_attachment_id ?? t.cover_attachment_id}
+                  photoId={t.photo_attachment_id}
+                  coverId={t.cover_attachment_id}
                   categoryPath={t.category_path}
                   alt={t.product_name}
                   size="sm"

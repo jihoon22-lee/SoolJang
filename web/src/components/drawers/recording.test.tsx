@@ -839,7 +839,7 @@ describe("사진 업로드 복구", () => {
       "receipt",
     ]);
     expect(calls[0]?.get("product_id")).toBe("p1");
-    expect(calls[0]?.get("set_as_cover")).toBe("true");
+    expect(calls[0]?.has("set_as_cover")).toBe(false);
     expect(calls[3]?.get("purchase_id")).toBe("pu1");
     expect(calls[3]?.get("file")).toBe(calls[1]?.get("file"));
   });

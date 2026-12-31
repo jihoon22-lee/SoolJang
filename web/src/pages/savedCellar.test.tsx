@@ -118,11 +118,11 @@ it("명령 팔레트도 오프라인에서는 저장된 제품의 정확한 이�
   expect(cachedProducts(qc)).toHaveLength(0);
 });
 it("사진을 읽지 못하면 기본 병 그림을 표시하고 다른 사진은 다시 로드한다", () => {
-  const view = render(<BottleVisual attachmentId="photo-a" alt="위스키" />);
+  const view = render(<BottleVisual coverId="photo-a" alt="위스키" />);
   fireEvent.error(screen.getByAltText("위스키"));
   expect(screen.queryByRole("img")).toBeNull();
   expect(view.container.querySelector("svg")).not.toBeNull();
-  view.rerender(<BottleVisual attachmentId="photo-b" alt="와인" />);
+  view.rerender(<BottleVisual coverId="photo-b" alt="와인" />);
   expect(screen.getByAltText("와인")).toHaveAttribute(
     "src",
     "/api/v1/attachments/photo-b/content?size=thumb",

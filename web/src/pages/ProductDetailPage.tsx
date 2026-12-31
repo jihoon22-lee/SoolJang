@@ -1,12 +1,11 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Camera, Edit3, GlassWater, Plus, Sparkles, Star, Trash2 } from "lucide-react";
+import { ArrowLeft, Edit3, GlassWater, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   ApiError,
   api,
-  attachmentUrl,
   type BottleItem,
   type HistoryKind,
   type ProductLookupResult,
@@ -18,11 +17,11 @@ import { HistoryModal } from "@/components/drawers/HistoryModal";
 import { EditProductModal, SkuModal } from "@/components/drawers/ProductEditors";
 import { PurchaseDrawer } from "@/components/drawers/PurchaseDrawer";
 import { MarketEvidence, productLookupQuery } from "@/components/MarketEvidence";
+import { ProductGallery } from "@/components/ProductGallery";
 import { PurchaseBasisCard, usePurchaseBasis } from "@/components/PurchaseBasisCard";
 import { ConfirmDialog } from "@/components/ui/ModalDrawer";
 import {
   Badge,
-  BottleVisual,
   Button,
   Card,
   EmptyState,
@@ -107,7 +106,7 @@ function Detail({
   } | null>(null);
   const [editingTasting, setEditingTasting] = useState<TastingItem | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{
-    kind: "attachment" | "tasting" | "purchase";
+    kind: "tasting" | "purchase";
     id: string;
     title: string;
     description: string;
@@ -193,12 +192,6 @@ function Detail({
     enabled: Boolean(purchaseId) && !selectedPurchase && !purchasesQuery.isPending,
   });
   const editingPurchase = selectedPurchase ?? linkedPurchase.data;
-  const attachmentsQuery = useQuery({
-    queryKey: ["attachments", "product", productId],
-    queryFn: () => api.listAttachments({ product_id: productId }),
-    enabled: Boolean(productId),
-  });
-
   const locationsQuery = useQuery({
     queryKey: ["storage-locations"],
     queryFn: () => api.listStorageLocations(),
@@ -242,42 +235,6 @@ function Detail({
     }
     toast.error(err instanceof ApiError ? err.detail : fallback);
   }
-  const uploadPhotoMutation = useMutation({
-    mutationFn: async (file: File) => {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("kind", "label");
-      fd.append("product_id", productId);
-      fd.append("set_as_cover", "true");
-      return api.uploadAttachment(fd);
-    },
-    onSuccess: () => {
-      invalidateAll();
-      toast.success("사진을 업로드하고 대표 사진으로 설정했습니다");
-    },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "사진 업로드 실패"),
-  });
-
-  const setCoverMutation = useMutation({
-    mutationFn: (attachmentId: string) =>
-      api.setProductCover(productId, attachmentId, productQuery.data?.updated_at),
-    onSuccess: () => {
-      invalidateAll();
-      toast.success("대표 사진을 변경했습니다");
-    },
-    onError: (err) => recordError(err, "대표 사진 변경 실패"),
-  });
-
-  const deleteAttachmentMutation = useMutation({
-    mutationFn: (id: string) => api.deleteAttachment(id),
-    onSuccess: () => {
-      invalidateAll();
-      setConfirmDelete(null);
-      toast.success("사진을 삭제했습니다");
-    },
-    onError: (err) => toast.error(err instanceof ApiError ? err.detail : "사진 삭제 실패"),
-  });
-
   const bottleActionMutation = useMutation({
     mutationFn: async ({
       bottle,
@@ -461,30 +418,9 @@ function Detail({
         <ArrowLeft className="h-3.5 w-3.5" />내 셀러로 돌아가기
       </Link>
 
-      {/* Photo Hero + Core Specs + Primary Actions */}
+      {/* Gallery + Core Specs + Primary Actions */}
       <Card className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-[220px_1fr]">
-        <div className="space-y-2">
-          <BottleVisual
-            attachmentId={product.cover_attachment_id}
-            categoryPath={product.category_path}
-            alt={product.name}
-            size="lg"
-          />
-          <label className="flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-raised)] py-2 text-xs font-medium hover:border-[var(--accent)]">
-            <Camera className="h-3.5 w-3.5 text-[var(--accent)]" />
-            {uploadPhotoMutation.isPending ? "업로드 중..." : "사진 추가"}
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (file) uploadPhotoMutation.mutate(file);
-              }}
-            />
-          </label>
-        </div>
+        <ProductGallery product={product} />
 
         <div className="flex flex-col justify-between gap-4">
           <div className="space-y-2">
@@ -669,7 +605,7 @@ function Detail({
           ))}
         </Tabs.List>
 
-        {/* Tab 1: Overview, Bottles & Photo Gallery */}
+        {/* Tab 1: Overview & Bottles */}
         <Tabs.Content value="overview" className="space-y-5">
           {product.note && (
             <Card className="p-4">
@@ -867,67 +803,6 @@ function Detail({
               </Button>
             )}
           </div>
-
-          {/* Photo Gallery */}
-          {attachmentsQuery.isError && (
-            <QueryErrorState
-              title="사진을 불러오지 못했습니다"
-              error={attachmentsQuery.error}
-              onRetry={() => void attachmentsQuery.refetch()}
-            />
-          )}
-          {(attachmentsQuery.data?.length ?? 0) > 0 && (
-            <div className="space-y-2.5">
-              <h2 className="font-display text-lg font-bold">사진 갤러리</h2>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {attachmentsQuery.data?.map((att) => {
-                  const isCover = product.cover_attachment_id === att.id;
-                  return (
-                    <div
-                      key={att.id}
-                      className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]"
-                    >
-                      <img
-                        src={attachmentUrl(att.id, "thumb") ?? ""}
-                        alt={att.caption || product.name}
-                        className="aspect-square w-full object-cover"
-                      />
-                      <div className="flex items-center justify-between p-2 text-xs">
-                        {isCover ? (
-                          <Badge tone="accent">
-                            <Star className="h-3 w-3" /> 대표
-                          </Badge>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setCoverMutation.mutate(att.id)}
-                            className="min-h-11 text-[var(--ink-muted)] hover:text-[var(--accent)]"
-                          >
-                            대표로 지정
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label="사진 삭제"
-                          onClick={() =>
-                            setConfirmDelete({
-                              kind: "attachment",
-                              id: att.id,
-                              title: "이 사진을 삭제할까요?",
-                              description: "삭제한 사진은 복구할 수 없습니다.",
-                            })
-                          }
-                          className="inline-flex min-h-11 min-w-11 items-center justify-center text-[var(--ink-muted)] hover:text-[var(--danger)]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </Tabs.Content>
 
         {/* Tab 2: Tastings */}
@@ -1208,16 +1083,10 @@ function Detail({
         onOpenChange={(o) => !o && setConfirmDelete(null)}
         title={confirmDelete?.title ?? "삭제할까요?"}
         description={confirmDelete?.description ?? ""}
-        loading={
-          deleteAttachmentMutation.isPending ||
-          deleteTastingMutation.isPending ||
-          deletePurchaseMutation.isPending
-        }
+        loading={deleteTastingMutation.isPending || deletePurchaseMutation.isPending}
         onConfirm={() => {
           if (!confirmDelete) return;
-          if (confirmDelete.kind === "attachment")
-            deleteAttachmentMutation.mutate(confirmDelete.id);
-          else if (confirmDelete.kind === "tasting") deleteTastingMutation.mutate(confirmDelete);
+          if (confirmDelete.kind === "tasting") deleteTastingMutation.mutate(confirmDelete);
           else deletePurchaseMutation.mutate(confirmDelete);
         }}
       />

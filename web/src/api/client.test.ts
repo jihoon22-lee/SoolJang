@@ -149,7 +149,7 @@ describe("api/client", () => {
     await api.getProduct("p1");
     await api.createProduct({ name: "테스트" });
     await api.updateProduct("p1", { name: "수정" });
-    await api.setProductCover("p1", "a1");
+    await api.productPhotos("p1");
     await api.bulkUpdateProducts({ product_ids: ["p1"], add_tag_names: ["셰리"] });
     await api.addSku("p1", { volume_ml: 700 });
     await api.updateSku("s1", { volume_ml: 750 });

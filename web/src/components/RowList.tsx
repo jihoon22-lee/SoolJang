@@ -27,7 +27,8 @@ export function RowItem({
   title: string;
   to?: string;
   visual?: {
-    attachmentId?: string | null | undefined;
+    coverId?: string | null | undefined;
+    photoId?: string | null | undefined;
     categoryPath?: string[] | undefined;
     fillRatio?: number | null;
   };

@@ -27,7 +27,6 @@ export async function uploadPhotos(photos: Photo[], checkOwner: () => void) {
       data.append("file", photo.file);
       data.append("kind", photo.kind);
       data.append(TARGET[photo.kind].field, photo.id);
-      if (photo.kind === "label") data.append("set_as_cover", "true");
       await api.uploadAttachment(data);
     } catch (error) {
       failed.push({
@@ -104,7 +103,6 @@ export function PhotoRecovery({
         return;
       }
       void qc.invalidateQueries({ queryKey: ["attachments"] });
-      if (photo.kind === "label") void qc.invalidateQueries({ queryKey: ["products"] });
       toast.success(`${TARGET[photo.kind].label}을 등록했습니다`);
       if (remaining.length === 1) onDone();
       else setRemaining((prev) => prev.filter((p) => p.kind !== photo.kind));

@@ -283,17 +283,22 @@ const ACCENT_CSS_VAR: Record<CategoryAccentKey, string> = {
 };
 
 /**
- * 제품 대표 사진(WebP 썸네일) 또는 주종별 병 실루엣 + 액체 잔량 게이지.
+ * 술의 대표 이미지 또는 내 사진, 둘 다 없으면 주종별 병 그림. 잔량 게이지를 겹칠 수 있다.
+ *
+ * 대표 이미지는 배경을 지운 병이라 밝은 받침 위에 병 전체가 보이게 맞춘다. 내 사진(`photoId`)은
+ * 그날의 장면이므로 칸을 채워 자른다. 둘 다 주면 내 사진을 보인다.
  */
 export function BottleVisual({
-  attachmentId,
+  coverId,
+  photoId,
   categoryPath = [],
   fillRatio,
   alt,
   size = "md",
   className,
 }: {
-  attachmentId?: string | null | undefined;
+  coverId?: string | null | undefined;
+  photoId?: string | null | undefined;
   categoryPath?: string[] | undefined;
   fillRatio?: number | null | undefined;
   alt: string;
@@ -305,9 +310,12 @@ export function BottleVisual({
   const accentColor = ACCENT_CSS_VAR[accentKey];
   const offline = useOffline();
   const [failed, setFailed] = useState<string | null>(null);
-  const imgSrc = offline ? null : attachmentUrl(attachmentId, size === "lg" ? "medium" : "thumb");
-  const clampedFill =
-    fillRatio === null || fillRatio === undefined ? 0.72 : Math.max(0.04, Math.min(1, fillRatio));
+  const isCover = !photoId;
+  const imgSrc = offline
+    ? null
+    : attachmentUrl(photoId ?? coverId, size === "lg" ? "medium" : "thumb");
+  const hasGauge = fillRatio !== null && fillRatio !== undefined;
+  const clampedFill = hasGauge ? Math.max(0.04, Math.min(1, fillRatio)) : 0.72;
 
   return (
     <div
@@ -325,7 +333,12 @@ export function BottleVisual({
           alt={alt}
           onError={() => setFailed(imgSrc)}
           loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          className={cn(
+            "h-full w-full",
+            isCover ? "cover-tile object-contain" : "object-cover",
+            isCover && (size === "sm" ? "p-1" : "p-[4%]"),
+            isCover && hasGauge && (size === "sm" ? "pb-3" : "pb-6"),
+          )}
         />
       ) : (
         <div
@@ -367,7 +380,7 @@ export function BottleVisual({
           </svg>
         </div>
       )}
-      {fillRatio !== null && fillRatio !== undefined && (
+      {hasGauge && (
         <div className="absolute right-2 bottom-2 left-2 h-1.5 overflow-hidden rounded-full bg-black/45 backdrop-blur-sm">
           <div
             className="h-full rounded-full transition-all"

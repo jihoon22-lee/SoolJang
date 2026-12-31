@@ -83,14 +83,20 @@ describe("UI primitives, Toast, ModalDrawer, ErrorBoundary", () => {
     expect(screen.getByText("미평가")).toBeInTheDocument();
   });
 
-  it("renders BottleVisual with photo or category silhouette + fill ratio gauge", () => {
+  it("대표 이미지는 병 전체를 맞추고 내 사진은 칸을 채우며 둘 다 없으면 주종 그림을 보인다", () => {
     const { rerender } = render(
-      <BottleVisual attachmentId="att-1" categoryPath={["위스키"]} fillRatio={0.6} alt="맥캘란" />,
+      <BottleVisual coverId="cover" categoryPath={["위스키"]} fillRatio={0.6} alt="맥캘란" />,
     );
-    const img = screen.getByRole("img", { name: "맥캘란" });
-    expect(img.getAttribute("src")).toContain("/api/v1/attachments/att-1/content?size=thumb");
+    const img = () => screen.getByRole("img", { name: "맥캘란" });
+    expect(img()).toHaveAttribute("src", "/api/v1/attachments/cover/content?size=thumb");
+    expect(img()).toHaveClass("object-contain", "cover-tile");
 
-    rerender(<BottleVisual attachmentId={null} categoryPath={["와인"]} alt="와인병" size="lg" />);
+    rerender(<BottleVisual coverId="cover" photoId="mine" alt="맥캘란" size="sm" />);
+    expect(img()).toHaveAttribute("src", "/api/v1/attachments/mine/content?size=thumb");
+    expect(img()).toHaveClass("object-cover");
+    expect(img()).not.toHaveClass("cover-tile");
+
+    rerender(<BottleVisual coverId={null} categoryPath={["와인"]} alt="와인병" size="lg" />);
     expect(screen.queryByRole("img")).toBeNull();
   });
 

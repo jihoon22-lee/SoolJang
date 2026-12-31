@@ -27,6 +27,8 @@
   --cat-beer: #d4aa34;
   --cat-traditional: #5ba87f;
   --cat-spirits: #8e90b8;
+  --cover-lit: #6d7d74;
+  --cover-edge: #2f3a35;
   --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.28);
   --shadow-modal: 0 18px 48px rgba(0, 0, 0, 0.55);
   color-scheme: dark;
@@ -56,6 +58,8 @@
   --cat-beer: #9e7512;
   --cat-traditional: #2f7553;
   --cat-spirits: #575980;
+  --cover-lit: #ffffff;
+  --cover-edge: #ebe4d6;
   --shadow-card: 0 2px 10px rgba(29, 26, 22, 0.06);
   --shadow-modal: 0 20px 50px rgba(29, 26, 22, 0.18);
   color-scheme: light;
@@ -100,6 +104,11 @@
 .surface-raised {
   background-color: var(--surface-raised);
   border: 1px solid var(--border);
+}
+
+/* 배경을 지운 대표 이미지의 받침. 어두운 병도 윤곽이 보이도록 카드보다 밝다. */
+.cover-tile {
+  background: radial-gradient(circle at 50% 42%, var(--cover-lit), var(--cover-edge) 85%);
 }
 
 /* Custom subtle scrollbars */

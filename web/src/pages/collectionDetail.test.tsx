@@ -108,6 +108,7 @@ beforeEach(() => {
   vi.spyOn(api, "similarProducts").mockResolvedValue([]);
   vi.spyOn(api, "purchaseBasis").mockResolvedValue([]);
   vi.spyOn(api, "listAttachments").mockResolvedValue([]);
+  vi.spyOn(api, "productPhotos").mockResolvedValue({ cover: null, photos: [], total: 0 });
   vi.spyOn(api, "listPurchases").mockResolvedValue([purchase]);
   vi.spyOn(api, "getPurchase").mockResolvedValue(purchase);
   vi.spyOn(api, "updatePurchase").mockResolvedValue(purchase);
@@ -420,19 +421,15 @@ describe("품질 작업과 이력 정정", () => {
     expect(screen.queryByText("구매 기록 수정")).toBeNull();
   });
   it("구매 영수증은 요청한 구매만 지연 조회하고 같은 대상에 올리고 삭제한다", async () => {
-    vi.mocked(api.listAttachments).mockImplementation(async (params) =>
-      params.purchase_id
-        ? ([
-            { id: "receipt", purchase_id: "pu1", kind: "receipt" },
-            { id: "other", purchase_id: "pu2", kind: "receipt" },
-          ] as never)
-        : [],
-    );
+    vi.mocked(api.listAttachments).mockResolvedValue([
+      { id: "receipt", purchase_id: "pu1", kind: "receipt" },
+      { id: "other", purchase_id: "pu2", kind: "receipt" },
+    ] as never);
     vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "new" } as never);
     vi.spyOn(api, "deleteAttachment").mockResolvedValue(undefined);
     openPage("?tab=purchases");
     const receipts = await screen.findByText("영수증");
-    expect(api.listAttachments).toHaveBeenCalledTimes(1);
+    expect(api.listAttachments).not.toHaveBeenCalled();
     fireEvent.click(receipts);
     await screen.findByText("원본 보기");
     expect(api.listAttachments).toHaveBeenCalledWith({ purchase_id: "pu1" });
@@ -921,10 +918,7 @@ describe("상세 화면의 실패 복구와 오입력 방지", () => {
     vi.mocked(api.listPurchases).mockResolvedValue([
       { ...purchase, vendor_name: "시내점", purchased_on: null },
     ]);
-    vi.mocked(api.listAttachments)
-      .mockResolvedValueOnce([])
-      .mockRejectedValueOnce(new Error("failed"))
-      .mockResolvedValue([]);
+    vi.mocked(api.listAttachments).mockRejectedValueOnce(new Error("failed")).mockResolvedValue([]);
     vi.spyOn(api, "uploadAttachment")
       .mockRejectedValueOnce(new ApiError({ status: 413, detail: "사진이 너무 큽니다." }))
       .mockResolvedValue({ id: "receipt" } as never);
@@ -945,9 +939,9 @@ describe("상세 화면의 실패 복구와 오입력 방지", () => {
     expect(vi.mocked(api.uploadAttachment).mock.calls[1]?.[0].get("purchase_id")).toBe("pu1");
   });
   it("영수증 삭제를 취소하거나 오류가 나면 기존 링크를 유지한다", async () => {
-    vi.mocked(api.listAttachments)
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([{ id: "photo", kind: "receipt", purchase_id: "pu1" }] as never);
+    vi.mocked(api.listAttachments).mockResolvedValue([
+      { id: "photo", kind: "receipt", purchase_id: "pu1" },
+    ] as never);
     vi.spyOn(api, "deleteAttachment").mockRejectedValue(new Error("failed"));
     openPage("?tab=purchases");
     fireEvent.click(await screen.findByText("영수증"));
@@ -977,7 +971,7 @@ describe("상세 화면의 실패 복구와 오입력 방지", () => {
     expect(api.updatePurchase).not.toHaveBeenCalled();
   });
   it("사진과 추천 조회 오류를 숨기지 않으며 평점이 없는 기록을 평균 분모로 표시하지 않는다", async () => {
-    vi.mocked(api.listAttachments).mockRejectedValue(new Error("failed"));
+    vi.mocked(api.productPhotos).mockRejectedValue(new Error("failed"));
     vi.mocked(api.similarProducts).mockRejectedValue(new Error("failed"));
     vi.mocked(api.getProduct).mockResolvedValue({
       ...product,
@@ -1003,29 +997,5 @@ describe("상세 화면의 실패 복구와 오입력 방지", () => {
     expect(screen.queryByText("첫 시음 기록하기")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /다시/ }));
     await screen.findByText("향: 상큼 · 맛: 견과 · 여운: 가벼움");
-  });
-  it("제품 사진 등록·대표 지정·삭제 오류가 발생하면 기존 사진을 유지한다", async () => {
-    vi.mocked(api.listAttachments).mockResolvedValue([
-      { id: "a1", kind: "label", product_id: "p1", caption: "기존 사진" },
-    ] as never);
-    vi.spyOn(api, "uploadAttachment").mockRejectedValue(new Error("failed"));
-    vi.spyOn(api, "setProductCover").mockRejectedValue(
-      new ApiError({ status: 409, detail: "대표 사진 지정 거절" }),
-    );
-    vi.spyOn(api, "deleteAttachment").mockRejectedValue(new Error("failed"));
-    openPage();
-    await screen.findByAltText("기존 사진");
-    const input = screen.getByLabelText("사진 추가");
-    fireEvent.change(input, { target: { files: [] } });
-    expect(api.uploadAttachment).not.toHaveBeenCalled();
-    fireEvent.change(input, { target: { files: [new File(["mock"], "cover.jpg")] } });
-    await screen.findByText("사진 업로드 실패");
-    click("대표로 지정");
-    await screen.findByText("대표 사진 지정 거절");
-    fireEvent.click(screen.getByLabelText("사진 삭제"));
-    fireEvent.click(screen.getByRole("button", { name: "삭제" }));
-    await screen.findByText("사진 삭제 실패");
-    click("취소");
-    expect(screen.getByAltText("기존 사진")).toBeInTheDocument();
   });
 });
