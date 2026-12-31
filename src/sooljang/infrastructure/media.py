@@ -143,6 +143,8 @@ def process_cover_image(raw_bytes: bytes, *, isolate: bool = True) -> ProcessedI
 
 def _isolate_bottle(image: Image.Image) -> Image.Image:
     if image.mode == "RGBA":
+        # 투명한 여백 안에 흰 배경 사진이 통째로 든 그림은 여백만 버리고 일반 사진으로 다룬다
+        image = image.crop(image.getchannel("A").getbbox())
         lowest, _ = image.getchannel("A").getextrema()
         if isinstance(lowest, int) and lowest < 16:
             return drop_small_parts(image)

@@ -85,6 +85,42 @@ def test_two_large_objects_are_both_kept() -> None:
     assert _alpha(cut, 200, 200) == 255 and _alpha(cut, 340, 200) == 255
 
 
+def _pale_can(outline: tuple[int, int, int] | None) -> Image.Image:
+    """흰 배경 위의 흰 캔. 옆면이 배경과 천천히 이어지고 위아래 테두리와 글자만 짙다."""
+    image = Image.new("RGB", (400, 800), WHITE)
+    draw = ImageDraw.Draw(image)
+    for x in range(140, 261):
+        shade = 254 - (x - 140) * 26 // 120
+        draw.line((x, 80, x, 720), fill=(shade, shade, shade))
+    draw.rectangle((140, 80, 260, 96), fill=(90, 90, 96))
+    draw.rectangle((140, 704, 260, 720), fill=(90, 90, 96))
+    draw.rectangle((170, 300, 230, 380), fill=(20, 90, 160))
+    if outline is not None:
+        draw.rectangle((140, 80, 260, 720), outline=outline, width=3)
+    return image
+
+
+def test_photo_is_kept_whole_when_the_cut_would_eat_into_a_white_can() -> None:
+    """윤곽이 없는 흰 캔은 배경과 가를 수 없다. 반쯤 파먹은 그림보다 원래 사진이 낫다."""
+    assert remove_plain_background(_pale_can(outline=None)) is None
+    cover = process_cover_image(_encoded(_pale_can(outline=None)))
+    assert (cover.width, cover.height) == (400, 800)
+
+
+def test_white_can_with_a_visible_outline_is_cut() -> None:
+    cut = remove_plain_background(_pale_can(outline=(120, 124, 130)))
+    assert cut is not None
+    assert _alpha(cut, 150, 500) == 255 and _alpha(cut, 20, 500) == 0
+
+
+def test_opaque_photo_with_transparent_margins_loses_its_background_too() -> None:
+    """투명한 여백 안에 흰 배경 사진이 통째로 든 그림."""
+    image = Image.new("RGBA", (600, 1000), (0, 0, 0, 0))
+    image.paste(_photo()[0], (100, 100))
+    cover = process_cover_image(_encoded(image))
+    assert 640 <= cover.height <= 680 and 120 <= cover.width <= 150
+
+
 def test_uneven_background_is_left_alone() -> None:
     image = Image.effect_noise((300, 400), 90).convert("RGB")
     assert remove_plain_background(image) is None

@@ -2,7 +2,8 @@
 
 축소본의 가장자리부터 배경색과 비슷한 화소를 따라가 "바깥"을 정한다. 병 안쪽의 흰 라벨이나
 투명한 유리는 바깥과 이어지지 않으므로 남는다. 원래 해상도에서는 바깥과 맞닿은 몇 화소만
-배경색과의 차이로 다듬는다. 배경이 고르지 않은 사진은 건드리지 않는다.
+배경색과의 차이로 다듬는다. 배경이 고르지 않은 사진과, 윤곽이 없어 병을 파먹게 되는 사진은
+건드리지 않는다.
 """
 
 from __future__ import annotations
@@ -21,10 +22,14 @@ _EVEN_BORDER = 0.7
 #: 가장 큰 덩어리의 이 비율보다 작은 조각은 상점 로고나 수상 메달로 보고 버린다.
 _SMALL_PART = 0.22
 _BACKGROUND_SHARE = (0.05, 0.97)
+#: 잘린 자리의 안쪽이 배경과 이만큼도 다르지 않으면 병의 윤곽이 아니다. 그런 자리가 이 비율을
+#: 넘으면 흰 병이나 흰 라벨을 배경으로 보고 파먹은 것이다. 실제 상품 사진 249장으로 정했다.
+_CLEAR_EDGE = 32
+_FAINT_SHARE = 0.1
 
 
 def remove_plain_background(image: Image.Image) -> Image.Image | None:
-    """배경을 투명하게 만든 같은 크기의 RGBA 이미지. 배경이 고르지 않으면 None."""
+    """배경을 투명하게 만든 같은 크기의 RGBA 이미지. 깨끗하게 오릴 수 없으면 None."""
     rgb = image.convert("RGB")
     small = rgb.copy()
     small.thumbnail((_WORK_PX, _WORK_PX), Image.Resampling.BOX)
@@ -35,8 +40,10 @@ def remove_plain_background(image: Image.Image) -> Image.Image | None:
     low, high = _BACKGROUND_SHARE
     if not low <= sum(outside) / len(outside) <= high:
         return None
-    solid = _main_parts(outside, small.size).filter(ImageFilter.MedianFilter(3))
-    return _refine(rgb, solid, color)
+    parts = _main_parts(outside, small.size)
+    if _faint_share(small, outside, parts, color) > _FAINT_SHARE:
+        return None
+    return _refine(rgb, parts.filter(ImageFilter.MedianFilter(3)), color)
 
 
 def drop_small_parts(image: Image.Image) -> Image.Image:
@@ -162,6 +169,15 @@ def _main_parts(empty: bytearray, size: tuple[int, int]) -> Image.Image:
             for i in part:
                 kept[i] = 255
     return Image.frombytes("L", size, bytes(kept))
+
+
+def _faint_share(image: Image.Image, outside: bytearray, parts: Image.Image, color: Color) -> float:
+    """잘린 자리 가운데 배경과 거의 구별되지 않는 화소의 비율."""
+    empty = Image.frombytes("L", image.size, bytes(255 if value else 0 for value in outside))
+    edge = ImageChops.darker(parts, empty.filter(ImageFilter.MaxFilter(3)))
+    inner = ImageChops.darker(_difference(image, color), parts).filter(ImageFilter.MaxFilter(5))
+    counts = inner.histogram(edge)
+    return sum(counts[:_CLEAR_EDGE]) / max(1, sum(counts))
 
 
 def _refine(rgb: Image.Image, solid: Image.Image, color: Color) -> Image.Image:
