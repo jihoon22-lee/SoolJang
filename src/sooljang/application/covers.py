@@ -64,6 +64,19 @@ class CoverSource(BaseModel):
     original_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class CoverChoice(BaseModel):
+    """대표로 쓸 인터넷 이미지. 서버가 이 주소에서 다시 받아 저장한다."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    image_url: WebAddress
+    #: 없으면 이미지 주소를 출처로 남긴다.
+    page_url: WebAddress | None = None
+    title: str | None = Field(default=None, max_length=300)
+    #: 화면에서 본 이미지의 지문. 그 사이 다른 이미지가 되었으면 저장하지 않는다.
+    original_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 async def _point_to(
     session: AsyncSession, product_id: uuid.UUID, attachment_id: uuid.UUID | None
 ) -> None:

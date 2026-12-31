@@ -85,6 +85,14 @@ class LlmNotConfiguredError(DomainError):
     title = "LLM 설정이 필요합니다"
 
 
+class ImageSearchNotReadyError(DomainError):
+    """대표 이미지를 찾을 검색 키가 없다. 화면은 이 종류일 때만 설정으로 가는 길을 보인다."""
+
+    status_code = status.HTTP_409_CONFLICT
+    error_type = "image-search-not-ready"
+    title = "이미지 검색 설정이 필요합니다"
+
+
 def problem_response(
     *,
     status_code: int,

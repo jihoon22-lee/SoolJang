@@ -29,6 +29,10 @@ _FURNITURE = re.compile(
 _KOREAN = re.compile("[가-힣]")
 
 
+def is_korean(text: str) -> bool:
+    return _KOREAN.search(text) is not None
+
+
 @dataclass(frozen=True, slots=True)
 class Drink:
     """이미지를 찾을 때 밖으로 보낼 수 있는 제품 정보의 전부."""
@@ -42,6 +46,12 @@ class Drink:
     @property
     def names(self) -> tuple[str, ...]:
         return (self.name, *self.other_names)
+
+    @property
+    def other_script(self) -> str | None:
+        """등록해 둔 이름 가운데 다른 문자로 쓴 것. 한글과 로마자는 서로 다른 페이지를 찾는다."""
+        korean = is_korean(self.name)
+        return next((name for name in self.other_names if is_korean(name) != korean), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +75,7 @@ class Reading:
 
 
 def search_query(drink: Drink, name: str) -> str:
-    korean = _KOREAN.search(name) is not None
+    korean = is_korean(name)
     name = re.sub(r"(\d+)\s*y\b", r"\1년" if korean else r"\1 years", name)
     words = [name, str(drink.vintage or "")]
     if korean:

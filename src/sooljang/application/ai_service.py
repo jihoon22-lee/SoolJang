@@ -21,7 +21,7 @@ from typing import Any, Literal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sooljang.api.errors import NotFoundError, ValidationFailedError
+from sooljang.api.errors import ImageSearchNotReadyError, NotFoundError, ValidationFailedError
 from sooljang.api.schemas.ai import (
     AiSettingsOverviewOut,
     DuplicateProductCandidateOut,
@@ -368,6 +368,23 @@ async def _resolve_search_credentials(
         if creds_dict:
             ready.append((provider, creds_dict))
     return ready
+
+
+async def resolve_image_search_key(
+    session: AsyncSession, settings: Settings, user_id: uuid.UUID
+) -> str:
+    """대표 이미지를 찾을 때 쓰는 Exa 키. 이미지 주소를 주는 검색 제공자는 Exa 뿐이다."""
+    row = (await _load_user_rows(session, user_id)).get(ProviderKind.EXA)
+    if row is not None and not row.is_enabled:
+        raise ImageSearchNotReadyError("Exa 검색이 꺼져 있습니다. 설정에서 켜 주세요")
+    credentials, _source, error = _resolve_single_search_credential(ProviderKind.EXA, row, settings)
+    if credentials is None:
+        raise ImageSearchNotReadyError(
+            error
+            if row is not None and row.encrypted_api_key and error
+            else "대표 이미지를 찾으려면 Exa 검색 키가 필요합니다. 설정에서 등록해 주세요"
+        )
+    return credentials["api_key"]
 
 
 async def get_settings_overview(

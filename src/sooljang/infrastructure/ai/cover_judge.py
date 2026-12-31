@@ -12,9 +12,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sooljang.domain.cover_match import Drink, Reading
+from sooljang.domain.cover_match import Drink, Reading, is_korean
 from sooljang.infrastructure.ai.providers import ImageInput, generate_json
 from sooljang.infrastructure.database.models.ai_settings import ProviderKind
+
+SPELLING_SECONDS = 10.0
+COMPARE_SECONDS = 35.0
 
 SPELLING_PROMPT = (
     "You know how drinks are labelled and sold. A collector in Korea recorded one drink. Write "
@@ -124,10 +127,9 @@ async def other_spelling(judge: Judge, drink: Drink) -> str | None:
         system_prompt=SPELLING_PROMPT,
         user_prompt=spelling_request(drink),
         max_tokens=1024,
-        timeout_seconds=15.0,
+        timeout_seconds=SPELLING_SECONDS,
     )
-    korean = any("가" <= letter <= "힣" for letter in drink.name)
-    value = response.data.get("label_name" if korean else "korean_name")
+    value = response.data.get("label_name" if is_korean(drink.name) else "korean_name")
     if not isinstance(value, str):
         return None
     value = " ".join(value.split())[:200]
@@ -145,6 +147,6 @@ async def compare(
         user_prompt=compare_request(drink, images, spelling),
         images=[ImageInput(data=image.tile) for image in images],
         max_tokens=4000,
-        timeout_seconds=45.0,
+        timeout_seconds=COMPARE_SECONDS,
     )
     return parse_comparison(response.data, [image.number for image in images])
