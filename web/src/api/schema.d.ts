@@ -510,6 +510,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/{product_id}/cover-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 대표 이미지 찾기
+         * @description 이름·주종·빈티지로 이미지를 찾는다. 확실하면 대표로 넣고, 아니면 고를 후보를 돌려준다.
+         */
+        post: operations["search_cover_api_v1_products__product_id__cover_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{product_id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 대표 이미지 고르기
+         * @description 고르거나 붙여 넣은 인터넷 이미지를 서버가 받아 대표로 쓴다.
+         */
+        put: operations["put_cover_api_v1_products__product_id__cover_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/skus/{sku_id}": {
         parameters: {
             query?: never;
@@ -2141,8 +2181,58 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** CoverCandidateOut */
+        CoverCandidateOut: {
+            /** Image Url */
+            image_url: string;
+            /** Page Url */
+            page_url: string;
+            /** Title */
+            title: string;
+            /** Original Sha256 */
+            original_sha256: string;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            hint: components["schemas"]["Hint"];
+            /** Label Year */
+            label_year: number | null;
+            /** Preview */
+            preview: string;
+        };
+        /**
+         * CoverChoice
+         * @description 대표로 쓸 인터넷 이미지. 서버가 이 주소에서 다시 받아 저장한다.
+         */
+        CoverChoice: {
+            image_url: components["schemas"]["WebAddress"];
+            page_url?: components["schemas"]["WebAddress"] | null;
+            /** Title */
+            title?: string | null;
+            /** Original Sha256 */
+            original_sha256?: string | null;
+        };
         /** @enum {string} */
         CoverMatch: "exact" | "edition" | "pack" | "chosen";
+        /**
+         * CoverSearchOut
+         * @description `applied` 는 대표로 넣었고, `choose` 는 골라야 하며, `none` 은 맞는 이미지가 없다.
+         */
+        CoverSearchOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "applied" | "choose" | "none";
+            cover: components["schemas"]["AttachmentOut"] | null;
+            /** Candidates */
+            candidates: components["schemas"]["CoverCandidateOut"][];
+            /** Judged By */
+            judged_by: string | null;
+            /** Notice */
+            notice: string | null;
+        };
         /**
          * CoverSourceOut
          * @description 대표 이미지를 구한 곳. 화면에 출처로 보인다.
@@ -2431,6 +2521,8 @@ export interface components {
             /** Migration Revisions */
             migration_revisions: string[];
         };
+        /** @enum {string} */
+        Hint: "same" | "unsure" | "other" | "unchecked";
         /** HistoryEventOut */
         HistoryEventOut: {
             /**
@@ -3539,6 +3631,8 @@ export interface components {
             missing_vendor: components["schemas"]["QualityItemOut"][];
             /** Missing Volume */
             missing_volume: components["schemas"]["QualityItemOut"][];
+            /** Missing Cover */
+            missing_cover?: components["schemas"]["QualityItemOut"][];
             /** Duplicate Vendors */
             duplicate_vendors: components["schemas"]["DuplicateVendorGroupOut"][];
             /** Duplicate Products */
@@ -4285,6 +4379,7 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        WebAddress: string;
         /** WishlistConvertRequest */
         WishlistConvertRequest: {
             /** Category Id */
@@ -7240,6 +7335,180 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SkuOut"];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    search_cover_api_v1_products__product_id__cover_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverSearchOut"];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    put_cover_api_v1_products__product_id__cover_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoverChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentOut"];
                 };
             };
             /** @description 잘못된 요청 */

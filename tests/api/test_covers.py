@@ -251,6 +251,22 @@ def test_images_can_be_read_while_another_write_is_running(
     assert response.status_code == 200 and response.content.startswith(b"RIFF")
 
 
+def test_quality_report_lists_products_without_a_cover(
+    api_client: TestClient, api_user_id: uuid.UUID, prefix: str
+) -> None:
+    product = _seed_product(api_client, prefix)
+
+    def missing() -> tuple[int, list[str]]:
+        report = api_client.get(f"{prefix}/quality").json()
+        return report["totals"]["missing_cover"], [r["product_id"] for r in report["missing_cover"]]
+
+    # 내 사진이 있어도 대표 이미지가 없으면 목록에 남는다.
+    _upload(api_client, prefix, product_id=product["id"])
+    assert missing() == (1, [product["id"]])
+    _set_cover(api_client, api_user_id, product["id"])
+    assert missing() == (0, [])
+
+
 def test_database_refuses_a_cover_without_product_or_source(
     api_client: TestClient, api_user_id: uuid.UUID, prefix: str
 ) -> None:

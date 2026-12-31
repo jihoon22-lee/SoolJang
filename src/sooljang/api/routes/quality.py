@@ -52,6 +52,7 @@ class QualityReportOut(BaseModel):
     missing_price: list[QualityItemOut]
     missing_vendor: list[QualityItemOut]
     missing_volume: list[QualityItemOut]
+    missing_cover: list[QualityItemOut] = Field(default_factory=list)
     duplicate_vendors: list[DuplicateVendorGroupOut]
     duplicate_products: list[QualityItemOut] = Field(default_factory=list)
     invalid_remaining: list[QualityItemOut] = Field(default_factory=list)
@@ -187,7 +188,11 @@ async def get_quality_report(
         .where(Sku.product_id == Product.id, Sku.user_id == user_id, Sku.deleted_at.is_(None))
         .exists()
     )
-    for reason, condition in (("category", Product.category_id.is_(None)), ("volume", no_sku)):
+    for reason, condition in (
+        ("category", Product.category_id.is_(None)),
+        ("volume", no_sku),
+        ("cover", Product.cover_attachment_id.is_(None)),
+    ):
         key = "missing_" + reason
         rows, totals[key] = await _page(session, products.where(condition), limit, offset)
         items[key] = [
@@ -283,6 +288,7 @@ async def get_quality_report(
         missing_price=items["missing_price"],
         missing_vendor=items["missing_vendor"],
         missing_volume=items["missing_volume"],
+        missing_cover=items["missing_cover"],
         invalid_remaining=items["invalid_remaining"],
         duplicate_vendors=duplicate_vendors[offset : offset + limit],
         duplicate_products=items.get("duplicate_products", []),
