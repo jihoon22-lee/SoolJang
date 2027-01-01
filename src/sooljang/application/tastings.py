@@ -188,11 +188,12 @@ async def finish_bottle(
 
     before = _state(bottle)
     when = finished_on or local_today()
-    opened_on = bottle.opened_on if bottle.opened_on is not None else when
-    if when < opened_on:
+    if bottle.opened_on is not None and when < bottle.opened_on:
         raise BottleInputError("소진일이 개봉일보다 앞설 수 없습니다")
     await _check_end_date(session, bottle, when)
-    bottle.opened_on = opened_on
+    if bottle.status == BottleStatus.UNOPENED:
+        # 이미 열려 있던 병은 연 날을 모르는 채로 둔다. 비운 날로 채우면 하루 만에 비운 병이 된다.
+        bottle.opened_on = when
     bottle.status = BottleStatus.FINISHED
     bottle.finished_on = when
     bottle.remaining_ml = 0
@@ -243,8 +244,6 @@ async def reopen_bottle(session: AsyncSession, bottle: Bottle) -> Bottle:
     bottle.finished_on = None
     if bottle.remaining_ml == 0:
         bottle.remaining_ml = None
-    if bottle.opened_on is None:
-        bottle.opened_on = local_today()
     _log_transition(session, bottle, "reopen", before)
     await session.flush()
     return bottle
@@ -346,7 +345,8 @@ async def record_tasting(
         await _check_amounts(session, bottle, data)
         if bottle.status == BottleStatus.UNOPENED:
             await open_bottle(session, bottle, opened_on=data.tasted_on, log=False)
-        if bottle.opened_on is None or data.tasted_on < bottle.opened_on:
+        # 연 날을 모르는 병은 그대로 둔다. 시음일로 채우면 오래 열어 둔 병이 오늘 연 병이 된다.
+        if bottle.opened_on is not None and data.tasted_on < bottle.opened_on:
             bottle.opened_on = data.tasted_on
         # 잔량이 미기록인 병이나 이미 소진된 병은 과거 시음 입력으로 잔량을 추정하지 않는다.
         left = data.bottle_remaining_ml

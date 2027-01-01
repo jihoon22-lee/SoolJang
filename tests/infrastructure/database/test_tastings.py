@@ -164,6 +164,56 @@ class TestHandOverAndRevert:
         assert bottle.remaining_ml is None
 
 
+class TestUnknownOpenedDate:
+    """옛 자료의 병은 열려 있거나 비었어도 연 날을 모른다. 시음일로 지어내면 오늘 연 병이 된다."""
+
+    async def _forget(
+        self, session: AsyncSession, bottle: Bottle, status: BottleStatus = BottleStatus.OPEN
+    ) -> None:
+        bottle.status, bottle.opened_on, bottle.remaining_ml = status, None, None
+        await session.flush()
+
+    async def _taste(self, session: AsyncSession, bottle: Bottle, data: TastingInput) -> None:
+        product_id, sku_id = await _ids_of(session, bottle)
+        await record_tasting(
+            session,
+            user_id=USER_ID,
+            product_id=product_id,
+            sku_id=sku_id,
+            bottle=bottle,
+            data=data,
+        )
+
+    @pytest.mark.parametrize("status", [BottleStatus.OPEN, BottleStatus.FINISHED])
+    async def test_시음을_기록해도_연_날은_모르는_채로_둔다(
+        self, session: AsyncSession, bottle: Bottle, status: BottleStatus
+    ) -> None:
+        await self._forget(session, bottle, status)
+        await self._taste(session, bottle, TastingInput(tasted_on=TODAY, poured_ml=30))
+        assert (bottle.status, bottle.opened_on) == (status, None)
+
+    async def test_남은_양을_적어도_연_날은_모르는_채로_둔다(
+        self, session: AsyncSession, bottle: Bottle
+    ) -> None:
+        await self._forget(session, bottle)
+        await self._taste(session, bottle, TastingInput(tasted_on=TODAY, bottle_remaining_ml=300))
+        assert (bottle.remaining_ml, bottle.opened_on) == (300, None)
+
+    async def test_비운_날만_적고_연_날은_모르는_채로_둔다(
+        self, session: AsyncSession, bottle: Bottle
+    ) -> None:
+        await self._forget(session, bottle)
+        await finish_bottle(session, bottle, finished_on=TODAY)
+        assert (bottle.finished_on, bottle.opened_on) == (TODAY, None)
+
+        await reopen_bottle(session, bottle)
+        assert (bottle.status, bottle.opened_on) == (BottleStatus.OPEN, None)
+
+        await self._taste(session, bottle, TastingInput(tasted_on=TODAY, bottle_remaining_ml=0))
+        assert (bottle.status, bottle.finished_on) == (BottleStatus.FINISHED, TODAY)
+        assert bottle.opened_on is None
+
+
 class TestRecordTasting:
     async def test_시음을_기록하면_잔량이_차감된다(
         self, session: AsyncSession, bottle: Bottle
