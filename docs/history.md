@@ -394,7 +394,7 @@ Postgres·Dexie(fake-indexeddb) 로 재현해 확인한 뒤 고쳤다.
 |---|---|---|
 | D152 | "주종 추가" 폼을 `addOpen`(`useState`, 기본 `false`) 조건부 렌더링으로 바꾼다(CSS 은닉이 아니라 언마운트) | `ProductsPage` 의 "새 술 등록" 토글과 같은 패턴을 재사용해 새 개념을 들여오지 않았다. 조건부 렌더링이라 기존 `CategoryManager.test.tsx`/`pages.test.tsx` 중 폼 필드를 직접 다루던 테스트들은 토글을 먼저 클릭하도록 갱신이 필요했다(실제 사용자 흐름과도 일치) |
 | D153 | 행 액션 버튼(이름변경·이동·병합·삭제)을 `<span className="button-row category-row-actions">` 로 묶고, `.category-row-actions button` 에 `@media(min-width:900px)` 로만 `--control-h-sm`+축소 패딩을 준다 | `.category-row button` 처럼 넓게 잡으면 CSS 명시도가 `.sort-button`(트리 접기/펼치기 토글)보다 높아져 그 버튼의 압축 스타일까지 덮어써 버린다 — 전용 클래스로 범위를 좁혀 피했다. 모바일 폭은 44px 터치 타깃을 그대로 유지해 접근성 회귀를 만들지 않는다 |
-| D154 | `getCategoryTree()` 자체의 이름순 정렬(다른 화면의 `<select>` 드롭다운도 공유)은 그대로 두고, `CategoryManager` 의 `roots`/`childrenOf` 두 `useMemo` 에서만 `descendant_product_count` 내림차순(동률은 이름순) 정렬을 적용한다 | 사용자 요청이 "주종 관리 탭" 표시에 한정돼 있었고, 드롭다운은 이름순이 타이핑 탐색에 더 유리해 그대로 둔다. 실데이터(주종 44개)로 모든 계층 레벨에서 내림차순이 정확함을 확인했다 |
+| D154 | `getCategoryTree()` 자체의 이름순 정렬(다른 화면의 `<select>` 드롭다운도 공유)은 그대로 두고, `CategoryManager` 의 `roots`/`childrenOf` 두 `useMemo` 에서만 `descendant_product_count` 내림차순(동률은 이름순) 정렬을 적용한다 | 사용자 요청이 "주종 관리 탭" 표시에 한정돼 있었고, 드롭다운은 이름순이 타이핑 탐색에 더 유리해 그대로 둔다. 실데이터로 모든 계층 레벨에서 내림차순이 정확함을 확인했다 |
 #### Task 25 PR3 결정 (D155)
 
 | # | 결정 | 근거 |
@@ -413,7 +413,7 @@ Postgres·Dexie(fake-indexeddb) 로 재현해 확인한 뒤 고쳤다.
 |---|---|---|
 | D157 | `.app-main` max-width 를 고정 `1760px` 에서 `min(2200px, 96vw)` 로, `.layout-with-sidebar` 사이드바를 `260px` 에서 `240px` 로 한 번 더 좁힌다 | Task 25 PR1 의 조정(1600→1760px, 280→260px)이 초광폭 화면(1920px 논리 해상도 이상)에서는 여전히 부족하다는 재제보 — 고정 px 상한은 화면이 넓어져도 표 영역이 함께 넓어지지 않는다. `vw` 기반으로 바꿔 화면 폭에 비례하게 하되 극단적으로 넓은 모니터에서 줄 길이가 과해지지 않도록 2200px 을 상한으로 뒀다 |
 | D158 | `.product-table td.numeric` 에 `white-space: nowrap` 을 추가한다(다른 열의 `overflow-wrap: anywhere` 는 그대로 둔다) | 실측으로 확인했다 — Task 25 PR1 에서 제품명 열의 줄바꿈을 허용하려고 `.product-table td` 전체에 준 `overflow-wrap: anywhere` 가 도수·재고·평단가·100ml당·내 평점처럼 자릿수가 정해진 짧은 값에도 걸려, auto 표 레이아웃이 이 열들의 최소 너비를 거의 0까지 줄여 "14.5%" 가 글자 단위로 쪼개졌다. 이 열들은 이미 `numeric` 클래스로 구분돼 있어 선택자만 추가하면 됐다 |
-| D159 | `CategoryManager` 의 행별 액션(이름 변경/이동/병합/삭제)을 전역 `activeId` 상태 하나로 통합한다 — 이름을 눌러 그 행 하나만 펼치고, 다른 행 이름을 누르면 이전 행은 자동으로 접힌다(조건부 렌더링, CSS 은닉 아님) | 44개 주종 행 전부에 4개 버튼이 항상 나열돼 트리가 지저분해 보인다는 지적("그건 한 곳에만 있어도 될 것 같고"). 조건부 렌더링을 택해 `ReparentControl`/`MergeControl`/`DeleteControl`/이름 편집의 내부 `asking`/`editing` 상태가 행이 접힐 때 함께 언마운트돼 자동으로 초기화되게 했다 — CSS 로만 숨겼다면 이런 상태가 남아, 다시 펼쳤을 때 이전 확인 단계가 그대로 보이는 문제가 생겼을 것이다 |
+| D159 | `CategoryManager` 의 행별 액션(이름 변경/이동/병합/삭제)을 전역 `activeId` 상태 하나로 통합한다 — 이름을 눌러 그 행 하나만 펼치고, 다른 행 이름을 누르면 이전 행은 자동으로 접힌다(조건부 렌더링, CSS 은닉 아님) | 주종 행 전부에 4개 버튼이 항상 나열돼 트리가 지저분해 보인다는 지적("그건 한 곳에만 있어도 될 것 같고"). 조건부 렌더링을 택해 `ReparentControl`/`MergeControl`/`DeleteControl`/이름 편집의 내부 `asking`/`editing` 상태가 행이 접힐 때 함께 언마운트돼 자동으로 초기화되게 했다 — CSS 로만 숨겼다면 이런 상태가 남아, 다시 펼쳤을 때 이전 확인 단계가 그대로 보이는 문제가 생겼을 것이다 |
 
 #### Task 27 결정 (D160)
 
