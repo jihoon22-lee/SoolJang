@@ -890,6 +890,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bottles/{bottle_id}:opened-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 개봉일 기록과 정정 */
+        post: operations["set_opened_on_endpoint_api_v1_bottles__bottle_id__opened_on_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bottles/{bottle_id}:unopen": {
         parameters: {
             query?: never;
@@ -3722,6 +3739,16 @@ export interface components {
             definition?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** SetOpenedOnRequest */
+        SetOpenedOnRequest: {
+            /** If Unmodified Since */
+            if_unmodified_since?: string | null;
+            /**
+             * Opened On
+             * @description 연 날. 모르면 null을 보낸다
+             */
+            opened_on: string | null;
         };
         /** SetRemainingRequest */
         SetRemainingRequest: {
@@ -9832,6 +9859,95 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SetRemainingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sooljang__api__schemas__tasting__BottleOut"];
+                };
+            };
+            /** @description 잘못된 요청 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 인증이 필요함 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description CSRF 토큰 불일치 등 권한 문제 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 대상을 찾을 수 없음 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 현재 상태와 충돌 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청 값 검증 실패 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 요청이 너무 많음 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    set_opened_on_endpoint_api_v1_bottles__bottle_id__opened_on_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bottle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOpenedOnRequest"];
             };
         };
         responses: {

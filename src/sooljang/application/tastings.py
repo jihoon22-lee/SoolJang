@@ -132,18 +132,24 @@ async def _bottle_volume_ml(session: AsyncSession, bottle: Bottle) -> int:
     return sku.volume_ml
 
 
-async def _latest_tasting_date(session: AsyncSession, bottle: Bottle) -> datetime.date | None:
-    return await session.scalar(
-        select(func.max(TastingSession.tasted_on)).where(
-            TastingSession.user_id == bottle.user_id,
-            TastingSession.bottle_id == bottle.id,
-            TastingSession.deleted_at.is_(None),
+async def _tasting_span(
+    session: AsyncSession, bottle: Bottle
+) -> tuple[datetime.date | None, datetime.date | None]:
+    """이 병에 남아 있는 시음 기록의 첫날과 마지막 날."""
+    first, latest = (
+        await session.execute(
+            select(func.min(TastingSession.tasted_on), func.max(TastingSession.tasted_on)).where(
+                TastingSession.user_id == bottle.user_id,
+                TastingSession.bottle_id == bottle.id,
+                TastingSession.deleted_at.is_(None),
+            )
         )
-    )
+    ).one()
+    return first, latest
 
 
 async def _check_end_date(session: AsyncSession, bottle: Bottle, when: datetime.date) -> None:
-    latest = await _latest_tasting_date(session, bottle)
+    _, latest = await _tasting_span(session, bottle)
     if latest is not None and when < latest:
         raise BottleInputError("소진·증여·판매일이 마지막 시음일보다 앞설 수 없습니다")
 
@@ -270,6 +276,31 @@ async def set_remaining(
     return bottle
 
 
+async def set_opened_on(
+    session: AsyncSession, bottle: Bottle, *, opened_on: datetime.date | None
+) -> Bottle:
+    """열린 병의 연 날을 적거나 고친다. 모르면 비운다."""
+    if bottle.status != BottleStatus.OPEN:
+        raise BottleTransitionError(
+            f"개봉한 병만 개봉일을 고칠 수 있습니다 (현재 상태: {bottle.status})"
+        )
+    if opened_on is not None:
+        if opened_on > local_today():
+            raise BottleInputError("개봉일은 오늘보다 늦을 수 없습니다")
+        first, _ = await _tasting_span(session, bottle)
+        if first is not None and opened_on > first:
+            raise BottleInputError(
+                f"{first.year}년 {first.month}월 {first.day}일에 마신 기록이 있습니다. "
+                "개봉일은 그날이거나 그보다 앞서야 합니다"
+            )
+    before = _state(bottle)
+    bottle.opened_on = opened_on
+    if opened_on != before["opened_on"]:
+        _log_transition(session, bottle, "update", before)
+    await session.flush()
+    return bottle
+
+
 async def unopen_bottle(session: AsyncSession, bottle: Bottle) -> Bottle:
     if bottle.status != BottleStatus.OPEN:
         raise BottleTransitionError(
@@ -355,7 +386,7 @@ async def record_tasting(
         if left is not None and bottle.status != BottleStatus.FINISHED:
             bottle.remaining_ml = left
             if left == 0 and (finish_if_empty or data.bottle_remaining_ml == 0):
-                latest = await _latest_tasting_date(session, bottle)
+                _, latest = await _tasting_span(session, bottle)
                 bottle.status = BottleStatus.FINISHED
                 bottle.finished_on = max(data.tasted_on, latest or data.tasted_on)
 
