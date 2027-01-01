@@ -22,6 +22,7 @@ from sooljang.api.schemas.tasting import (
     FinishBottleRequest,
     HandOverRequest,
     OpenBottleRequest,
+    SetOpenedOnRequest,
     SetRemainingRequest,
     ShelfLifeAdviceOut,
     TastingCalendarDay,
@@ -44,6 +45,7 @@ from sooljang.application.idempotency import Creation
 from sooljang.application.products import category_path_map, load_product, matching_product_ids
 from sooljang.application.skus import load_live_sku_for_write
 from sooljang.application.tastings import (
+    BottleInputError,
     BottleTransitionError,
     InsufficientRemainingError,
     InvalidRatingError,
@@ -57,6 +59,7 @@ from sooljang.application.tastings import (
     open_bottle,
     record_tasting,
     reopen_bottle,
+    set_opened_on,
     set_remaining,
     summarize_tastings,
     tasting_conditions,
@@ -452,6 +455,25 @@ async def set_remaining_endpoint(
     check_version(record.updated_at, payload.if_unmodified_since)
     try:
         await set_remaining(session, record, remaining_ml=payload.remaining_ml, on=payload.on)
+    except BottleTransitionError as error:
+        raise ConflictError(str(error)) from error
+    await session.commit()
+    session.expire(record)
+    return _bottle_out(await _get_bottle(session, user_id, bottle_id))
+
+
+@bottles_router.post(
+    "/{bottle_id}:opened-on", response_model=BottleOut, summary="개봉일 기록과 정정"
+)
+async def set_opened_on_endpoint(
+    session: SessionDep, user_id: UserDep, bottle_id: uuid.UUID, payload: SetOpenedOnRequest
+) -> BottleOut:
+    record = await _get_bottle(session, user_id, bottle_id, for_update=True)
+    check_version(record.updated_at, payload.if_unmodified_since)
+    try:
+        await set_opened_on(session, record, opened_on=payload.opened_on)
+    except BottleInputError as error:
+        raise ValidationFailedError(str(error)) from error
     except BottleTransitionError as error:
         raise ConflictError(str(error)) from error
     await session.commit()

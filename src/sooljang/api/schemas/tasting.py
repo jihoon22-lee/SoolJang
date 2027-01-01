@@ -91,6 +91,12 @@ class SetRemainingRequest(BaseModel):
     on: datetime.date | None = None
 
 
+class SetOpenedOnRequest(BaseModel):
+    if_unmodified_since: AwareDatetime | None = None
+    # 빠뜨린 값을 모르는 날로 여기면 적어 둔 날짜가 사라지므로 기본값을 두지 않는다.
+    opened_on: datetime.date | None = Field(description="연 날. 모르면 null을 보낸다")
+
+
 class BottleLocationUpdate(BaseModel):
     if_unmodified_since: AwareDatetime | None = None
     storage_location_id: uuid.UUID | None = None

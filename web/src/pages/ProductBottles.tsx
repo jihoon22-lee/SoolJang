@@ -6,6 +6,7 @@ import { Fold, MoreButton } from "@/components/ui/Fold";
 import { Badge, Button, Card, SelectField } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { formatBottleStatus, formatCount, formatVolume, plainDate, todayLocal } from "@/format";
+import { OpenedOnControl } from "./OpenedOnControl";
 import { RemainingControl } from "./RemainingControl";
 
 /** 안 딴 병이 여럿이면 먼저 보이는 병 수. 한 병만 숨기려고 접지는 않는다. */
@@ -118,11 +119,14 @@ export function ProductBottles({
           </Button>
         </div>
         {bottle.status === "open" && (
-          <RemainingControl
-            key={`${bottle.id}-${bottle.updated_at}-${bottle.remaining_ml}`}
-            bottle={bottle}
-            refresh={refresh}
-          />
+          <>
+            <RemainingControl
+              key={`${bottle.id}-${bottle.updated_at}-${bottle.remaining_ml}`}
+              bottle={bottle}
+              refresh={refresh}
+            />
+            <OpenedOnControl bottle={bottle} refresh={refresh} />
+          </>
         )}
         {(locations.data?.length ?? 0) > 0 && (
           <div className="flex items-center gap-2">
