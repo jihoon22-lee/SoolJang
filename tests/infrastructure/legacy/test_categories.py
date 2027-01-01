@@ -66,7 +66,7 @@ def test_resolve_category_returns_none_for_empty() -> None:
 
 
 def test_default_root_categories_match_measured_rollup() -> None:
-    # 레거시 통계 롤업의 최상위 5개. 병수 합계가 1,078 로 시트 합계행과 일치했다.
+    # 레거시 통계 롤업의 최상위 5개. 병수 합계가 시트 합계행과 일치했다.
     assert set(DEFAULT_ROOT_CATEGORIES) == {"맥주", "와인", "양주", "전통주", "사케"}
 
 

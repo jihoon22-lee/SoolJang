@@ -24,7 +24,7 @@ def test_summary_reports_aggregates(capsys: pytest.CaptureFixture[str]) -> None:
     output = capsys.readouterr().out
 
     assert "14 / 8 / 6병" in output
-    assert "545,980원" in output
+    assert "544,650원" in output
     assert "9,300ml" in output
 
 
@@ -51,7 +51,7 @@ def test_samples_show_foreign_currency(capsys: pytest.CaptureFixture[str]) -> No
     main([str(FIXTURE), "--samples", "3"])
     output = capsys.readouterr().out
 
-    assert "USD 69.79" in output
+    assert "USD 73.20" in output
 
 
 def test_warnings_flag_prints_all_warnings(capsys: pytest.CaptureFixture[str]) -> None:

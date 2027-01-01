@@ -461,7 +461,7 @@ function IntakeForm({
                 id="intake-name"
                 value={name}
                 onChange={(e) => update({ name: e.target.value })}
-                placeholder="예: 글렌알라키 15년"
+                placeholder="예: 글렌모렌지 10년"
                 required
               />
             </div>
@@ -472,7 +472,7 @@ function IntakeForm({
                   id="intake-name-en"
                   value={nameEn}
                   onChange={(e) => update({ nameEn: e.target.value })}
-                  placeholder="GlenAllachie 15"
+                  placeholder="Glenmorangie 10"
                 />
               </div>
               <div>

@@ -1383,7 +1383,7 @@ export interface paths {
          *
          *     재실행해도 중복이 생기지 않는다. 이미 적재된 구매 건은 `purchases_skipped` 로 보고한다.
          *     한 행이 실패해도 나머지는 적재하고 실패 행을 리포트에 남긴다. 한 행의 문제로 전체를
-         *     되돌리면 429행 중 428행이 정상인데도 아무것도 얻지 못한다.
+         *     되돌리면 나머지가 모두 정상인데도 아무것도 얻지 못한다.
          */
         post: operations["commit_api_v1_imports_legacy_commit_post"];
         delete?: never;

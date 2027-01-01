@@ -27,7 +27,7 @@ from sooljang.infrastructure.storage import UploadTooLargeError, read_upload_wit
 
 router = APIRouter(prefix="/imports/legacy", tags=["imports"])
 
-#: 업로드 크기 상한. 실측 파일이 142KB 라 넉넉한 값이다.
+#: 업로드 크기 상한. 수백 행짜리 시트에 넉넉한 값이다.
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
@@ -162,7 +162,7 @@ async def commit(
 
     재실행해도 중복이 생기지 않는다. 이미 적재된 구매 건은 `purchases_skipped` 로 보고한다.
     한 행이 실패해도 나머지는 적재하고 실패 행을 리포트에 남긴다. 한 행의 문제로 전체를
-    되돌리면 429행 중 428행이 정상인데도 아무것도 얻지 못한다.
+    되돌리면 나머지가 모두 정상인데도 아무것도 얻지 못한다.
     """
     plan, _, _ = await _plan_and_report(file, file_sha256)
     result = await apply_plan(session, user_id=user_id, plan=plan)

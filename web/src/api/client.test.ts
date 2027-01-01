@@ -241,7 +241,7 @@ describe("api/client", () => {
     await api.testAiSetting("openai", "gpt-6.2-sol");
     await api.aiExtractIntake(fd);
     await api.aiSommelier({ mood: "비 오는 날", open_only: false });
-    await api.aiLookupProduct({ query: "글렌알라키 15", use_web_search: true });
+    await api.aiLookupProduct({ query: "글렌예시 15", use_web_search: true });
     await api.aiSuggestFlavors({ note: "꿀과 셰리", category_path: ["위스키"] });
 
     expect(fetchSpy.mock.calls.length).toBeGreaterThan(75);

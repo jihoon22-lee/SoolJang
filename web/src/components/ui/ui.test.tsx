@@ -86,13 +86,13 @@ describe("UI primitives, Toast, ModalDrawer, ErrorBoundary", () => {
 
   it("대표 이미지는 병 전체를 맞추고 내 사진은 칸을 채우며 둘 다 없으면 주종 그림을 보인다", () => {
     const { rerender } = render(
-      <BottleVisual coverId="cover" categoryPath={["위스키"]} fillRatio={0.6} alt="맥캘란" />,
+      <BottleVisual coverId="cover" categoryPath={["위스키"]} fillRatio={0.6} alt="스페이예시" />,
     );
-    const img = () => screen.getByRole("img", { name: "맥캘란" });
+    const img = () => screen.getByRole("img", { name: "스페이예시" });
     expect(img()).toHaveAttribute("src", "/api/v1/attachments/cover/content?size=thumb");
     expect(img()).toHaveClass("object-contain", "cover-tile");
 
-    rerender(<BottleVisual coverId="cover" photoId="mine" alt="맥캘란" size="sm" />);
+    rerender(<BottleVisual coverId="cover" photoId="mine" alt="스페이예시" size="sm" />);
     expect(img()).toHaveAttribute("src", "/api/v1/attachments/mine/content?size=thumb");
     expect(img()).toHaveClass("object-cover");
     expect(img()).not.toHaveClass("cover-tile");

@@ -1,7 +1,7 @@
 """구매처·구매 건 API 테스트.
 
 `:split` 이 핵심이다. 레거시 임포트는 한 행을 합성 구매 건 하나로 만들 수밖에 없는데
-실제로는 28행이 여러 구매처를 한 셀에 담고 있었다. 사용자가 나중에 쪼갤 수 있어야 임포트한
+실제로는 여러 구매처를 한 셀에 담은 행이 있었다. 사용자가 나중에 쪼갤 수 있어야 임포트한
 데이터가 정확해진다.
 """
 
@@ -243,7 +243,7 @@ def test_foreign_purchase_requires_fx_rate(api_client: TestClient, prefix: str) 
     response = (
         api_client.post(
             f"{prefix}/purchases",
-            {"sku_id": sku_id, "quantity": 1, "currency": "USD", "foreign_unit_price": "46.67"},
+            {"sku_id": sku_id, "quantity": 1, "currency": "USD", "foreign_unit_price": "42.35"},
         )
         if False
         else api_client.post(
@@ -252,7 +252,7 @@ def test_foreign_purchase_requires_fx_rate(api_client: TestClient, prefix: str) 
                 "sku_id": sku_id,
                 "quantity": 1,
                 "currency": "USD",
-                "foreign_unit_price": "46.67",
+                "foreign_unit_price": "42.35",
             },
         )
     )
@@ -271,15 +271,15 @@ def test_foreign_purchase_with_rate_is_accepted(api_client: TestClient, prefix: 
             "sku_id": sku_id,
             "quantity": 1,
             "currency": "usd",
-            "foreign_unit_price": "46.67",
-            "fx_rate": "1431.9",
-            "unit_paid_price": "66815.79",
+            "foreign_unit_price": "42.35",
+            "fx_rate": "1317.8",
+            "unit_paid_price": "55799.70",
         },
     )
 
     # 통화 코드는 대문자로 정규화한다.
     assert purchase["currency"] == "USD"
-    assert purchase["fx_rate"] == "1431.900000"
+    assert purchase["fx_rate"] == "1317.800000"
 
 
 def test_foreign_purchase_without_won_price_stores_converted_price(
@@ -631,9 +631,9 @@ def _foreign_purchase(client: TestClient, prefix: str) -> dict[str, Any]:
             "sku_id": sku_id,
             "quantity": 1,
             "currency": "USD",
-            "foreign_unit_price": "46.67",
-            "fx_rate": "1431.9",
-            "unit_paid_price": "66827",
+            "foreign_unit_price": "42.35",
+            "fx_rate": "1317.8",
+            "unit_paid_price": "55809",
         },
     )
 
@@ -654,7 +654,7 @@ async def _force_paid_price(purchase_id: str, paid: str) -> None:
 @pytest.mark.parametrize(
     "patch",
     [
-        {"unit_paid_price": "46.67"},
+        {"unit_paid_price": "42.35"},
         {"fx_rate": "1500"},
         {"currency": "KRW"},
         {"fx_rate": None},
@@ -676,8 +676,8 @@ def test_patch_rejects_inconsistent_foreign_price_and_keeps_row(
     assert response.json()["type"].endswith("/validation")
     assert {key: stored[key] for key in ("currency", "fx_rate", "unit_paid_price")} == {
         "currency": "USD",
-        "fx_rate": "1431.900000",
-        "unit_paid_price": "66827.00",
+        "fx_rate": "1317.800000",
+        "unit_paid_price": "55809.00",
     }
 
 
@@ -741,13 +741,13 @@ def test_patch_resending_values_keeps_old_mismatched_purchase_editable(
     api_client: TestClient, prefix: str
 ) -> None:
     purchase = _foreign_purchase(api_client, prefix)
-    asyncio.run(_force_paid_price(purchase["id"], "46.67"))
+    asyncio.run(_force_paid_price(purchase["id"], "42.35"))
     vendor = _vendor(api_client, prefix, "해외 직구")
 
     # 이전 웹 수정 폼처럼 실구매가를 그대로 다시 보낸다.
     kept = api_client.patch(
         f"{prefix}/purchases/{purchase['id']}",
-        json={"vendor_id": vendor["id"], "unit_paid_price": "46.67", "unit_list_price": "0"},
+        json={"vendor_id": vendor["id"], "unit_paid_price": "42.35", "unit_list_price": "0"},
     )
     changed = api_client.patch(
         f"{prefix}/purchases/{purchase['id']}", json={"unit_paid_price": "50"}

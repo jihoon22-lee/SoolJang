@@ -200,8 +200,8 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
       items: [
         {
           id: "p1",
-          name: "글렌알라키 15년",
-          name_en: "GlenAllachie 15",
+          name: "글렌예시 15년",
+          name_en: "Glen Sample 15",
           category_path: ["위스키", "싱글몰트"],
           effective_rating: "9",
           metrics: { in_stock_count: 1 },
@@ -217,11 +217,11 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
 
     // 단축키로 연 뒤 바로 적을 수 있어야 한다.
     expect(screen.getByPlaceholderText(/초성/)).toHaveFocus();
-    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    expect(await screen.findByText("글렌예시 15년")).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText(/초성/), { target: { value: "글렌" } });
     fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "Enter" });
     expect(onOpenChange).not.toHaveBeenCalled();
-    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    expect(await screen.findByText("글렌예시 15년")).toBeInTheDocument();
     fireEvent.keyDown(screen.getByPlaceholderText(/초성/), { key: "Enter", isComposing: true });
     expect(onOpenChange).not.toHaveBeenCalled();
 
@@ -237,7 +237,7 @@ describe("AuthGate, AppShell, CommandPalette & App", () => {
     expect(onQuickAction).toHaveBeenCalledWith("sommelier");
     fireEvent.click(screen.getByText("매장 바코드 스캔"));
     expect(onQuickAction).toHaveBeenCalledWith("scan");
-    fireEvent.click(screen.getByText("글렌알라키 15년"));
+    fireEvent.click(screen.getByText("글렌예시 15년"));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 

@@ -168,7 +168,7 @@ export function WishlistSection() {
                 id="wish-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="예: 스프링뱅크 15년"
+                placeholder="예: 글렌모렌지 18년"
                 required
               />
             </div>

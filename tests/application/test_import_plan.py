@@ -1,6 +1,6 @@
 """임포트 계획 수립 테스트.
 
-구매처 분할 규칙이 가장 까다롭다. 레거시 28행이 한 셀에 여러 구매처를 담고 있는데 형식이
+구매처 분할 규칙이 가장 까다롭다. 레거시에는 한 셀에 여러 구매처를 담은 행이 있는데 형식이
 통일되지 않아, 억지로 나누면 병수와 금액이 어긋난 채 적재된다.
 """
 
@@ -33,31 +33,31 @@ def test_no_vendor_produces_no_shares() -> None:
 
 
 def test_star_quantity_hint_is_used() -> None:
-    """실측 형식: `스타보틀 인계 * 3`"""
-    shares = parse_vendor_shares(("스타보틀 인계 * 3", "라빈리쿼 * 1"), 4)
+    """형식: `가상보틀 중앙점 * 3`"""
+    shares = parse_vendor_shares(("가상보틀 중앙점 * 3", "가상리쿼 * 1"), 4)
 
     assert [(share.name, share.quantity) for share in shares] == [
-        ("스타보틀 인계", 3),
-        ("라빈리쿼", 1),
+        ("가상보틀 중앙점", 3),
+        ("가상리쿼", 1),
     ]
 
 
 def test_trailing_number_hint_is_used() -> None:
-    """실측 형식: `이마트 스마트오더 1 / 트레이더스 수원점 2`"""
-    shares = parse_vendor_shares(("이마트 스마트오더 1", "트레이더스 수원점 2"), 3)
+    """형식: `가상마트 스마트오더 1 / 가상창고 서부점 2`"""
+    shares = parse_vendor_shares(("가상마트 스마트오더 1", "가상창고 서부점 2"), 3)
 
     assert [(share.name, share.quantity) for share in shares] == [
-        ("이마트 스마트오더", 1),
-        ("트레이더스 수원점", 2),
+        ("가상마트 스마트오더", 1),
+        ("가상창고 서부점", 2),
     ]
 
 
 def test_parenthesized_number_is_price_not_quantity() -> None:
-    """실측 형식: `레투와(9.1)` — 괄호 안은 만원 단위 가격 메모다.
+    """형식: `가상와인(8.4)` — 괄호 안은 만원 단위 가격 메모다.
 
-    이를 병수로 오인하면 9병으로 적재된다.
+    이를 병수로 오인하면 8병으로 적재된다.
     """
-    shares = parse_vendor_shares(("레투와(9.1)", "스타보틀 인계(6.8)"), 2)
+    shares = parse_vendor_shares(("가상와인(8.4)", "가상보틀 중앙점(5.2)"), 2)
 
     # 병수 힌트가 없으므로 분할을 포기한다.
     assert shares == []
@@ -71,7 +71,7 @@ def test_split_is_abandoned_when_hints_do_not_sum() -> None:
 
 
 def test_split_is_abandoned_without_any_hint() -> None:
-    shares = parse_vendor_shares(("이마트 수원점", "와인픽스 동탄점"), 3)
+    shares = parse_vendor_shares(("가상마트 서부점", "가상와인샵 동부점"), 3)
 
     assert shares == []
 
@@ -91,8 +91,8 @@ def test_plan_counts_match_fixture(plan) -> None:  # type: ignore[no-untyped-def
 
 
 def test_plan_amounts_match_fixture(plan) -> None:  # type: ignore[no-untyped-def]
-    assert plan.total_list_amount == Decimal(545980)
-    assert plan.total_paid_amount == Decimal(443980)
+    assert plan.total_list_amount == Decimal(544650)
+    assert plan.total_paid_amount == Decimal(442650)
 
 
 def test_plan_volume_matches_fixture(plan) -> None:  # type: ignore[no-untyped-def]
@@ -167,7 +167,7 @@ def test_warning_summary_groups_by_kind() -> None:
     summary = summarize_warnings(plan)
 
     assert summary
-    # 같은 종류의 경고가 하나로 묶여야 429행에서도 읽을 수 있다.
+    # 같은 종류의 경고가 하나로 묶여야 행이 수백 개여도 읽을 수 있다.
     assert all(isinstance(count, int) for _, count in summary)
 
 

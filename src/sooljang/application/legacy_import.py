@@ -4,7 +4,7 @@
 미리 본 것과 다른 결과가 나오지 않는다.
 
 멱등성이 핵심이다. 같은 파일을 두 번 넣어도 제품·규격·구매 건이 중복되지 않아야 한다.
-사용자가 실수로 두 번 누르는 일은 반드시 생기고, 그때 429행이 858행이 되면 복구가 어렵다.
+사용자가 실수로 두 번 누르는 일은 반드시 생기고, 그때 기록이 두 배로 늘면 복구가 어렵다.
 """
 
 import dataclasses
@@ -41,7 +41,7 @@ from sooljang.infrastructure.database.models import (
     VendorKind,
 )
 
-#: 구매처 이름에서 종류를 추정하는 규칙. 실측 82곳을 기준으로 정했다.
+#: 구매처 이름에서 종류를 추정하는 규칙.
 #: 맞히지 못하면 `other` 로 두고 사용자가 나중에 고친다. 틀린 분류를 강제하지 않는다.
 _VENDOR_KIND_HINTS: tuple[tuple[tuple[str, ...], VendorKind], ...] = (
     (("면세",), VendorKind.DUTY_FREE),
@@ -101,7 +101,7 @@ class ImportResult:
 
 
 class _Registry:
-    """임포트 중 재사용할 참조를 모아 둔다. 행마다 다시 조회하면 429번 왕복한다."""
+    """임포트 중 재사용할 참조를 모아 둔다. 행마다 다시 조회하면 행 수만큼 왕복한다."""
 
     def __init__(self) -> None:
         self.categories: dict[tuple[str, ...], uuid.UUID] = {}
@@ -181,7 +181,7 @@ async def apply_plan(
 ) -> ImportResult:
     """계획을 적재한다. 실패한 행은 건너뛰고 리포트에 남긴다.
 
-    한 행의 문제로 전체를 되돌리면 429행 중 428행이 정상인데도 아무것도 얻지 못한다.
+    한 행의 문제로 전체를 되돌리면 나머지가 모두 정상인데도 아무것도 얻지 못한다.
     """
     await lock_user_writes(session, user_id)
     result = ImportResult(failed_rows=list(plan.failing_rows))
@@ -213,11 +213,10 @@ async def apply_plan(
     result.failed_rows.sort()
     await session.flush()
 
-    # 한 요청에서 수백 행을 한꺼번에 넣는 유일한 경로다(레거시 시트 실측 429행,
-    # `docs/legacy-schema.md` §5). autovacuum 의 ANALYZE 는 보통 수십 초~1분 뒤에나
-    # 돌기 때문에, 방금 넣은 데이터를 곧바로 조회하면 플래너가 옛 통계(빈 테이블
-    # 기준)로 `user_id` 선택도를 오판해 해시 조인 대신 중첩 루프를 고르고, 서브쿼리가
-    # 행마다 재실행돼 수십 배 느려진다(Task 21 에서 429행 기준 25~30초로 실측). 적재
+    # 한 요청에서 수백 행을 한꺼번에 넣는 유일한 경로다. autovacuum 의 ANALYZE 는 보통
+    # 수십 초~1분 뒤에나 돌기 때문에, 방금 넣은 데이터를 곧바로 조회하면 플래너가 옛
+    # 통계(빈 테이블 기준)로 `user_id` 선택도를 오판해 해시 조인 대신 중첩 루프를 고르고,
+    # 서브쿼리가 행마다 재실행돼 수십 배 느려진다(Task 21 에서 25~30초로 실측). 적재
     # 직후 통계를 갱신해 이 창을 없앤다.
     for table in (
         "category",

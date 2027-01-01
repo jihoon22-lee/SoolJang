@@ -32,9 +32,9 @@ def test_tags_crud_and_product_filtering_and_bulk_update(
 
     p1 = api_client.post(
         f"{prefix}/products",
-        json={"name": "아드벡 10", "tag_names": ["피트", "데일리"]},
+        json={"name": "아일라예시 10", "tag_names": ["피트", "데일리"]},
     ).json()
-    p2 = api_client.post(f"{prefix}/products", json={"name": "글렌피딕 12"}).json()
+    p2 = api_client.post(f"{prefix}/products", json={"name": "글렌견본 12"}).json()
 
     filtered = api_client.get(f"{prefix}/products", params={"tag_id": tag_id}).json()
     assert [item["id"] for item in filtered["items"]] == [p1["id"]]
@@ -96,29 +96,31 @@ def test_storage_locations_crud_and_bottle_movement(api_client: TestClient, pref
 
 
 def test_producers_crud_and_merge(api_client: TestClient, prefix: str) -> None:
-    a = api_client.post(f"{prefix}/producers", json={"name": "Springbank", "country": "스코틀랜드"})
-    b = api_client.post(f"{prefix}/producers", json={"name": "스프링뱅크"})
+    a = api_client.post(
+        f"{prefix}/producers", json={"name": "Spring Sample", "country": "스코틀랜드"}
+    )
+    b = api_client.post(f"{prefix}/producers", json={"name": "스프링예시"})
     assert a.status_code == 201 and b.status_code == 201
     a_id, b_id = a.json()["id"], b.json()["id"]
 
     prod = api_client.post(
-        f"{prefix}/products", json={"name": "스프링뱅크 10", "producer_id": b_id}
+        f"{prefix}/products", json={"name": "스프링예시 10", "producer_id": b_id}
     ).json()
     merged = api_client.post(f"{prefix}/producers/{b_id}/merge", json={"target_id": a_id})
     assert merged.status_code == 200 and merged.json()["moved_products"] == 1
 
     reloaded = api_client.get(f"{prefix}/products/{prod['id']}").json()
     assert reloaded["producer_id"] == a_id
-    assert reloaded["producer_name"] == "Springbank"
+    assert reloaded["producer_name"] == "Spring Sample"
 
 
 def test_wishlist_crud_and_convert_to_purchase(api_client: TestClient, prefix: str) -> None:
     created = api_client.post(
         f"{prefix}/wishlist",
         json={
-            "name": "글렌드로낙 18",
+            "name": "글렌표본 18",
             "target_price": "260000",
-            "reference_url": "https://example.com/glendronach18",
+            "reference_url": "https://example.com/sample18",
             "priority": 3,
             "note": "면세점 확인",
         },
@@ -142,7 +144,7 @@ def test_wishlist_crud_and_convert_to_purchase(api_client: TestClient, prefix: s
     assert converted_wish["archived_at"] is not None
 
     detail = api_client.get(f"{prefix}/products/{result['product_id']}").json()
-    assert detail["name"] == "글렌드로낙 18"
+    assert detail["name"] == "글렌표본 18"
     assert detail["metrics"]["in_stock_count"] == 1
     assert detail["metrics"]["avg_paid_price"] == "240000.00"
 

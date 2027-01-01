@@ -23,7 +23,7 @@
       "name": "foreign_price_needs_rate",
       "currency": "USD",
       "fx_rate": null,
-      "foreign_unit_price": "46.67",
+      "foreign_unit_price": "42.35",
       "unit_paid_price": null,
       "problem": "fx_rate_required"
     },
@@ -31,8 +31,8 @@
       "name": "rate_is_checked_before_currency",
       "currency": "KRW",
       "fx_rate": null,
-      "foreign_unit_price": "46.67",
-      "unit_paid_price": "66827",
+      "foreign_unit_price": "42.35",
+      "unit_paid_price": "55809",
       "problem": "fx_rate_required"
     },
     {

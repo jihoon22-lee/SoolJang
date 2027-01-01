@@ -104,7 +104,7 @@ export function convertedPaidPrice(foreignUnitPrice: string, fxRate: string): st
   return String((foreign[0] * rate[0] * 2n + scale) / (2n * scale));
 }
 
-/** 같은 수인지(“1431.9”와 “1431.900000”). 읽을 수 없으면 글자 그대로 비교한다. */
+/** 같은 수인지(“1317.8”와 “1317.800000”). 읽을 수 없으면 글자 그대로 비교한다. */
 export function sameAmount(left: string, right: string): boolean {
   const a = exact(left);
   const b = exact(right);
