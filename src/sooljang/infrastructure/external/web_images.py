@@ -1,8 +1,9 @@
 """인터넷 이미지 한 장을 내려받는 경계.
 
 주소는 처음과 리다이렉트마다 공개 HTTP(S) 주소인지 다시 검증한다. 요청하기 전에 그 서버의
-robots.txt 를 확인하고 서버마다 요청 간격을 둔다. 받은 내용은 이미지 형식인지만 보며, 해독과
-크기 조정은 부르는 쪽이 맡는다. 예외 문장은 사용자에게 보여도 되며 주소를 담지 않는다.
+robots.txt 를 확인하고, 같은 서버에는 한 번에 하나씩 간격을 두고 보낸다. 받은 내용은 이미지
+형식인지만 보며, 해독과 크기 조정은 부르는 쪽이 맡는다. 예외 문장은 사용자에게 보여도 되며
+주소를 담지 않는다.
 """
 
 from __future__ import annotations
@@ -11,7 +12,10 @@ import asyncio
 import datetime
 import hashlib
 import weakref
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from urllib.parse import urljoin
 
 import httpx
@@ -19,7 +23,6 @@ import httpx
 from sooljang.clock import utc_now
 from sooljang.infrastructure.external.robots import RobotsRules
 from sooljang.infrastructure.external.safe_http import (
-    BeforeRequest,
     HttpLimits,
     ResponseTooLarge,
     SafeHttpClient,
@@ -48,6 +51,9 @@ ROBOTS_TTL_SECONDS = 3600.0
 ROBOTS_RETRY_SECONDS = 60.0
 MAX_SITES = 256
 
+#: 요청을 보내기 직전에 부른다. 요청이 끝날 때까지 쥘 것은 받은 묶음에 넣는다.
+type Permission = Callable[[AsyncExitStack[bool | None], httpx.Request], Awaitable[None]]
+
 
 class ImageFetchError(Exception):
     """이미지를 받지 못한 이유."""
@@ -66,12 +72,13 @@ class WebImage:
 
 @dataclass(slots=True)
 class _Site:
-    """서버 하나의 robots 규칙과 다음 요청 시각."""
+    """서버 하나의 robots 규칙과 요청 차례."""
 
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     rules: RobotsRules | None = None
     valid_until: float = float("-inf")
-    next_turn: float = float("-inf")
+    turn: asyncio.Lock = field(default_factory=asyncio.Lock)
+    free_at: float = float("-inf")
 
 
 _SITES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, _Site]] = (
@@ -91,11 +98,26 @@ def _site(origin: str) -> _Site:
     return site
 
 
+@asynccontextmanager
+async def _turn(site: _Site, interval: float) -> AsyncGenerator[None]:
+    """앞 요청이 끝나고 간격이 지난 뒤에 들어가, 이 요청이 끝날 때까지 다음 요청을 세워 둔다.
+
+    보낼 시각을 미리 나눠 주면 컴퓨터가 멈칫했거나 빈 연결을 기다린 요청들이 한꺼번에 나간다.
+    """
+    clock = asyncio.get_running_loop().time
+    async with site.turn:
+        await asyncio.sleep(site.free_at - clock())
+        try:
+            yield
+        finally:
+            site.free_at = clock() + interval
+
+
 async def _get(
     url: str,
     *,
     max_bytes: int,
-    before_request: BeforeRequest | None,
+    permission: Permission | None,
     transport: httpx.AsyncBaseTransport | None,
 ) -> httpx.Response:
     """리다이렉트마다 주소를 새로 검증하며 따라간다."""
@@ -107,15 +129,18 @@ async def _get(
             host = httpx.URL(url).host
         except httpx.InvalidURL, ValueError:
             raise UnsafeRequest("Invalid URL") from None
-        async with SafeHttpClient(
-            [host],
-            before_request=before_request,
-            limits=limits,
-            transport=transport,
-            resolver=resolve_public_addresses,
-        ) as client:
+        async with (
+            AsyncExitStack() as held,
+            SafeHttpClient(
+                [host],
+                before_request=partial(permission, held) if permission else None,
+                limits=limits,
+                transport=transport,
+                resolver=resolve_public_addresses,
+            ) as client,
+        ):
             response = await client.get(
-                url, headers=_HEADERS, robots=before_request is None, follow_redirects=False
+                url, headers=_HEADERS, robots=permission is None, follow_redirects=False
             )
         location = response.headers.get("location")
         if not response.is_redirect or not location:
@@ -139,7 +164,7 @@ async def _rules(
             response = await _get(
                 f"{origin}/robots.txt",
                 max_bytes=MAX_ROBOTS_BYTES,
-                before_request=None,
+                permission=None,
                 transport=transport,
             )
         except httpx.HTTPError:
@@ -160,7 +185,7 @@ async def _rules(
 async def fetch_image(url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> WebImage:
     """이미지를 내려받는다. 받지 못하면 `ImageFetchError` 를 낸다."""
 
-    async def ask_first(request: httpx.Request) -> None:
+    async def ask_first(held: AsyncExitStack[bool | None], request: httpx.Request) -> None:
         origin = f"{request.url.scheme}://{request.url.netloc.decode('ascii')}"
         site = _site(origin)
         rules = await _rules(origin, site, transport)
@@ -170,14 +195,11 @@ async def fetch_image(url: str, *, transport: httpx.AsyncBaseTransport | None = 
         path = request.url.raw_path.decode("ascii")
         if interval > MAX_INTERVAL_SECONDS or not rules.allows(path):
             raise ImageBlockedError("이 사이트는 이미지 내려받기를 허용하지 않습니다")
-        now = asyncio.get_running_loop().time()
-        turn = max(now, site.next_turn)
-        site.next_turn = turn + interval
-        await asyncio.sleep(turn - now)
+        await held.enter_async_context(_turn(site, interval))
 
     try:
         response = await _get(
-            url, max_bytes=MAX_IMAGE_BYTES, before_request=ask_first, transport=transport
+            url, max_bytes=MAX_IMAGE_BYTES, permission=ask_first, transport=transport
         )
     except UnsafeRequest:
         raise ImageFetchError("열 수 없는 주소입니다") from None
