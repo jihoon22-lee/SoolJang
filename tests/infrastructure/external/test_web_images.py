@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import time
 from collections.abc import Iterator
 
 import httpx
 import pytest
 
-from sooljang.infrastructure.external import web_images
+from sooljang.infrastructure.external import safe_http, web_images
 from sooljang.infrastructure.external.web_images import (
     ImageBlockedError,
     ImageFetchError,
@@ -203,6 +204,64 @@ async def test_same_site_is_asked_once_for_robots_and_spaced_apart(
     shop = sorted(at[url] for url in urls)
     assert min(b - a for a, b in zip(shop, shop[1:], strict=False)) >= 0.07
     assert at[other] < shop[1]
+
+
+async def test_a_stalled_machine_does_not_bunch_requests_to_one_site(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """차례를 기다리던 요청들이 멈칫한 뒤 한꺼번에 깨어나도 간격은 그대로다."""
+    monkeypatch.setattr(web_images, "MIN_INTERVAL_SECONDS", 0.05)
+    sent: list[float] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        sent.append(time.monotonic())
+        if len(sent) == 1:
+            time.sleep(0.3)  # 이벤트 루프 전체가 다음 차례들을 지나칠 만큼 멈춘다
+        return httpx.Response(200, content=PNG)
+
+    transport = httpx.MockTransport(respond)
+    urls = [f"https://shop.example/{n}.png" for n in range(4)]
+    await asyncio.gather(*(fetch_image(url, transport=transport) for url in urls))
+    assert min(b - a for a, b in itertools.pairwise(sent)) >= 0.049
+
+
+async def test_requests_waiting_for_a_free_connection_keep_their_distance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """다른 사이트가 연결을 모두 쓰는 동안 밀린 요청이, 자리가 났을 때 붙어 나가지 않는다."""
+    monkeypatch.setattr(web_images, "MIN_INTERVAL_SECONDS", 0.05)
+    busy = [f"https://slow{n}.example/a.png" for n in range(safe_http._PROCESS_LIMIT)]
+    occupied = asyncio.Semaphore(0)
+    released = asyncio.Event()
+    sent: list[float] = []
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if request.url.host == "shop.example":
+            sent.append(time.monotonic())
+        else:
+            occupied.release()
+            await released.wait()
+        return httpx.Response(200, content=PNG)
+
+    transport = httpx.MockTransport(respond)
+    urls = [f"https://shop.example/{n}.png" for n in range(3)]
+    # 규칙은 미리 받아 둔다. 연결이 모두 차면 robots.txt 도 기다려야 하기 때문이다.
+    await fetch_image("https://shop.example/first.png", transport=transport)
+    async with asyncio.TaskGroup() as group:
+        for url in busy:
+            group.create_task(fetch_image(url, transport=transport))
+        for _ in busy:
+            await occupied.acquire()
+        for url in urls:
+            group.create_task(fetch_image(url, transport=transport))
+        await asyncio.sleep(0.25)
+        assert len(sent) == 1
+        released.set()
+    assert min(b - a for a, b in itertools.pairwise(sent[1:])) >= 0.049
 
 
 async def test_crawl_delay_of_the_site_is_respected(monkeypatch: pytest.MonkeyPatch) -> None:
