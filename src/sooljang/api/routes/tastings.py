@@ -160,7 +160,10 @@ async def list_drinkable_bottles(
     bottle_id: uuid.UUID | None = None,
     product_id: uuid.UUID | None = None,
 ) -> list[DrinkableBottleOut]:
-    """개봉일 내림차순, 미개봉은 구매일 오름차순이다. 마지막 병 ID로 다음 페이지를 읽는다."""
+    """열린 병은 마지막으로 열거나 마신 날이 최근인 순서, 미개봉은 구매일 오름차순이다.
+
+    마지막 병 ID로 다음 페이지를 읽는다.
+    """
     if status_filter not in {None, BottleStatus.OPEN, BottleStatus.UNOPENED}:
         raise ValidationFailedError("개봉 또는 미개봉 상태를 선택하세요")
     return await _drinkable_page(
@@ -251,9 +254,23 @@ async def _drinkable_page(
         if not ids:
             return []
         stmt = stmt.where(Product.id.in_(ids))
+    # 병마다 하위 쿼리를 돌리면 플래너가 비용을 크게 잡아 느린 계획을 고르므로 한 번에 묶는다.
+    poured = (
+        select(TastingSession.bottle_id, func.max(TastingSession.tasted_on).label("last_on"))
+        .where(
+            TastingSession.user_id == user_id,
+            TastingSession.bottle_id.is_not(None),
+            TastingSession.deleted_at.is_(None),
+        )
+        .group_by(TastingSession.bottle_id)
+        .subquery()
+    )
+    stmt = stmt.outerjoin(poured, poured.c.bottle_id == Bottle.id)
+    # 연 날을 모르는 병도 마신 날로 줄을 선다. greatest는 NULL을 빼고 비교한다.
+    last_used = func.greatest(Bottle.opened_on, poured.c.last_on)
     order = [
         Bottle.status.asc(),
-        case((Bottle.status == BottleStatus.OPEN, Bottle.opened_on)).desc().nulls_last(),
+        case((Bottle.status == BottleStatus.OPEN, last_used)).desc().nulls_last(),
         case((Bottle.status == BottleStatus.UNOPENED, Purchase.purchased_on)).asc().nulls_last(),
         Product.name,
         Bottle.label_no,
