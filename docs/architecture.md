@@ -315,7 +315,7 @@ Unicode NFKC·casefold를 적용하고 문자·숫자·결합 부호를 보존�
 |---|---|---|
 | `purchase_id` | `UUID` FK | |
 | `status` | `enum` | `unopened`/`open`/`finished`/`gifted`/`sold` |
-| `opened_on` | `date` NULL | |
+| `opened_on` | `date` NULL | 열려 있거나 비운 병의 NULL은 연 날 미기록. 시음일·비운 날로 채우지 않음(D303) |
 | `finished_on` | `date` NULL | |
 | `remaining_ml` | `int` NULL | 미개봉의 NULL은 SKU 전량, 개봉의 NULL은 잔량 미기록 |
 | `revision` | `UUID` NOT NULL | 병 변경마다 교체하는 동시성 토큰. schema 0020 |
