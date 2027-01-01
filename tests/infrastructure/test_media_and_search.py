@@ -61,7 +61,7 @@ def test_search_url_canonicalization_and_excerpt_helpers() -> None:
     )
     assert canonical_document_url("http://127.0.0.1/admin") is None
     assert canonical_document_url("https://example.com/?api_key=secret") is None
-    assert plain_excerpt("<b>글렌알라키</b> &amp; 15년") == "글렌알라키 & 15년"
+    assert plain_excerpt("<b>글렌예시</b> &amp; 15년") == "글렌예시 & 15년"
     assert normalized_publication_date("20261128") == "2026-11-28"
     assert normalized_publication_date("2026-11-28T00:00:00Z") == "2026-11-28T00:00:00+00:00"
     assert normalized_publication_date("invalid") is None
@@ -69,7 +69,7 @@ def test_search_url_canonicalization_and_excerpt_helpers() -> None:
 
 def test_build_and_parse_search_providers() -> None:
     naver_reqs = build_search_requests(
-        "naver_hub", {"client_id": "cid", "client_secret": "csec"}, query="글렌알라키 15"
+        "naver_hub", {"client_id": "cid", "client_secret": "csec"}, query="글렌예시 15"
     )
     assert len(naver_reqs) == 2
     docs = parse_search_response(
@@ -77,7 +77,7 @@ def test_build_and_parse_search_providers() -> None:
         {
             "items": [
                 {
-                    "title": "<b>글렌알라키 15년</b>",
+                    "title": "<b>글렌예시 15년</b>",
                     "link": "https://shop.example.com/1?utm_medium=cpc",
                     "lprice": "135000",
                     "mallName": "보틀샵",
@@ -110,7 +110,7 @@ async def test_search_provider_mock_transport() -> None:
                 "web": {
                     "results": [
                         {
-                            "title": "Springbank 10 Review",
+                            "title": "Spring Sample 10 Review",
                             "url": "https://whisky.example.com/sb10",
                             "description": "Classic Campbeltown single malt",
                         }
@@ -122,7 +122,7 @@ async def test_search_provider_mock_transport() -> None:
     result = await search_provider(
         "brave",
         {"api_key": "test-brave-key"},
-        query="Springbank 10",
+        query="Spring Sample 10",
         transport=httpx.MockTransport(handler),
     )
     assert result.outcome == SearchOutcome.SUCCESS

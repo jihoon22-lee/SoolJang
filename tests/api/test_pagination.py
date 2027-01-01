@@ -34,11 +34,11 @@ def test_cursor_round_trip_preserves_string_value() -> None:
 
 def test_cursor_round_trip_preserves_decimal_precision() -> None:
     """금액·도수를 float 로 왕복하면 정밀도를 잃어 커서가 어긋난다."""
-    cursor = Cursor(sort_value=Decimal("3197.33"), id=_ID)
+    cursor = Cursor(sort_value=Decimal("2433.33"), id=_ID)
 
     restored = Cursor.decode(cursor.encode())
 
-    assert restored.sort_value == Decimal("3197.33")
+    assert restored.sort_value == Decimal("2433.33")
     assert isinstance(restored.sort_value, Decimal)
 
 

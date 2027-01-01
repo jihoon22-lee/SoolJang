@@ -29,14 +29,14 @@ describe("normalizeNameForMatching", () => {
 });
 
 describe("rankByQuery", () => {
-  const names = ["글렌알라키 12년", "글렌고인 15년", "발베니 12년", "글렌피딕"];
+  const names = ["글렌예시 12년", "글렌표본 15년", "하버 12년", "글렌견본"];
 
   it("접두사 일치를 부분 일치보다 우선한다", () => {
     const ranked = rankByQuery(names, "글렌", (n) => n);
-    // "글렌"으로 시작하는 셋 모두 "발베니" 보다 앞선다.
-    expect(ranked).not.toContain("발베니 12년");
+    // "글렌"으로 시작하는 셋 모두 "하버" 보다 앞선다.
+    expect(ranked).not.toContain("하버 12년");
     expect(ranked.slice(0, 3).sort()).toEqual(
-      ["글렌알라키 12년", "글렌고인 15년", "글렌피딕"].sort(),
+      ["글렌예시 12년", "글렌표본 15년", "글렌견본"].sort(),
     );
   });
 
@@ -52,8 +52,8 @@ describe("rankByQuery", () => {
   });
 
   it("일치하지 않는 항목은 제외한다", () => {
-    const ranked = rankByQuery(names, "발베니", (n) => n);
-    expect(ranked).toEqual(["발베니 12년"]);
+    const ranked = rankByQuery(names, "하버", (n) => n);
+    expect(ranked).toEqual(["하버 12년"]);
   });
 
   it("빈 검색어는 전체를 그대로 돌려준다", () => {
@@ -62,8 +62,8 @@ describe("rankByQuery", () => {
   });
 
   it("검색어가 모두 초성이면 후보 이름의 초성과 비교한다", () => {
-    const ranked = rankByQuery(names, "ㄱㄹㄱㅇ", (n) => n);
-    expect(ranked).toEqual(["글렌고인 15년"]);
+    const ranked = rankByQuery(names, "ㄱㄹㅍㅂ", (n) => n);
+    expect(ranked).toEqual(["글렌표본 15년"]);
   });
 
   it("초성 검색도 접두사·부분 순위를 따른다", () => {
@@ -74,12 +74,12 @@ describe("rankByQuery", () => {
 
 describe("matchesQuery", () => {
   it("일치하면 true", () => {
-    expect(matchesQuery("글렌고인 15년", "글렌")).toBe(true);
-    expect(matchesQuery("글렌고인 15년", "ㄱㄹㄱㅇ")).toBe(true);
+    expect(matchesQuery("글렌표본 15년", "글렌")).toBe(true);
+    expect(matchesQuery("글렌표본 15년", "ㄱㄹㅍㅂ")).toBe(true);
   });
 
   it("일치하지 않으면 false", () => {
-    expect(matchesQuery("발베니 12년", "글렌")).toBe(false);
+    expect(matchesQuery("하버 12년", "글렌")).toBe(false);
   });
 
   it("빈 검색어는 항상 true", () => {
@@ -161,6 +161,11 @@ const ALIAS_PREFIX_PARITY: [string, string, boolean][] = [
 
 it.each(ALIAS_PREFIX_PARITY)("한글 별칭 앞부분: %s / %s → %s", (name, query, match) => {
   expect(matchesQuery(name, query)).toBe(match);
+});
+
+it("초성은 영문 이름의 한글 별칭과 견주고, 별칭이 맞지 않으면 찾지 않는다", () => {
+  expect(matchesQuery("Ballantine's 17", "ㅂㄹㅌㅇ")).toBe(true);
+  expect(matchesQuery("Ballantine's 17", "ㄱㄹㄹㅂ")).toBe(false);
 });
 
 it.each([

@@ -17,9 +17,9 @@ from sooljang.infrastructure.legacy.normalize import product_name_key_error
 from sooljang.infrastructure.legacy.records import LegacyRecord, ParseReport
 
 #: 구매처 문자열에서 병수 힌트를 뽑는 패턴.
-#: 실측 예: `스타보틀 인계 * 3`, `이마트 스마트오더 1`
+#: 예: `가상보틀 중앙점 * 3`, `가상마트 스마트오더 1`
 _QUANTITY_SUFFIX = re.compile(r"^(?P<name>.*?)\s*(?:\*\s*(?P<star>\d+)|(?P<plain>\d+))\s*$")
-#: 괄호 안 숫자는 만원 단위 가격 메모다. 병수가 아니다. 실측 예: `레투와(9.1)`
+#: 괄호 안 숫자는 만원 단위 가격 메모다. 병수가 아니다. 예: `가상와인(8.4)`
 _PRICE_HINT = re.compile(r"\((?P<price>\d+(?:\.\d+)?)\)\s*$")
 
 
@@ -194,7 +194,7 @@ class ImportPlan:
 def parse_vendor_shares(raw_vendors: tuple[str, ...], total_quantity: int) -> list[VendorShare]:
     """구매처 문자열을 병수와 함께 분해한다.
 
-    레거시 28행이 한 셀에 여러 구매처를 개행으로 담고 있고 형식이 통일되지 않았다
+    레거시에는 한 셀에 여러 구매처를 개행으로 담은 행이 있고 형식이 통일되지 않았다
     (`docs/legacy-schema.md` §4.6). 병수 힌트가 있으면 쓰고, 합계가 `구매` 병수와 맞지 않으면
     **분할을 포기한다.** 억지로 나누면 병수와 금액이 어긋난 채 적재된다.
 
@@ -365,7 +365,7 @@ def _allot(remaining: dict[str, int], quantity: int) -> dict[str, int]:
 
 
 def summarize_warnings(plan: ImportPlan) -> list[tuple[str, int]]:
-    """경고를 종류별로 묶어 개수와 함께 반환한다. 429행의 경고를 그대로 보여주면 읽을 수 없다."""
+    """경고를 종류별로 묶어 개수와 함께 반환한다. 행마다 그대로 보여주면 읽을 수 없다."""
     counter: Counter[str] = Counter()
     for product in plan.products:
         for warning in product.warnings:

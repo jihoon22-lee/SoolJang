@@ -4,11 +4,10 @@
   "browser": "actual Chromium production preview; actual isolated API/PG",
   "samples_per_scale": 1,
   "scope": "browser page JS heap, not process RSS; single runs are not p95 or SLA",
+  "note": "product and bottle counts of the fixed synthetic fixture were removed afterwards",
   "runs": [
     {
       "scale": 1,
-      "products": 429,
-      "bottles": 1078,
       "initial_first_rows_ms": 2081,
       "initial_full_sync_ms": 2090,
       "cached_reload_first_rows_ms": 288,
@@ -33,8 +32,6 @@
     },
     {
       "scale": 10,
-      "products": 4290,
-      "bottles": 10780,
       "initial_first_rows_ms": 21654,
       "initial_full_sync_ms": 21663,
       "cached_reload_first_rows_ms": 369,

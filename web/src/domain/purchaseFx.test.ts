@@ -47,7 +47,7 @@ it("외화 단가 × 환율과 원화 실구매가가 1% 넘게 다르면 어긋
 it("외화 환산은 부동소수 오차 없이 원 단위 반올림한다", () => {
   // 2.675 × 100 은 부동소수로 267.4999…라 267이 됐다. 정확한 값 267.5는 268이다.
   expect(convertedPaidPrice("2.675", "100")).toBe("268");
-  expect(convertedPaidPrice("46.67", "1431.9")).toBe("66827");
+  expect(convertedPaidPrice("42.35", "1317.8")).toBe("55809");
   expect(convertedPaidPrice("5980", "9.12")).toBe("54538");
   expect(convertedPaidPrice("0.5", "1")).toBe("1");
   expect(convertedPaidPrice(".5", "3")).toBe("2");
@@ -60,9 +60,9 @@ it("외화 환산은 부동소수 오차 없이 원 단위 반올림한다", () 
 });
 
 it("저장 형식이 달라도 같은 수는 같은 값으로 본다", () => {
-  expect(sameAmount("1431.9", "1431.900000")).toBe(true);
-  expect(sameAmount("46.67", "46.670")).toBe(true);
-  expect(sameAmount("1500", "1431.9")).toBe(false);
+  expect(sameAmount("1317.8", "1317.800000")).toBe(true);
+  expect(sameAmount("42.35", "42.350")).toBe(true);
+  expect(sameAmount("1500", "1317.8")).toBe(false);
   expect(sameAmount("", "")).toBe(true);
   expect(sameAmount("", "0")).toBe(false);
 });

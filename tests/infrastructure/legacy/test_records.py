@@ -169,12 +169,12 @@ def test_multiple_vendors_are_split_and_flagged() -> None:
 
 
 def test_foreign_price_is_extracted_from_note() -> None:
-    report = parse_rows([list(MAIN_HEADER), _row(note="$69.79 (환율 1431.9원)")])
+    report = parse_rows([list(MAIN_HEADER), _row(note="$73.20 (환율 1317.8원)")])
     record = report.records[0]
 
     assert record.foreign_price is not None
     assert record.foreign_price.currency == "USD"
-    assert record.foreign_price.fx_rate == Decimal("1431.9")
+    assert record.foreign_price.fx_rate == Decimal("1317.8")
 
 
 def test_vintage_is_split_from_name() -> None:
@@ -186,15 +186,15 @@ def test_vintage_is_split_from_name() -> None:
 
 
 def test_name_second_line_becomes_note() -> None:
-    report = parse_rows([list(MAIN_HEADER), _row(name="가상 탁주\n25/04/10 발효")])
+    report = parse_rows([list(MAIN_HEADER), _row(name="가상 탁주\n24/02/03 발효")])
     record = report.records[0]
 
     assert record.name == "가상 탁주"
-    assert record.name_note == "25/04/10 발효"
+    assert record.name_note == "24/02/03 발효"
 
 
 def test_external_ratings_are_split_by_source() -> None:
-    report = parse_rows([list(MAIN_HEADER), _row(external="3.40 (RB)\n4.06/91 (BA)")])
+    report = parse_rows([list(MAIN_HEADER), _row(external="3.21 (RB)\n3.85/87 (BA)")])
     codes = [rating.source_code for rating in report.records[0].external_ratings]
 
     assert codes == ["RB", "BA"]
@@ -222,8 +222,8 @@ def test_fixture_report_counts_match_synthetic_totals(report: ParseReport) -> No
 
 
 def test_fixture_amount_totals_match_synthetic_totals(report: ParseReport) -> None:
-    assert report.total_list_amount == Decimal(545980)
-    assert report.total_paid_amount == Decimal(443980)
+    assert report.total_list_amount == Decimal(544650)
+    assert report.total_paid_amount == Decimal(442650)
 
 
 def test_fixture_volume_total_matches(report: ParseReport) -> None:

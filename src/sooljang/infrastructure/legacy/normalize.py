@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 # CP949 에서 원화 기호(₩)가 백슬래시(0x5C)와 같은 코드포인트다. 금액 문자열은
-# `" \23,980 "` 형태로 저장되어 있다.
+# `" \18,250 "` 형태로 저장되어 있다.
 _WON_SIGNS = "\\₩"
 _MONEY_STRIP = re.compile(rf"[{re.escape(_WON_SIGNS)},\s]")
 
@@ -22,14 +22,14 @@ _VOLUME_PATTERN = re.compile(r"(\d+(?:\.\d+)?)\s*(ml|mL|ML|l|L|리터)?")
 _ABV_PATTERN = re.compile(r"(\d+(?:\.\d+)?)\s*%?")
 _TRAILING_VINTAGE = re.compile(r",\s*((?:19|20)\d{2})\s*$")
 
-# 외부 평점의 소스 태그. 예: `3.40 (RB)`, `4.06/91 (BA)`
+# 외부 평점의 소스 태그. 예: `3.21 (RB)`, `3.85/87 (BA)`
 _RATING_WITH_TAG = re.compile(
     r"^(?P<value>\d+(?:\.\d+)?)(?:/(?P<secondary>\d+(?:\.\d+)?))?\s*(?:\((?P<tag>[A-Za-z]+)\))?$"
 )
 
-# 비고 안의 외화 표기. 예: `$46.67 (환율 1431.6원)`, `$127(환율 1443원)`
+# 비고 안의 외화 표기. 예: `$42.35 (환율 1317.8원)`, `$96(환율 1325원)`
 # 괄호 안 환율 뒤에 `정도`·`쯤` 같은 부가어가 붙는 경우가 실측에 있다
-# (`$195.00 (환율 1378원 정도)`). 닫는 괄호까지 무엇이 오든 허용해야 환율을 놓치지 않는다.
+# (`$180.00 (환율 1310원 정도)`). 닫는 괄호까지 무엇이 오든 허용해야 환율을 놓치지 않는다.
 _FOREIGN_PRICE = re.compile(
     r"(?P<symbol>[$€¥£])\s*(?P<amount>[\d,]+(?:\.\d+)?)"
     r"(?:\s*\(\s*환율\s*(?P<rate>[\d,]+(?:\.\d+)?)\s*원?[^)]*\))?"
@@ -44,7 +44,7 @@ def is_empty_token(value: str | None) -> bool:
 
 
 def parse_money(value: str | None) -> Decimal | None:
-    """`" \\23,980 "` 같은 금액 문자열을 Decimal 로 바꾼다.
+    """`" \\18,250 "` 같은 금액 문자열을 Decimal 로 바꾼다.
 
     원화 기호·쉼표·공백을 제거한다. 값 없음 표기는 None 을 반환한다.
     """
@@ -125,7 +125,7 @@ def split_multivalue(value: str | None) -> list[str]:
 def split_name_and_note(value: str) -> tuple[str, str | None]:
     """이름 셀의 첫 줄을 이름으로, 나머지를 부가 설명으로 나눈다.
 
-    레거시 32행이 발효일 같은 설명을 2번째 줄에 붙여 두었다.
+    레거시에는 발효일 같은 설명을 2번째 줄에 붙여 둔 행이 있다.
     """
     lines = split_multivalue(value)
     if not lines:
@@ -136,7 +136,7 @@ def split_name_and_note(value: str) -> tuple[str, str | None]:
 def extract_vintage(name: str) -> tuple[str, int | None]:
     """이름 뒤에 붙은 `, 2019` 패턴을 빈티지로 분리한다.
 
-    레거시 99행이 이 형태다. 이름에서 제거한 나머지를 함께 반환한다.
+    레거시 와인 행이 주로 이 형태다. 이름에서 제거한 나머지를 함께 반환한다.
     """
     match = _TRAILING_VINTAGE.search(name)
     if match is None:
@@ -155,7 +155,7 @@ class ExternalRatingValue:
 
 
 def parse_external_ratings(value: str | None) -> list[ExternalRatingValue]:
-    """`3.40 (RB)` / `4.06/91 (BA)` / `3.9` 형태를 소스별로 분해한다.
+    """`3.21 (RB)` / `3.85/87 (BA)` / `3.9` 형태를 소스별로 분해한다.
 
     태그 어휘는 RB=RateBeer, U=Untappd, BA=BeerAdvocate 이며 태그 없는 값도 있다
     (`docs/legacy-schema.md` §4.7). 소스마다 스케일이 다르므로 값과 태그를 분리해
@@ -191,9 +191,9 @@ class ForeignPrice:
 
 
 def parse_foreign_price(note: str | None) -> ForeignPrice | None:
-    """비고의 `$46.67 (환율 1431.6원)` 형태를 파싱한다.
+    """비고의 `$42.35 (환율 1317.8원)` 형태를 파싱한다.
 
-    레거시 15행이 면세점·해외 구매를 이 형태로 기록했다. 환율은 구매 시점 값이므로
+    레거시는 면세점·해외 구매를 이 형태로 기록했다. 환율은 구매 시점 값이므로
     그대로 보관한다. 현재 환율로 재평가하면 과거 지출액이 매일 바뀌어 통계가 재현되지 않는다.
     """
     if note is None:

@@ -181,11 +181,11 @@ async def test_single_purchase_parity(session: AsyncSession, user_id: uuid.UUID)
         session,
         user_id,
         name="단일 구매",
-        lots=[(1, 750, "23980", "23980")],
+        lots=[(1, 750, "18250", "18250")],
         bottle_statuses=[BottleStatus.FINISHED],
     )
 
-    assert Decimal(str(row.price_per_100ml)).quantize(Decimal("0.01")) == Decimal("3197.33")
+    assert Decimal(str(row.price_per_100ml)).quantize(Decimal("0.01")) == Decimal("2433.33")
 
 
 async def test_multiple_purchases_parity(session: AsyncSession, user_id: uuid.UUID) -> None:

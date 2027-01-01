@@ -8,9 +8,13 @@ pytest 의 conftest 탐색은 테스트 파일 기준 상위 디렉터리로만 
 """
 
 import asyncio
+import json
 import os
 import uuid
 from collections.abc import Iterator
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,6 +38,30 @@ TEST_SECRET_KEY = "b_hsHWsTUYKT4jxk9bNuJ7Q8gl_3Fg7AVm4GzMntuEg="
 TEST_EMAIL = "owner@example.com"
 TEST_PASSWORD = "sooljang-test-1234"
 TEST_DISPLAY_NAME = "테스트 소유자"
+
+
+def _file_from_environment(name: str) -> Path:
+    """환경 변수가 가리키는 파일. 지정하지 않았거나 없으면 이유를 남기고 건너뛴다."""
+    raw = os.environ.get(name)
+    if not raw:
+        pytest.skip(f"{name} 가 지정되지 않았습니다")
+    path = Path(raw)
+    if not path.is_file():
+        pytest.skip(f"{name} 가 가리키는 파일을 찾을 수 없습니다")
+    return path
+
+
+@pytest.fixture(scope="session")
+def legacy_sheet() -> Path:
+    """실제 레거시 시트 (opt-in). 개인 기록이라 저장소에 두지 않는다."""
+    return _file_from_environment("SOOLJANG_LEGACY_SHEET")
+
+
+@pytest.fixture(scope="session")
+def legacy_baseline() -> dict[str, Any]:
+    """그 시트의 합계행에서 옮겨 적은 기준값 (opt-in). 항목은 `docs/legacy-schema.md` §5."""
+    path = _file_from_environment("SOOLJANG_LEGACY_BASELINE")
+    return json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
 
 
 def _dispose_cached_engine() -> None:

@@ -128,8 +128,8 @@ SOOLJANG_BENCHMARK_REPORT_DIR="$reports/api" SOOLJANG_BENCHMARK_SAMPLES=70 \
 
 복원 시험은 이 기기에 설치된 PostgreSQL 도구로 별도 인스턴스를 만든다.
 `SOOLJANG_PG_BIN`에 해당 버전의 실행 파일 디렉터리를 지정할 수 있다. 벤치마크는
-429종·1,078병과 4,290종·10,780병에서 각 API를 두 번 예열하고 동일 순서로 섞어 호출한다.
-`latency-429.json`, `latency-4290.json`에 원표본(ms)·중앙값·p95·SQL 횟수·응답 바이트를
+400종·1,000병과 4,000종·10,000병에서 각 API를 두 번 예열하고 동일 순서로 섞어 호출한다.
+`latency-400.json`, `latency-4000.json`에 원표본(ms)·중앙값·p95·SQL 횟수·응답 바이트를
 기록한다. 비교 시 측정 횟수와 부하를 맞추고 실제 네트워크·기기 측정은 따로 보고한다.
 
 스키마 0024 이전에는 대상 DB 주소를 명시적으로 지정하고

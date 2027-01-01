@@ -84,7 +84,7 @@ def test_statistics_blocks_are_not_parsed_as_data(rows: list[tuple[str, ...]]) -
 def test_side_by_side_rollup_matrix_is_rejected_by_shape() -> None:
     """가로 배치 블록은 합계행 도달과 무관하게 모양만으로 배제되어야 한다.
 
-    실측 464~476 행은 이름이 비어 있지 않고 병수 컬럼이 정수라 조건 1~3 을 통과한다.
+    이런 행은 이름이 비어 있지 않고 병수 컬럼이 정수라 조건 1~3 을 통과한다.
     도수 칸의 라벨·금액이 도수로 해석되지 않는 점이 유일한 방어선이다.
     """
     header = list(MAIN_HEADER)
@@ -99,13 +99,13 @@ def test_side_by_side_rollup_matrix_is_rejected_by_shape() -> None:
     rollup_label[0] = "병당 가격 상위 10위 술"
     rollup_label[2] = "병당 가격"  # 도수 칸에 라벨
     rollup_label[9] = "레드와인"
-    rollup_label[10:15] = ["21", "21", "0", "0", "0"]
+    rollup_label[10:15] = ["5", "2", "3", "3", "0"]
 
     rollup_money = [""] * 20
-    rollup_money[0] = "글렌고인 25y"
-    rollup_money[2] = " \\848,000 "  # 도수 칸에 금액
+    rollup_money[0] = "가상 증류소 30y"
+    rollup_money[2] = " \\512,000 "  # 도수 칸에 금액
     rollup_money[9] = "화이트와인"
-    rollup_money[10:15] = ["26", "17", "9", "9", "0"]
+    rollup_money[10:15] = ["7", "4", "3", "2", "1"]
 
     result = split_main_block([header, data, rollup_label, rollup_money])
 

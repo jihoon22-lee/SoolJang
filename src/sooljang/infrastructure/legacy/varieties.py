@@ -2,7 +2,7 @@
 
 이 컬럼은 다목적이다(`docs/legacy-schema.md` §4.8). 와인 품종, 맥주 스타일(`Lager`·
 `IPA`·`Stout`), 브랜디 등급(`Cognac`), 백주 향형(`농향형`)이 같은 컬럼에 섞여 있고
-41행은 셀 내 개행으로 여러 값을 담고 있다.
+셀 내 개행으로 여러 값을 담은 행도 있다.
 
 정규화 목표는 두 가지다. 표기 오타를 합쳐 같은 품종이 두 레코드로 갈라지지 않게 하고,
 대소문자·공백 차이를 흡수하는 것이다. 의미 분류는 하지 않는다. 주종 문맥으로 해석하면
@@ -12,8 +12,7 @@
 import re
 from dataclasses import dataclass
 
-#: 실측 오타·표기 변형 사전. 키는 소문자 정규화 후 비교한다.
-#: `Carbernet Sauvignon` 은 레거시에 실제로 존재하는 오타다.
+#: 흔한 오타·표기 변형 사전. 키는 소문자 정규화 후 비교한다.
 CANONICAL_VARIETIES: dict[str, str] = {
     "carbernet sauvignon": "Cabernet Sauvignon",
     "cabernet sauvingon": "Cabernet Sauvignon",

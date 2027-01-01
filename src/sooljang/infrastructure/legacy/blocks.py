@@ -3,10 +3,9 @@
 레거시 시트는 술 정리 테이블과 통계 테이블 여러 개가 **세로로도 가로로도** 배치되어
 있다(`docs/legacy-schema.md` §3). 단순히 행을 순서대로 읽으면 세 가지 함정에 빠진다.
 
-1. 데이터 중간의 빈 행이 데이터 종료로 오인된다 (실측 CSV 논리 행 326)
-2. 본 테이블 합계행이 데이터로 적재된다 (실측 432 — 이름이 비고 용량 칸에 `704970ml`)
+1. 데이터 중간의 빈 행이 데이터 종료로 오인된다
+2. 본 테이블 합계행이 데이터로 적재된다 (이름이 비고 용량 칸에 총 용량이 들어 있다)
 3. 통계 블록의 우측 주종 롤업 매트릭스가 병수 컬럼에 정수를 가져 데이터로 오탐된다
-   (실측 464~476)
 
 그래서 "빈 행이면 종료" 대신 **행 모양(shape)으로 판정하고 빈 행은 통과**한다.
 """
@@ -103,8 +102,8 @@ class LegacySheetError(ValueError):
 def read_rows(source: Path | bytes | str) -> list[tuple[str, ...]]:
     """UTF-8(BOM 포함)·CP949 CSV를 논리 행 목록으로 읽는다.
 
-    셀 내부 개행 때문에 물리 줄 수와 논리 행 수가 다르다(실측 1,199 대 531). 위치
-    판정은 반드시 **논리 행** 기준이어야 하므로 `csv` 모듈에 맡긴다.
+    셀 내부 개행 때문에 물리 줄 수와 논리 행 수가 크게 다르다. 위치 판정은 반드시
+    **논리 행** 기준이어야 하므로 `csv` 모듈에 맡긴다.
     """
     data = source.read_bytes() if isinstance(source, Path) else source
     if isinstance(data, bytes):
@@ -142,9 +141,9 @@ def _is_data_shape(cells: Sequence[str]) -> bool:
     3. 병수 컬럼 5개가 모두 정수다 → 통계 블록 본문을 배제한다
     4. 도수 칸이 비어 있지 않다면 유효한 도수(0~100)여야 한다
 
-    조건 4 가 가로 배치 블록 방어의 핵심이다. 실측 464~476 행은 좌측에 랭킹 제목·품목명이,
+    조건 4 가 가로 배치 블록 방어의 핵심이다. 이런 행은 좌측에 랭킹 제목·품목명이,
     우측(컬럼 9~14)에 주종 롤업 병수가 놓여 있어 조건 1~3 을 모두 통과한다. 그러나 도수
-    칸에는 `병당 가격` 같은 라벨이나 `\\848,000` 같은 금액이 들어 있어 도수로 해석되지
+    칸에는 `병당 가격` 같은 라벨이나 `\\512,000` 같은 금액이 들어 있어 도수로 해석되지
     않는다. 합계행 도달로 블록을 끝내는 것만으로도 실측 파일은 처리되지만, 합계행이 없는
     시트에서도 안전하도록 모양 자체로 판정한다.
     """
@@ -173,7 +172,7 @@ def _is_plausible_abv(cell: str) -> bool:
 def _is_total_shape(cells: Sequence[str]) -> bool:
     """본 테이블 합계행 모양인지 판정한다.
 
-    이름은 비어 있으나 병수 컬럼이 모두 정수인 행이다(실측 432). 데이터가 아니지만
+    이름은 비어 있으나 병수 컬럼이 모두 정수인 행이다. 데이터가 아니지만
     검증 대조에 쓸 수 있어 별도로 표시해 둔다.
     """
     if len(cells) < MAIN_COLUMN_COUNT:
@@ -233,7 +232,7 @@ def split_main_block(rows: Sequence[Sequence[str]]) -> BlockSplitResult:
                 consecutive_other = 0
                 result.rows.append(row)
             case RowKind.BLANK:
-                # 데이터 종료가 아니다. 실측 326 행이 여기에 해당한다.
+                # 데이터 종료가 아니다. 실제 시트에도 데이터 중간에 빈 행이 있다.
                 result.skipped_blank_lines.append(row.line_number)
             case RowKind.TOTAL:
                 result.total_row_lines.append(row.line_number)

@@ -89,9 +89,9 @@ vi.mock("@/api/client", async (orig) => {
 const SAMPLE_PRODUCT = {
   updated_at: "2026-10-01T00:00:00Z",
   id: "p1",
-  name: "글렌알라키 15년",
-  name_en: "GlenAllachie 15",
-  producer_name: "GlenAllachie",
+  name: "글렌예시 15년",
+  name_en: "Glen Sample 15",
+  producer_name: "Glen Sample",
   country: "Scotland",
   abv: "46.0",
   vintage: 2024,
@@ -211,7 +211,7 @@ describe("v2 Pages", () => {
         remaining_ml: 350,
         volume_ml: 700,
         product_id: "p1",
-        product_name: "글렌알라키 15년",
+        product_name: "글렌예시 15년",
         category_path: ["위스키"],
         storage_location_name: "거실 장식장",
         shelf_life_advice: { level: "drink_soon", label: "곧 마시기 추천", days_open: 200 },
@@ -223,7 +223,7 @@ describe("v2 Pages", () => {
           id: "t1",
           bottle_id: "b1",
           product_id: "p1",
-          product_name: "글렌알라키 15년",
+          product_name: "글렌예시 15년",
           tasted_on: "2026-11-28",
           poured_ml: 30,
           rating: 9,
@@ -258,7 +258,7 @@ describe("v2 Pages", () => {
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 
     wrap(<CellarPage quickActions={QUICK_MOCK} />);
-    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    expect(await screen.findByText("글렌예시 15년")).toBeInTheDocument();
 
     // CSV export while item is loaded
     fireEvent.click(screen.getByRole("button", { name: /CSV/ }));
@@ -268,7 +268,7 @@ describe("v2 Pages", () => {
     expect(api.exportCellar).toHaveBeenCalledWith({ sort: "updated_at", order: "desc" });
 
     // Select & bulk update
-    fireEvent.click(screen.getByLabelText("글렌알라키 15년 선택"));
+    fireEvent.click(screen.getByLabelText("글렌예시 15년 선택"));
     expect(screen.getByText("1개 선택됨")).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText("추가할 태그 (쉼표)"), {
       target: { value: "피트" },
@@ -321,7 +321,7 @@ describe("v2 Pages", () => {
           id: "t1",
           bottle_id: null,
           product_id: "p1",
-          product_name: "글렌알라키 15년",
+          product_name: "글렌예시 15년",
           tasted_on: "2026-11-15",
           poured_ml: 30,
           rating: 9,
@@ -362,7 +362,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.deleteAttachment).mockResolvedValue(undefined);
     vi.mocked(api.uploadAttachment).mockResolvedValue({ id: "att-3" } as never);
     vi.mocked(api.aiLookupProduct).mockResolvedValue({
-      query: "글렌알라키 15년",
+      query: "글렌예시 15년",
       summary: "셰리 캐스크 숙성 스페이사이드 싱글몰트",
       tasting_notes: "건포도, 초콜릿",
       market_price_min_krw: 120000,
@@ -390,7 +390,7 @@ describe("v2 Pages", () => {
       ["/cellar/p1"],
     );
 
-    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    expect(await screen.findByText("글렌예시 15년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "개봉하기" }));
     const seen = { if_unmodified_since: "2026-10-01T00:00:00Z" };
     await waitFor(() =>
@@ -434,9 +434,9 @@ describe("v2 Pages", () => {
     fireEvent.click(screen.getByRole("button", { name: /정보 편집/ }));
     expect(await screen.findByText("제품 정보 편집")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("제품명"), {
-      target: { value: "글렌알라키 15년 배치" },
+      target: { value: "글렌예시 15년 배치" },
     });
-    fireEvent.change(screen.getByLabelText("영문명"), { target: { value: "GlenAllachie 15" } });
+    fireEvent.change(screen.getByLabelText("영문명"), { target: { value: "Glen Sample 15" } });
     fireEvent.change(screen.getByLabelText("국가"), { target: { value: "Scotland" } });
     fireEvent.change(screen.getByLabelText("도수 (%)"), { target: { value: "46" } });
     fireEvent.change(screen.getByLabelText("태그 (쉼표 구분)"), {
@@ -521,7 +521,7 @@ describe("v2 Pages", () => {
           updated_at: "2026-11-15T00:00:00Z",
           bottle_id: null,
           product_id: "p1",
-          product_name: "글렌알라키 15년",
+          product_name: "글렌예시 15년",
           tasted_on: "2026-11-15",
           poured_ml: 30,
           rating: 9,
@@ -554,16 +554,19 @@ describe("v2 Pages", () => {
     vi.mocked(api.listWishlist).mockResolvedValue([
       {
         id: "w1",
-        name: "스프링뱅크 15년",
+        name: "스프링예시 15년",
         target_price: "220000",
         currency: "KRW",
         reference_urls: ["https://example.com"],
         note: "보틀샵 대기",
       },
     ] as never);
-    vi.mocked(api.createWishlist).mockResolvedValue({ id: "w2", name: "아드벡 우거달" } as never);
+    vi.mocked(api.createWishlist).mockResolvedValue({
+      id: "w2",
+      name: "아일라예시 한정판",
+    } as never);
     vi.mocked(api.aiLookupProduct).mockResolvedValue({
-      query: "스프링뱅크 15년",
+      query: "스프링예시 15년",
       summary: "캠벨타운 대표 셰리 싱글몰트",
       market_price_min_krw: 200000,
       market_price_max_krw: 250000,
@@ -585,8 +588,10 @@ describe("v2 Pages", () => {
       </Routes>,
       ["/insights?tab=wishlist"],
     );
-    expect(await screen.findByText("스프링뱅크 15년")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("술 이름 *"), { target: { value: "아드벡 우거달" } });
+    expect(await screen.findByText("스프링예시 15년")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("술 이름 *"), {
+      target: { value: "아일라예시 한정판" },
+    });
     fireEvent.change(screen.getByLabelText("목표가 (원)"), { target: { value: "140000" } });
     fireEvent.change(screen.getByLabelText("참고 링크"), {
       target: { value: "https://shop.test" },
@@ -604,7 +609,7 @@ describe("v2 Pages", () => {
     expect(await screen.findByText(/캠벨타운 대표 셰리/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /구매 전환/ }));
-    expect(await screen.findByText(/구매 전환: 스프링뱅크 15년/)).toBeInTheDocument();
+    expect(await screen.findByText(/구매 전환: 스프링예시 15년/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("용량 (ml)"), { target: { value: "700" } });
     fireEvent.change(screen.getByLabelText("병수"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("병당 실구매가 (원)"), { target: { value: "215000" } });
@@ -705,7 +710,7 @@ describe("v2 Pages", () => {
       {
         id: "dt1",
         updated_at: "2026-10-02T00:00:00Z",
-        product_name: "맥캘란 12년",
+        product_name: "스페이예시 12년",
         tasted_on: "2026-10-01",
       },
     ] as never);
@@ -1157,15 +1162,13 @@ describe("v2 Pages", () => {
     vi.mocked(api.listProducts)
       .mockResolvedValueOnce({ items: [SAMPLE_PRODUCT], next_cursor: "cur-2" })
       .mockResolvedValueOnce({
-        items: [
-          { ...(SAMPLE_PRODUCT as Record<string, unknown>), id: "p2", name: "라가불린 16년" },
-        ],
+        items: [{ ...(SAMPLE_PRODUCT as Record<string, unknown>), id: "p2", name: "하버 16년" }],
         next_cursor: null,
       } as never);
     const uCellar = wrap(<CellarPage quickActions={QUICK_MOCK} />);
-    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    expect(await screen.findByText("글렌예시 15년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
-    expect(await screen.findByText("라가불린 16년")).toBeInTheDocument();
+    expect(await screen.findByText("하버 16년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /거실 장식장/ }));
     uCellar.unmount();
 
@@ -1212,7 +1215,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.similarProducts).mockResolvedValue([
       {
         product_id: "p-sim",
-        product_name: "글렌드로낙 15년",
+        product_name: "글렌표본 15년",
         score: 0.91,
         rating_count: 2,
         shared_flavors: ["셰리", "꿀"],
@@ -1234,7 +1237,7 @@ describe("v2 Pages", () => {
       ["/cellar/p1"],
     );
     expect(await screen.findByText("유사한 취향의 술")).toBeInTheDocument();
-    expect(screen.getByText("글렌드로낙 15년")).toBeInTheDocument();
+    expect(screen.getByText("글렌표본 15년")).toBeInTheDocument();
     const slider = screen.getByLabelText("병 1 잔량 조절");
     fireEvent.change(slider, { target: { value: "400" } });
     fireEvent.mouseUp(slider);
@@ -1299,7 +1302,7 @@ describe("v2 Pages", () => {
             id: "t-inf-1",
             bottle_id: "b1",
             product_id: "p1",
-            product_name: "맥캘란 12년",
+            product_name: "스페이예시 12년",
             tasted_on: "2026-11-10",
             rating: 8,
             note: "첫 페이지",
@@ -1314,7 +1317,7 @@ describe("v2 Pages", () => {
             id: "t-inf-2",
             bottle_id: "b1",
             product_id: "p1",
-            product_name: "글렌피딕 15년",
+            product_name: "글렌견본 15년",
             tasted_on: "2026-11-09",
             rating: 7,
             note: "두번째 페이지",
@@ -1329,7 +1332,7 @@ describe("v2 Pages", () => {
     expect(await screen.findByText("두번째 페이지")).toBeInTheDocument();
     fireEvent.click(screen.getAllByLabelText("시음 수정")[0] as HTMLButtonElement);
     const editor = await screen.findByRole("dialog", { name: "시음 수정" });
-    expect(within(editor).getByText("맥캘란 12년")).toBeInTheDocument();
+    expect(within(editor).getByText("스페이예시 12년")).toBeInTheDocument();
     uTastInf.unmount();
 
     // 5. SettingsPage decryption_error banner + Quality Workbench vendor merge + CSV preview
@@ -1437,7 +1440,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.listWishlist).mockResolvedValue([
       {
         id: "w-src",
-        name: "스프링뱅크 18년",
+        name: "스프링예시 18년",
         target_price: null,
         currency: "KRW",
         reference_urls: ["javascript:alert(1)"],
@@ -1445,7 +1448,7 @@ describe("v2 Pages", () => {
       },
     ] as never);
     vi.mocked(api.aiLookupProduct).mockResolvedValueOnce({
-      query: "스프링뱅크 18년",
+      query: "스프링예시 18년",
       summary: "희귀 보틀",
       market_price_min_krw: 400000,
       market_price_max_krw: 500000,
@@ -1458,7 +1461,7 @@ describe("v2 Pages", () => {
     } as never);
     vi.mocked(api.deleteWishlist).mockRejectedValueOnce(new Error("del-wish-err"));
     const uWishSrc = wrap(<InsightsWishPage onPourBottle={vi.fn()} />, ["/insights?tab=wishlist"]);
-    expect(await screen.findByText("스프링뱅크 18년")).toBeInTheDocument();
+    expect(await screen.findByText("스프링예시 18년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /AI 시세 조회/ }));
     expect(await screen.findByText("whiskybase.com")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("위시 삭제"));
@@ -1522,8 +1525,8 @@ describe("v2 Pages", () => {
       .mockResolvedValueOnce({
         ...(SAMPLE_PRODUCT as Record<string, unknown>),
         id: "p2",
-        name: "아드벡 10년",
-        name_en: "Ardbeg 10",
+        name: "아일라예시 10년",
+        name_en: "Islay Sample 10",
       } as never);
     vi.mocked(api.listBottles).mockResolvedValue([]);
     vi.mocked(api.listPurchases).mockResolvedValue([]);
@@ -1532,7 +1535,7 @@ describe("v2 Pages", () => {
     vi.mocked(api.similarProducts).mockResolvedValue([
       {
         product_id: "p2",
-        product_name: "아드벡 10년",
+        product_name: "아일라예시 10년",
         score: 0.85,
         rating_count: 1,
         shared_flavors: ["피트"],
@@ -1541,7 +1544,7 @@ describe("v2 Pages", () => {
       },
     ]);
     vi.mocked(api.aiLookupProduct).mockResolvedValueOnce({
-      query: "글렌알라키 15년",
+      query: "글렌예시 15년",
       summary: "이전 제품 AI 요약",
       sources: [],
       provider: "openai",
@@ -1556,11 +1559,11 @@ describe("v2 Pages", () => {
       </Routes>,
       ["/cellar/p1"],
     );
-    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    expect(await screen.findByText("글렌예시 15년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /AI 시세·정보/ }));
     expect(await screen.findByText("이전 제품 AI 요약")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("link", { name: /아드벡 10년/ }));
-    expect(await screen.findByRole("heading", { name: "아드벡 10년" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: /아일라예시 10년/ }));
+    expect(await screen.findByRole("heading", { name: "아일라예시 10년" })).toBeInTheDocument();
     expect(screen.queryByText("이전 제품 AI 요약")).toBeNull();
     uSwitch.unmount();
   });

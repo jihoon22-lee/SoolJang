@@ -70,13 +70,13 @@ describe("v2 Drawers", () => {
         remaining_ml: 450,
         volume_ml: 700,
         product_id: "p1",
-        product_name: "글렌알라키 15년",
+        product_name: "글렌예시 15년",
         category_path: ["위스키"],
         storage_location_name: "거실 장식장",
       },
     ] as never);
     vi.mocked(api.listProducts).mockResolvedValue({
-      items: [{ id: "p1", name: "글렌알라키 15년", category_path: ["위스키"] }],
+      items: [{ id: "p1", name: "글렌예시 15년", category_path: ["위스키"] }],
       total: 1,
       next_cursor: null,
     } as never);
@@ -94,7 +94,7 @@ describe("v2 Drawers", () => {
     vi.mocked(api.createTasting).mockResolvedValue({ id: "t1" } as never);
     vi.mocked(api.getProduct).mockResolvedValue({
       id: "p1",
-      name: "글렌알라키 15년",
+      name: "글렌예시 15년",
       category_path: ["위스키"],
     } as never);
 
@@ -133,7 +133,7 @@ describe("v2 Drawers", () => {
 
     // 병 없이 마신 한 잔도 같은 칸으로 자세히 적는다.
     wrap(<QuickTastingDrawer open onOpenChange={vi.fn()} target={{ productId: "p1" }} />);
-    await screen.findByText("글렌알라키 15년");
+    await screen.findByText("글렌예시 15년");
     fireEvent.click(screen.getByRole("button", { name: /^두 잔/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "장소" }), {
       target: { value: "몰트바" },
@@ -193,9 +193,9 @@ describe("v2 Drawers", () => {
       { id: "v1", name: "보틀샵", kind: "bottle_shop", url: null, note: null, purchase_count: 1 },
     ]);
     vi.mocked(api.aiExtractIntake).mockResolvedValue({
-      name: "라가불린 16년",
-      name_en: "Lagavulin 16",
-      producer_name: "Lagavulin",
+      name: "하버 16년",
+      name_en: "Harbor 16",
+      producer_name: "Harbor",
       country: "Scotland",
       abv: "43",
       volume_ml: 700,
@@ -210,7 +210,7 @@ describe("v2 Drawers", () => {
     });
     vi.mocked(api.createProduct).mockResolvedValue({
       id: "p-new",
-      name: "라가불린 16년",
+      name: "하버 16년",
       skus: [{ id: "sku-1", volume_ml: 700 }],
     } as never);
     vi.mocked(api.uploadAttachment).mockResolvedValue({ id: "att-1" } as never);
@@ -227,15 +227,15 @@ describe("v2 Drawers", () => {
     fireEvent.change(labelInput, { target: { files: [imgFile] } });
 
     fireEvent.click(screen.getByRole("button", { name: "AI 분석하기" }));
-    expect(await screen.findByDisplayValue("라가불린 16년")).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("하버 16년")).toBeInTheDocument();
 
     // Exercise form fields for product & purchase details
-    fireEvent.change(screen.getByPlaceholderText("GlenAllachie 15"), {
-      target: { value: "Lagavulin 16" },
+    fireEvent.change(screen.getByPlaceholderText("Glenmorangie 10"), {
+      target: { value: "Harbor 16" },
     });
     fireEvent.change(screen.getByPlaceholderText("46.0"), { target: { value: "43.0" } });
     fireEvent.change(screen.getByPlaceholderText("2020"), { target: { value: "2024" } });
-    fireEvent.change(screen.getByPlaceholderText("Springbank"), { target: { value: "Lagavulin" } });
+    fireEvent.change(screen.getByPlaceholderText("Springbank"), { target: { value: "Harbor" } });
     fireEvent.change(screen.getByPlaceholderText("스코틀랜드"), {
       target: { value: "스코틀랜드" },
     });
@@ -270,16 +270,16 @@ describe("v2 Drawers", () => {
 
     // Duplicate candidate match + gift toggle path
     vi.mocked(api.aiExtractIntake).mockResolvedValueOnce({
-      name: "라가불린 16년",
+      name: "하버 16년",
       quantity: 1,
       currency: "KRW",
-      duplicate_candidates: [{ product_id: "p-dup", name: "라가불린 16년", in_stock_count: 1 }],
+      duplicate_candidates: [{ product_id: "p-dup", name: "하버 16년", in_stock_count: 1 }],
       provider: "openai",
       model: "gpt-4.1-mini",
     });
     vi.mocked(api.getProduct).mockResolvedValueOnce({
       id: "p-dup",
-      name: "라가불린 16년",
+      name: "하버 16년",
       skus: [{ id: "sku-dup", volume_ml: 700 }],
     } as never);
 
@@ -291,7 +291,7 @@ describe("v2 Drawers", () => {
     const analyzeBtns = screen.getAllByRole("button", { name: "AI 분석하기" });
     const lastAnalyze = analyzeBtns[analyzeBtns.length - 1];
     if (lastAnalyze) fireEvent.click(lastAnalyze);
-    fireEvent.click(await screen.findByRole("button", { name: /라가불린 16년/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /하버 16년/ }));
     const submitBtns = screen.getAllByRole("button", { name: "술장에 등록" });
     const lastSubmit = submitBtns[submitBtns.length - 1];
     if (lastSubmit) fireEvent.click(lastSubmit);
@@ -305,7 +305,7 @@ describe("v2 Drawers", () => {
         {
           product_id: "p1",
           bottle_id: "b1",
-          product_name: "아드벡 10년",
+          product_name: "아일라예시 10년",
           reason: "스모키한 피트와 바다 내음",
           serving_tip: "니트로 천천히",
         },
@@ -319,7 +319,7 @@ describe("v2 Drawers", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "비 오는 밤 묵직하고 스모키하게" }));
     fireEvent.click(screen.getByRole("button", { name: /내 술장에서 추천받기/ }));
-    expect(await screen.findByText("아드벡 10년")).toBeInTheDocument();
+    expect(await screen.findByText("아일라예시 10년")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^한 잔$/ }));
     expect(onPourBottle).toHaveBeenCalledWith("b1", { productId: "p1" });
   });
@@ -331,16 +331,16 @@ describe("v2 Drawers", () => {
       barcode_type: "ean13",
       source: "external",
       external_suggestion: {
-        name: "발베니 12년 더블우드",
-        brand: "Balvenie",
+        name: "이매지너리 12년",
+        brand: "Imaginary",
         volume_ml: 700,
         abv: "40",
         source_url: "https://world.openfoodfacts.org/product/8801234567890",
       },
     } as never);
     vi.mocked(api.aiLookupProduct).mockResolvedValueOnce({
-      query: "발베니 12년 더블우드",
-      name_ko: "발베니 12년 더블우드",
+      query: "이매지너리 12년",
+      name_ko: "이매지너리 12년",
       summary: "꿀과 바닐라 향의 부드러운 싱글몰트",
       market_price_min_krw: 95000,
       market_price_max_krw: 115000,
@@ -357,7 +357,7 @@ describe("v2 Drawers", () => {
       target: { value: "8801234567890" },
     });
     fireEvent.click(screen.getByRole("button", { name: "조회" }));
-    expect(await screen.findByText("발베니 12년 더블우드")).toBeInTheDocument();
+    expect(await screen.findByText("이매지너리 12년")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /AI 시세·정보 조회/ }));
     expect(await screen.findByText(/꿀과 바닐라 향의 부드러운 싱글몰트/)).toBeInTheDocument();
@@ -368,7 +368,7 @@ describe("v2 Drawers", () => {
     fireEvent.click(screen.getByRole("button", { name: /바로 등록/ }));
     expect(onRegisterPrefill).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: "발베니 12년 더블우드",
+        name: "이매지너리 12년",
         barcode: "8801234567890",
       }),
     );
@@ -383,12 +383,12 @@ describe("v2 Drawers", () => {
         product_id: "p1",
         sku_id: "s1",
         volume_ml: 700,
-        product_name: "글렌알라키 15년",
+        product_name: "글렌예시 15년",
       },
     } as never);
     vi.mocked(api.getProduct).mockResolvedValueOnce({
       id: "p1",
-      name: "글렌알라키 15년",
+      name: "글렌예시 15년",
       effective_rating: "9",
       metrics: { in_stock_count: 2, avg_paid_price: "130000" },
     } as never);
@@ -441,12 +441,12 @@ describe("v2 Drawers", () => {
         product_id: "p1",
         sku_id: "s1",
         volume_ml: 700,
-        product_name: "글렌알라키 15년",
+        product_name: "글렌예시 15년",
       },
     } as never);
     vi.mocked(api.getProduct).mockResolvedValueOnce({
       id: "p1",
-      name: "글렌알라키 15년",
+      name: "글렌예시 15년",
       effective_rating: "9",
       metrics: { in_stock_count: 1, avg_paid_price: "100000" },
       sku_summaries: [
@@ -459,7 +459,7 @@ describe("v2 Drawers", () => {
       target: { value: "5060568320014" },
     });
     fireEvent.click(screen.getByRole("button", { name: "조회" }));
-    expect(await screen.findByText("글렌알라키 15년")).toBeInTheDocument();
+    expect(await screen.findByText("글렌예시 15년")).toBeInTheDocument();
 
     const priceInput = screen.getByLabelText(/매장 판매가/);
     fireEvent.change(priceInput, { target: { value: "85000" } });
@@ -530,7 +530,7 @@ describe("v2 Drawers", () => {
 
     const onOpenChange = vi.fn();
     const uIntake = wrap(<QuickIntakeDrawer open onOpenChange={onOpenChange} />);
-    fireEvent.change(screen.getByLabelText("제품명 *"), { target: { value: "야마자키 12년" } });
+    fireEvent.change(screen.getByLabelText("제품명 *"), { target: { value: "사쿠라예시 12년" } });
     fireEvent.click(screen.getByRole("button", { name: /외화 구매/ }));
     fireEvent.change(screen.getByLabelText("통화"), { target: { value: "JPY" } });
     fireEvent.change(screen.getByLabelText("외화 단가"), { target: { value: "15000" } });
@@ -568,7 +568,7 @@ describe("v2 Drawers", () => {
           {
             id: "t-edit",
             product_id: "p1",
-            product_name: "글렌알라키 15년",
+            product_name: "글렌예시 15년",
             tasted_on: "2026-11-20",
             poured_ml: 30,
             rating: 8,

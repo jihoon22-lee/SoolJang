@@ -235,7 +235,7 @@ async def test_foreign_price_requires_fx_rate(session: AsyncSession, user_id: uu
             sku_id=sku.id,
             quantity=1,
             currency="USD",
-            foreign_unit_price=Decimal("46.67"),
+            foreign_unit_price=Decimal("42.35"),
         )
     )
     with pytest.raises(IntegrityError):
@@ -252,14 +252,14 @@ async def test_foreign_purchase_with_fx_rate_is_accepted(
         sku_id=sku.id,
         quantity=1,
         currency="USD",
-        foreign_unit_price=Decimal("46.67"),
-        fx_rate=Decimal("1431.9"),
-        unit_paid_price=Decimal("66815.79"),
+        foreign_unit_price=Decimal("42.35"),
+        fx_rate=Decimal("1317.8"),
+        unit_paid_price=Decimal("55799.70"),
     )
     session.add(purchase)
     await session.flush()
 
-    assert purchase.fx_rate == Decimal("1431.900000")
+    assert purchase.fx_rate == Decimal("1317.800000")
 
 
 # --- 병 상태 제약 -------------------------------------------------------------
@@ -403,7 +403,7 @@ async def test_vendor_name_is_unique_per_user(session: AsyncSession, user_id: uu
 async def test_product_varieties_support_multiple_values(
     session: AsyncSession, user_id: uuid.UUID
 ) -> None:
-    """레거시 41행이 셀 내 개행으로 여러 품종을 담고 있었다."""
+    """레거시에는 셀 내 개행으로 여러 품종을 담은 행이 있었다."""
     product = await _product(session, user_id)
     for order, name in enumerate(["Trappist Ale", "Quadrupel"]):
         variety = Variety(user_id=user_id, name=name)

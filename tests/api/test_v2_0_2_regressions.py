@@ -46,10 +46,10 @@ def test_wishlist_url_validation_double_convert_and_fx(api_client: TestClient, p
     created = api_client.post(
         f"{prefix}/wishlist",
         json={
-            "name": "야마자키 12년",
+            "name": "사쿠라예시 12년",
             "target_price": "200000",
             "currency": "KRW",
-            "reference_urls": ["https://example.com/yamazaki"],
+            "reference_urls": ["https://example.com/sample"],
         },
     )
     assert created.status_code == 201, created.text
@@ -135,7 +135,7 @@ def test_similar_products_drink_soon_rebuy_and_collection_export(
     p1 = api_client.post(
         f"{prefix}/products",
         json={
-            "name": "글렌알라키 15년",
+            "name": "글렌예시 15년",
             "category_id": whisky_cat["id"] if whisky_cat else None,
             "personal_rating": 9,
             "skus": [{"volume_ml": 700}],
@@ -144,7 +144,7 @@ def test_similar_products_drink_soon_rebuy_and_collection_export(
     p2 = api_client.post(
         f"{prefix}/products",
         json={
-            "name": "글렌드로낙 15년",
+            "name": "글렌표본 15년",
             "category_id": whisky_cat["id"] if whisky_cat else None,
             "personal_rating": 9,
             "skus": [{"volume_ml": 700}],
@@ -353,8 +353,8 @@ async def test_open_food_facts_uses_safe_http_and_handles_invalid_json(
         {
             "status": 1,
             "product": {
-                "product_name": "글렌피딕 12년",
-                "brands": "Glenfiddich",
+                "product_name": "글렌견본 12년",
+                "brands": "Glen Specimen",
                 "quantity": "700 ml",
                 "image_url": "https://images.openfoodfacts.org/sample.jpg",
             },
@@ -363,8 +363,8 @@ async def test_open_food_facts_uses_safe_http_and_handles_invalid_json(
     monkeypatch.setattr(off_mod, "SafeHttpClient", lambda *_a, **_kw: _FakeClient(valid_payload))
     hit = await lookup_open_food_facts("5010327325125")
     assert hit is not None
-    assert hit.name == "글렌피딕 12년"
-    assert hit.brand == "Glenfiddich"
+    assert hit.name == "글렌견본 12년"
+    assert hit.brand == "Glen Specimen"
     assert hit.image_url == "https://images.openfoodfacts.org/sample.jpg"
 
     # 잘못된 JSON이나 미발견 응답은 None 반환

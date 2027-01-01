@@ -1,7 +1,7 @@
 """레거시 임포트 API 테스트.
 
-멱등성이 핵심이다. 사용자가 실수로 두 번 누르는 일은 반드시 생기고, 그때 429행이 858행이
-되면 복구가 어렵다.
+멱등성이 핵심이다. 사용자가 실수로 두 번 누르는 일은 반드시 생기고, 그때 기록이 두 배로
+늘면 복구가 어렵다.
 """
 
 from pathlib import Path
@@ -45,8 +45,8 @@ def test_analyze_reports_totals(api_client: TestClient, prefix: str) -> None:
     assert totals["bottles"] == 14
     assert totals["volume_ml"] == 9300
     # Decimal 은 소수 자리를 유지해 직렬화된다. 픽스처 합계행과 같은 값이다.
-    assert totals["list_amount"] == "545980.00"
-    assert totals["paid_amount"] == "443980.00"
+    assert totals["list_amount"] == "544650.00"
+    assert totals["paid_amount"] == "442650.00"
 
 
 def test_analyze_reports_items_needing_review(api_client: TestClient, prefix: str) -> None:
@@ -64,7 +64,7 @@ def test_analyze_includes_normalized_sample(api_client: TestClient, prefix: str)
     assert len(sample) <= 5
     first = sample[0]
     # 빈티지가 이름에서 분리되고 품종 오타가 정규화되어야 한다.
-    assert first["vintage"] == 2019
+    assert first["vintage"] == 2016
     assert first["category_path"] == ["와인", "레드와인"]
     assert "Cabernet Sauvignon" in first["varieties"]
 
@@ -138,7 +138,7 @@ def test_commit_creates_categories_and_vendors(committed: Any) -> None:
 def test_commit_analyzes_written_tables(committed: Any) -> None:
     """대량 적재 직후 플래너 통계를 갱신해 두지 않으면, 곧바로 이어지는 조회가
     빈 테이블 기준 옛 통계로 계획을 짜 중첩 루프를 골라 수십 배 느려질 수 있다
-    (Task 21 실측: 429행 기준 정상 수 ms 가 25~30초로). `apply_plan` 이 적재 직후
+    (Task 21 실측: 정상이면 수 ms 인 조회가 25~30초로). `apply_plan` 이 적재 직후
     `ANALYZE` 를 직접 돌리는지 `pg_stat_user_tables.last_analyze` 로 확인한다 —
     이 컬럼은 autovacuum 이 아니라 수동 `ANALYZE` 에서만 채워진다.
     """
@@ -176,17 +176,17 @@ def test_committed_products_appear_in_list(
 def test_committed_metrics_reproduce_legacy_values(
     api_client: TestClient, prefix: str, committed: Any
 ) -> None:
-    """레거시 실측 케이스가 적재 후에도 재현되어야 한다.
+    """시트의 단위 가격이 적재 후에도 재현되어야 한다.
 
-    750ml 1병 23,980원 → 100ml당 3,197.33원
+    750ml 1병 18,250원 → 100ml당 2,433.33원
     """
     listed = api_client.get(f"{prefix}/products", params={"limit": 50}).json()
     cabernet = next(item for item in listed["items"] if item["name"] == "가상 와이너리 카베르네")
 
     metrics = cabernet["metrics"]
     assert metrics["purchased_count"] == 1
-    assert metrics["avg_list_price"] == "23980.00"
-    assert metrics["price_per_100ml"] == "3197.33"
+    assert metrics["avg_list_price"] == "18250.00"
+    assert metrics["price_per_100ml"] == "2433.33"
 
 
 def test_committed_bottle_states_match_source(

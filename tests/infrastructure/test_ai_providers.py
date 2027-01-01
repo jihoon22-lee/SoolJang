@@ -23,7 +23,7 @@ from sooljang.infrastructure.database.models.ai_settings import ProviderKind
 
 def test_extract_json_object_handles_fenced_and_embedded_json() -> None:
     assert extract_json_object('{"ok": true}') == {"ok": True}
-    assert extract_json_object('```json\n{"name": "글렌알라키"}\n```') == {"name": "글렌알라키"}
+    assert extract_json_object('```json\n{"name": "글렌예시"}\n```') == {"name": "글렌예시"}
     assert extract_json_object('참고: {"abv": 46.0} 끝') == {"abv": 46.0}
 
     for invalid in ("", "   ", "not json", "[1, 2, 3]"):
@@ -39,7 +39,7 @@ async def test_generate_json_openai_responses_api_with_vision(
     class FakeResponses:
         async def create(self, **kwargs: Any) -> Any:
             captured.update(kwargs)
-            return SimpleNamespace(output_text='{"name": "아드벡 10"}')
+            return SimpleNamespace(output_text='{"name": "아일라예시 10"}')
 
     class FakeOpenAI:
         def __init__(self, **kwargs: Any) -> None:
@@ -57,7 +57,7 @@ async def test_generate_json_openai_responses_api_with_vision(
         user_prompt="user",
         images=[ImageInput(data=b"img-bytes", media_type="image/webp")],
     )
-    assert resp.data == {"name": "아드벡 10"}
+    assert resp.data == {"name": "아일라예시 10"}
     assert resp.provider is ProviderKind.OPENAI
     assert "temperature" not in captured
     assert captured["store"] is False

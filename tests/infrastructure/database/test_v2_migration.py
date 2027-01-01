@@ -93,7 +93,7 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
             INSERT INTO product (
                 id, user_id, name, normalized_name, category_id, personal_rating, search_aliases
             )
-            VALUES (%s, %s, '글렌피딕 12', '글렌피딕12', %s, 4.5, '["glenfiddich"]'::jsonb)
+            VALUES (%s, %s, '글렌견본 12', '글렌견본12', %s, 4.5, '["glen specimen"]'::jsonb)
             """,
             (prod_id, user_id, cat_id),
         )
@@ -189,7 +189,7 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
             """
             INSERT INTO interest (id, user_id, name, identity, source_matches, reference_urls, note)
             VALUES (
-                %s, %s, '맥캘란 18', %s::jsonb, '{}'::jsonb,
+                %s, %s, '스페이예시 18', %s::jsonb, '{}'::jsonb,
                 '["https://example.com"]'::jsonb, '기념일용'
             )
             """,
@@ -310,7 +310,7 @@ def test_v2_migration_preserves_and_transforms_all_v1_data() -> None:
             (interest_id,),
         ).fetchone()
         assert w is not None
-        assert w[0] == "맥캘란 18"
+        assert w[0] == "스페이예시 18"
         assert w[1] == Decimal("18.0")
         assert w[2] == 700
         assert w[3] == Decimal("450000.00")

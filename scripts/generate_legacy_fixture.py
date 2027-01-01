@@ -105,22 +105,22 @@ rows: list[list[str]] = [HEADER]
 # --- 본 데이터 구간 1: 종류가 첫 행에만 있다 (그룹 구분자) --------------------
 rows.append(
     data_row(
-        "가상 와이너리 카베르네, 2019",
+        "가상 와이너리 카베르네, 2016",
         "750ml",
-        "14.5%",
+        "13.0%",
         "레드와인",
-        "Carbernet Sauvignon",
-        money("23,980"),
-        money("23,980"),
-        money("23,980"),
-        money("23,980"),
-        money("3,197"),
+        "Cabernet Sauvingon",
+        money("18,250"),
+        money("18,250"),
+        money("18,250"),
+        money("18,250"),
+        money("2,433"),
         (1, 1, 0, 0, 0),
         "가상마트 1호점",
         "",
         "4.0",
-        "3.9",
-        "음식과 먹기에는 괜찮으나\n잔당감이 별로 없음",
+        "3.6",
+        "음식과 잘 어울리고\n뒷맛이 길지 않음",
     )
 )
 rows.append(
@@ -139,7 +139,7 @@ rows.append(
         "가상마트 1호점\n가상온라인샵",
         "1+1 행사",
         "",
-        "3.7",
+        "3.5",
         "",
     )
 )
@@ -157,9 +157,9 @@ rows.append(
         money("16,000"),
         (2, 1, 1, 0, 1),
         "가상면세점",
-        "$69.79 (환율 1431.9원)",
+        "$73.20 (환율 1317.8원)",
         "5.5",
-        "3.88 (RB)\n4.28/95 (BA)\n3.834 (U)",
+        "3.21 (RB)\n3.85/87 (BA)\n3.642 (U)",
         "귀부 특유의 꿀향",
     )
 )
@@ -170,27 +170,27 @@ rows.append(list(BLANK))
 # --- 본 데이터 구간 2 -------------------------------------------------------
 rows.append(
     data_row(
-        "가상 백주 38도",
+        "가상 백주 45도",
         "500ml",
-        "38.0%",
+        "45.0%",
         "백주",
         "농향형",
-        money("32,000"),
-        money("32,000"),
-        money("16,000"),
-        money("16,000"),
-        money("3,200"),
+        money("36,400"),
+        money("36,400"),
+        money("18,200"),
+        money("18,200"),
+        money("3,640"),
         (2, 2, 0, 0, 0),
         "가상선물하기",
-        "1+1",
-        "3.5",
+        "묶음 할인",
+        "3.0",
         "",
         "",
     )
 )
 rows.append(
     data_row(
-        "가상 탁주\n25/04/10 발효",
+        "가상 탁주\n24/02/03 발효",
         "900ml",
         "6.5%",
         "전통주(탁주)",
@@ -204,7 +204,7 @@ rows.append(
         "가상양조장",
         "",
         "4.5",
-        "3.482 (U)",
+        "3.305 (U)",
         "산미가 좋다",
     )
 )
@@ -212,7 +212,7 @@ rows.append(
     data_row(
         "가상 증류소 싱글몰트 12y",
         "700ml",
-        "46.0%",
+        "43.0%",
         "싱글몰트 위스키",
         "",
         money("300,000"),
@@ -254,13 +254,13 @@ rows.append(
 total = list(BLANK)
 # 750*1 + 750*2 + 375*2 + 500*2 + 900*3 + 700*3 + 500*1 = 9,300ml
 total[1] = "9300ml"
-total[5] = money("545,980")
-total[6] = money("443,980")
-total[7] = money("39,333")
-total[8] = money("33,855")
-total[9] = money("6,015")
+total[5] = money("544,650")
+total[6] = money("442,650")
+total[7] = money("38,904")
+total[8] = money("31,618")
+total[9] = money("5,856")
 total[10:15] = ["14", "8", "6", "4", "2"]
-total[17] = "4.5"
+total[17] = "4.4"
 rows.append(total)
 
 rows.append(list(BLANK))
@@ -292,18 +292,18 @@ rows.append(stats_header)
 for rank, name, counts in (("1", "레드와인", (3, 1, 2, 2, 0)), ("#N/A", "백주", (2, 2, 0, 0, 0))):
     stat = list(BLANK)
     stat[1] = rank
-    stat[2] = "4.90"
+    stat[2] = "4.00"
     stat[3] = name
-    stat[4] = "11%"
-    stat[5] = money("83,980")
-    stat[6] = money("71,980")
+    stat[4] = "15%"
+    stat[5] = money("78,250")
+    stat[6] = money("66,250")
     stat[10:15] = [str(value) for value in counts]
     rows.append(stat)
 
 stats_total = list(BLANK)
-stats_total[4] = "14%"
-stats_total[5] = money("545,980")
-stats_total[6] = money("443,980")
+stats_total[4] = "19%"
+stats_total[5] = money("544,650")
+stats_total[6] = money("442,650")
 stats_total[10:15] = ["14", "8", "6", "4", "2"]
 rows.append(stats_total)
 

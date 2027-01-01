@@ -16,8 +16,8 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
 from tests.performance.test_scale_benchmarks import (
-    REAL_SCALE_BOTTLES,
-    REAL_SCALE_PRODUCTS,
+    BASE_BOTTLES,
+    BASE_PRODUCTS,
     _seed_via_direct_session,
 )
 
@@ -35,8 +35,8 @@ pytestmark = [
 async def test_collection_latency(
     api_client: TestClient, api_user_id: uuid.UUID, scale: int, prefix: str
 ) -> None:
-    n = REAL_SCALE_PRODUCTS * scale
-    count = REAL_SCALE_BOTTLES * scale
+    n = BASE_PRODUCTS * scale
+    count = BASE_BOTTLES * scale
     rounds = int(os.getenv("SOOLJANG_BENCHMARK_SAMPLES", "70"))
     assert rounds > 0
     await _seed_via_direct_session(user_id=api_user_id, product_count=n, total_bottles=count)

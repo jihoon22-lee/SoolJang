@@ -1,8 +1,7 @@
-"""실사용 규모·10배 규모 성능 측정(Task 21).
+"""기본 규모·10배 규모 성능 측정(Task 21).
 
-`docs/plan.md` Task 21 이 요구하는 "429 제품 / 1,078병 기준, 10배 규모 합성 데이터"
-응답 시간 측정이다. 매 CI 실행마다 수천~만 건을 심는 비용을 치르지 않도록
-opt-in 이다(`live_llm`·`requires_legacy_sheet` 와 같은 패턴) —
+합성 데이터로 400종·1,000병과 그 10배 규모의 응답 시간을 잰다. 매 CI 실행마다 수천~만 건을
+심는 비용을 치르지 않도록 opt-in 이다(`live_llm`·`requires_legacy_sheet` 와 같은 패턴) —
 `SOOLJANG_RUN_BENCHMARKS=1` 이 없으면 스스로 건너뛴다.
 
 측정값을 하드 기준으로 강제하지 않는다. CI 러너 성능이 매번 달라 미세한 지연을
@@ -40,9 +39,9 @@ from sooljang.infrastructure.database.models import (
 
 pytestmark = pytest.mark.benchmark
 
-#: 레거시 실측 규모(`docs/legacy-schema.md` §5).
-REAL_SCALE_PRODUCTS = 429
-REAL_SCALE_BOTTLES = 1078
+#: 합성 데이터의 기본 규모. 저장소가 공개라 실제 기록의 개수를 쓰지 않는다.
+BASE_PRODUCTS = 400
+BASE_BOTTLES = 1_000
 
 CATEGORY_NAMES = ["위스키", "와인", "맥주", "사케", "전통주", "브랜디", "럼", "진"]
 VENDOR_NAMES = [f"벤치마크구매처{i}" for i in range(15)]
@@ -157,7 +156,7 @@ async def _seed_via_direct_session(
     행을 한꺼번에 넣으면, autovacuum 의 자동 ANALYZE 가 따라잡기 전(보통 수십 초~1분)
     바로 뒤이어 도는 조회 쿼리는 플래너가 옛 통계(빈 테이블 기준)로 `user_id` 선택도를
     오판해 해시 조인 대신 중첩 루프를 고르고, 서브쿼리가 행마다 재실행되는 최악의
-    플랜을 짤 수 있다 — 429행 기준 정상 4~6ms 가 25~30초로 실측됐다. 이 함수 자체가
+    플랜을 짤 수 있다 — 수백 행에서 정상 4~6ms 가 25~30초로 실측됐다. 이 함수 자체가
     바로 이런 대량 삽입이므로 실제 운영 임포트 경로(`application/legacy_import.py::
     apply_plan`)에 적용한 것과 같은 처방을 여기서도 적용해, 이 벤치마크가 "방금 막
     끝난 대량 삽입 직후의 통계 공백"이 아니라 "정상 운영 중(autovacuum 이 따라잡은)
@@ -202,25 +201,25 @@ def _report(label: str, product_count: int, bottle_count: int, elapsed: float, s
 
 
 @pytest.mark.timeout(180)
-async def test_실사용_규모_응답_시간(api_client: TestClient, api_user_id: uuid.UUID) -> None:
+async def test_기본_규모_응답_시간(api_client: TestClient, api_user_id: uuid.UUID) -> None:
     _skip_unless_enabled()
     await _seed_via_direct_session(
         user_id=api_user_id,
-        product_count=REAL_SCALE_PRODUCTS,
-        total_bottles=REAL_SCALE_BOTTLES,
+        product_count=BASE_PRODUCTS,
+        total_bottles=BASE_BOTTLES,
     )
-    _run_and_report(api_client, "실사용 규모(429/1,078)", REAL_SCALE_PRODUCTS, REAL_SCALE_BOTTLES)
+    _run_and_report(api_client, "기본 규모(400/1,000)", BASE_PRODUCTS, BASE_BOTTLES)
 
 
 @pytest.mark.timeout(300)
 async def test_10배_규모_응답_시간(api_client: TestClient, api_user_id: uuid.UUID) -> None:
     _skip_unless_enabled()
-    products = REAL_SCALE_PRODUCTS * 10
-    bottles = REAL_SCALE_BOTTLES * 10
+    products = BASE_PRODUCTS * 10
+    bottles = BASE_BOTTLES * 10
     await _seed_via_direct_session(
         user_id=api_user_id, product_count=products, total_bottles=bottles
     )
-    _run_and_report(api_client, "10배 규모(4,290/10,780)", products, bottles)
+    _run_and_report(api_client, "10배 규모(4,000/10,000)", products, bottles)
 
 
 def _run_and_report(client: TestClient, label: str, product_count: int, bottle_count: int) -> None:

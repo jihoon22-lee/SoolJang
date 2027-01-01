@@ -7,7 +7,7 @@ def test_aliases_survive_edit_and_match_server_search(api_client: TestClient, pr
     response = api_client.post(
         f"{prefix}/products",
         json={
-            "name": "GlenAllachie 12",
+            "name": "Glenmorangie 12",
             "search_aliases": ["내 셰리 위스키"],
             "skus": [{"volume_ml": 700}],
         },
@@ -15,11 +15,11 @@ def test_aliases_survive_edit_and_match_server_search(api_client: TestClient, pr
     assert response.status_code == 201
     product = response.json()
     assert product["search_aliases"] == ["내 셰리 위스키"]
-    for query in ("글렌알라키 12년", "내 셰리", "ㄱㄹㅇㄹㅋ"):
+    for query in ("글렌모렌지 12년", "내 셰리", "ㄱㄹㅁㄹㅈ"):
         result = api_client.get(f"{prefix}/products", params={"q": query}).json()
         assert [item["id"] for item in result["items"]] == [product["id"]]
     assert (
-        api_client.get(f"{prefix}/products", params={"q": "글렌알라키 15년"}).json()["items"] == []
+        api_client.get(f"{prefix}/products", params={"q": "글렌모렌지 15년"}).json()["items"] == []
     )
     changed = api_client.patch(
         f"{prefix}/products/{product['id']}", json={"note": "별칭 유지"}

@@ -45,7 +45,7 @@ it("수는 천 단위로 끊고, 모르는 수를 0이라고 적지 않는다", 
 describe("formatMoney", () => {
   it("금액에 천 단위 구분과 원 단위를 붙인다", () => {
     expect(formatMoney("150000.00")).toBe("150,000원");
-    expect(formatMoney("3197.33")).toBe("3,197원");
+    expect(formatMoney("2433.33")).toBe("2,433원");
   });
 
   it("null 은 0원이 아니라 가격 정보 없음으로 표시한다", () => {

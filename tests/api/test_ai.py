@@ -152,7 +152,7 @@ def test_ai_extract_intake_with_label_receipt_and_duplicate_match(
     # 기존 동일 이름 제품 등록 (중복 후보 탐지 확인용)
     existing = api_client.post(
         f"{prefix}/products",
-        json={"name": "글렌알라키 15년", "abv": "46.0", "skus": [{"volume_ml": 700}]},
+        json={"name": "글렌예시 15년", "abv": "46.0", "skus": [{"volume_ml": 700}]},
     ).json()
 
     async def fake_generate_json(**kwargs: Any) -> AiResponse:
@@ -160,15 +160,15 @@ def test_ai_extract_intake_with_label_receipt_and_duplicate_match(
         return AiResponse(
             text="{}",
             data={
-                "name": "글렌알라키 15년",
-                "name_en": "GlenAllachie 15",
-                "producer_name": "GlenAllachie",
+                "name": "글렌예시 15년",
+                "name_en": "Glen Sample 15",
+                "producer_name": "Glen Sample",
                 "category_hint": "위스키/싱글몰트",
                 "country": "스코틀랜드",
                 "abv": 46.0,
                 "age_years": 15,
                 "volume_ml": 700,
-                "vendor_name": "와인앤모어",
+                "vendor_name": "가상와인샵",
                 "purchased_on": "2026-11-28",
                 "unit_list_price": 150000,
                 "unit_paid_price": 135000,
@@ -190,9 +190,9 @@ def test_ai_extract_intake_with_label_receipt_and_duplicate_match(
     )
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["name"] == "글렌알라키 15년"
+    assert body["name"] == "글렌예시 15년"
     assert body["unit_paid_price"] == "135000"
-    assert body["vendor_name"] == "와인앤모어"
+    assert body["vendor_name"] == "가상와인샵"
     assert [c["product_id"] for c in body["duplicate_candidates"]] == [existing["id"]]
 
 
@@ -205,7 +205,7 @@ def test_ai_sommelier_excludes_private_prices_and_validates_cellar_ids(
     prod = api_client.post(
         f"{prefix}/products",
         json={
-            "name": "아드벡 우거달",
+            "name": "아일라예시 한정판",
             "abv": "54.2",
             "personal_rating": 9,
             "skus": [{"volume_ml": 700}],
@@ -278,7 +278,7 @@ def test_ai_lookup_product_and_suggest_flavors(
                     id="s1",
                     url="https://shop.example.com/sb10",
                     domain="shop.example.com",
-                    title="스프링뱅크 10년",
+                    title="스프링예시 10년",
                     excerpt="캠벨타운 싱글몰트 46% 700ml 국내 시세 15~18만원",
                     fetched_at=datetime.now(UTC),
                     provider="exa",
@@ -308,8 +308,8 @@ def test_ai_lookup_product_and_suggest_flavors(
             text="{}",
             data={
                 "summary": "캠벨타운 대표 싱글몰트 위스키입니다.",
-                "name_ko": "스프링뱅크 10년",
-                "name_en": "Springbank 10",
+                "name_ko": "스프링예시 10년",
+                "name_en": "Spring Sample 10",
                 "country": "스코틀랜드",
                 "region": "캠벨타운",
                 "abv": 46.0,
@@ -325,7 +325,7 @@ def test_ai_lookup_product_and_suggest_flavors(
     monkeypatch.setattr(ai_service, "search_provider", fake_search)
     monkeypatch.setattr(ai_service, "generate_json", fake_generate_json)
 
-    lookup = api_client.post(f"{prefix}/ai/lookup-product", json={"query": "스프링뱅크 10년"})
+    lookup = api_client.post(f"{prefix}/ai/lookup-product", json={"query": "스프링예시 10년"})
     assert lookup.status_code == 200, lookup.text
     lbody = lookup.json()
     assert lbody["used_web_search"] is True

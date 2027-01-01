@@ -213,8 +213,8 @@ def test_invalid_rating_returns_field_error(api_client: TestClient, prefix: str)
 
 
 def test_korean_partial_search(api_client: TestClient, prefix: str) -> None:
-    _seed_product(api_client, prefix, name="글렌알라키 캐스크 스트렝스")
-    _seed_product(api_client, prefix, name="부나하벤 캐스크 스트렝스")
+    _seed_product(api_client, prefix, name="글렌예시 캐스크 스트렝스")
+    _seed_product(api_client, prefix, name="글렌견본 캐스크 스트렝스")
     _seed_product(api_client, prefix, name="가상 라거 맥주")
 
     result = _list(api_client, prefix, q="캐스크 스트렝스")
@@ -382,8 +382,7 @@ def test_pagination_with_null_sort_values_loses_nothing(
     """정렬키에 NULL 이 섞여도 모든 항목이 나와야 한다.
 
     NULL 비교는 항상 거짓이라 커서 조건에 그대로 넣으면 나머지 페이지가 조용히 사라진다.
-    도수·평점처럼 결측이 흔한 필드로 정렬할 때 실제로 발생하는 문제다. 레거시에 도수 결측
-    26건, 평점 결측 114건이 있다.
+    도수·평점처럼 결측이 흔한 필드로 정렬할 때 실제로 발생하는 문제다.
     """
     _seed_product(api_client, prefix, name="도수 있음 1", abv="40.0")
     _seed_product(api_client, prefix, name="도수 있음 2", abv="46.0")
@@ -511,8 +510,8 @@ def test_metrics_endpoint_reflects_purchases(api_client: TestClient, prefix: str
         {
             "sku_id": product["skus"][0]["id"],
             "quantity": 1,
-            "unit_list_price": "23980",
-            "unit_paid_price": "23980",
+            "unit_list_price": "18250",
+            "unit_paid_price": "18250",
         },
     )
 
@@ -522,8 +521,8 @@ def test_metrics_endpoint_reflects_purchases(api_client: TestClient, prefix: str
     metrics = response.json()
     assert metrics["purchased_count"] == 1
     assert metrics["in_stock_count"] == 1
-    # 레거시 실측 케이스: 750ml 23,980원 → 100ml당 3,197.33원
-    assert metrics["price_per_100ml"].startswith("3197.3")
+    # 750ml 18,250원 → 100ml당 2,433.33원
+    assert metrics["price_per_100ml"].startswith("2433.3")
 
 
 def test_in_stock_filter_uses_bottle_status(api_client: TestClient, prefix: str) -> None:

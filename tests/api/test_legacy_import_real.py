@@ -1,16 +1,16 @@
 """실제 레거시 시트 적재 검증 (opt-in).
 
-실제 개인 기록은 커밋하지 않으므로 기본적으로 건너뛴다. 파일 경로를 환경 변수로 지정하면
-실행되며, `docs/legacy-schema.md` §5 의 검증 기준값과 대조한다.
+실제 개인 기록과 그 합계는 커밋하지 않으므로 기본적으로 건너뛴다. 시트와 기준값 파일을
+환경 변수로 지정하면 실행된다. 기준값의 항목은 `docs/legacy-schema.md` §5 에 있다.
 
-    SOOLJANG_LEGACY_SHEET=/mnt/e/alcohol.csv uv run pytest -m requires_legacy_sheet
+    export SOOLJANG_LEGACY_SHEET=<시트> SOOLJANG_LEGACY_BASELINE=<기준값>
+    uv run pytest -m requires_legacy_sheet
 
 파서 단계(Task 6)에서 이미 파싱 정확성을 확인했다. 이 테스트는 **적재 후에도 같은 값이
 나오는지** 를 본다. 파싱이 맞아도 적재에서 병수를 잘못 배분하거나 중복을 만들면 지표가
 어긋난다.
 """
 
-import os
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -20,84 +20,66 @@ from fastapi.testclient import TestClient
 
 pytestmark = pytest.mark.requires_legacy_sheet
 
-#: `docs/legacy-schema.md` §5 검증 기준값
-EXPECTED_RECORD_COUNT = 429
-EXPECTED_PURCHASED = 1078
-EXPECTED_CONSUMED = 819
-EXPECTED_IN_STOCK = 259
-EXPECTED_UNOPENED = 225
-EXPECTED_OPENED = 34
-EXPECTED_LIST_TOTAL = Decimal(42401108)
-EXPECTED_PAID_TOTAL = Decimal(36495454)
-EXPECTED_VOLUME_ML = 704970
-EXPECTED_VENDORS = 82
-
 #: 엑셀 셀 서식이 원 단위 미만을 절삭해 표시하므로 소액 차이를 허용한다.
 AMOUNT_TOLERANCE = Decimal(20)
 
 
-def _sheet_path() -> Path:
-    raw = os.environ.get("SOOLJANG_LEGACY_SHEET")
-    if not raw:
-        pytest.skip("SOOLJANG_LEGACY_SHEET 가 지정되지 않았습니다")
-    path = Path(raw)
-    if not path.exists():
-        pytest.skip(f"레거시 시트를 찾을 수 없습니다: {path}")
-    return path
-
-
-def _upload(client: TestClient, prefix: str, action: str) -> Any:
-    with _sheet_path().open("rb") as handle:
+def _upload(client: TestClient, prefix: str, sheet: Path, action: str) -> Any:
+    with sheet.open("rb") as handle:
         return client.post(
             f"{prefix}/imports/legacy:{action}",
-            files={"file": (_sheet_path().name, handle, "text/csv")},
+            files={"file": (sheet.name, handle, "text/csv")},
         )
 
 
 @pytest.fixture
-def analysis(api_client: TestClient, prefix: str) -> Any:
-    response = _upload(api_client, prefix, "analyze")
+def analysis(api_client: TestClient, prefix: str, legacy_sheet: Path) -> Any:
+    response = _upload(api_client, prefix, legacy_sheet, "analyze")
     assert response.status_code == 200, response.text
     return response.json()
 
 
-def test_analysis_record_count_matches(analysis: Any) -> None:
-    assert analysis["block"]["record_count"] == EXPECTED_RECORD_COUNT
+def test_analysis_record_count_matches(analysis: Any, legacy_baseline: dict[str, Any]) -> None:
+    assert analysis["block"]["record_count"] == legacy_baseline["records"]
 
 
-def test_analysis_excludes_statistics_blocks(analysis: Any) -> None:
+def test_analysis_excludes_statistics_blocks(
+    analysis: Any, legacy_baseline: dict[str, Any]
+) -> None:
     block = analysis["block"]
-    assert block["skipped_blank_lines"] == [326]
-    assert block["total_row_lines"] == [432]
-    assert block["excluded_line_count"] == 100
+    assert block["skipped_blank_lines"] == legacy_baseline["blank_lines"]
+    assert block["total_row_lines"] == legacy_baseline["total_lines"]
+    assert block["excluded_line_count"] == legacy_baseline["excluded_lines"]
 
 
-def test_analysis_totals_match_sheet(analysis: Any) -> None:
+def test_analysis_totals_match_sheet(analysis: Any, legacy_baseline: dict[str, Any]) -> None:
     totals = analysis["totals"]
-    assert totals["source_rows"] == EXPECTED_RECORD_COUNT
-    assert totals["bottles"] == EXPECTED_PURCHASED
-    assert totals["volume_ml"] == EXPECTED_VOLUME_ML
-    assert abs(Decimal(totals["list_amount"]) - EXPECTED_LIST_TOTAL) <= AMOUNT_TOLERANCE
-    assert abs(Decimal(totals["paid_amount"]) - EXPECTED_PAID_TOTAL) <= AMOUNT_TOLERANCE
-    assert totals["vendors"] <= EXPECTED_VENDORS
+    assert totals["source_rows"] == legacy_baseline["records"]
+    assert totals["bottles"] == legacy_baseline["purchased"]
+    assert totals["volume_ml"] == legacy_baseline["volume_ml"]
+    assert abs(Decimal(totals["list_amount"]) - legacy_baseline["list_total"]) <= AMOUNT_TOLERANCE
+    assert abs(Decimal(totals["paid_amount"]) - legacy_baseline["paid_total"]) <= AMOUNT_TOLERANCE
+    assert totals["vendors"] <= legacy_baseline["vendors"]
 
 
-def test_analysis_reports_rows_needing_manual_split(analysis: Any) -> None:
-    """구매처가 여러 곳인 28행 중 분할하지 못한 것을 사용자에게 알려야 한다."""
+def test_analysis_reports_rows_needing_manual_split(
+    analysis: Any, legacy_baseline: dict[str, Any]
+) -> None:
+    """구매처가 여러 곳인 행 중 분할하지 못한 것을 사용자에게 알려야 한다."""
     review = analysis["review"]
     split = len(review["split_vendor_rows"])
     unsplit = len(review["unsplit_vendor_rows"])
 
     assert split + unsplit > 0
-    assert split + unsplit <= 28
+    assert split + unsplit <= legacy_baseline["multi_vendor_rows"]
 
 
 # --- 실제 적재 ---------------------------------------------------------------
 
 
 @pytest.fixture
-def committed(api_client: TestClient, prefix: str) -> Any:
-    response = _upload(api_client, prefix, "commit")
+def committed(api_client: TestClient, prefix: str, legacy_sheet: Path) -> Any:
+    response = _upload(api_client, prefix, legacy_sheet, "commit")
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -106,24 +88,25 @@ def test_commit_has_no_failed_rows(committed: Any) -> None:
     assert committed["failed_rows"] == [], f"실패 행: {committed['failed_rows'][:5]}"
 
 
-def test_commit_creates_expected_bottle_count(committed: Any) -> None:
-    assert committed["bottles_created"] == EXPECTED_PURCHASED
+def test_commit_creates_expected_bottle_count(
+    committed: Any, legacy_baseline: dict[str, Any]
+) -> None:
+    assert committed["bottles_created"] == legacy_baseline["purchased"]
 
 
-def test_commit_creates_all_products(committed: Any) -> None:
+def test_commit_creates_all_products(committed: Any, legacy_baseline: dict[str, Any]) -> None:
     """행 수와 제품 수는 다르다. 같은 이름·빈티지·도수는 한 제품으로 합쳐진다.
 
     합쳐진 행도 구매 건은 각각 만들어지므로 병수 총합은 보존된다.
     """
     total = committed["products_created"] + committed["products_reused"]
-    assert total == EXPECTED_RECORD_COUNT
-    # 실측: 429행 중 24행이 중복 판정으로 병합되어 405개 제품이 만들어진다.
-    assert committed["products_created"] < EXPECTED_RECORD_COUNT
+    assert total == legacy_baseline["records"]
+    assert committed["products_created"] < legacy_baseline["records"]
     assert committed["products_reused"] > 0
 
 
 def test_committed_metrics_reproduce_sheet_totals(
-    api_client: TestClient, prefix: str, committed: Any
+    api_client: TestClient, prefix: str, committed: Any, legacy_baseline: dict[str, Any]
 ) -> None:
     """적재 후 파생 지표 합계가 엑셀 합계행과 일치해야 한다."""
     totals = {
@@ -161,33 +144,31 @@ def test_committed_metrics_reproduce_sheet_totals(
         if cursor is None:
             break
 
-    assert totals["purchased"] == EXPECTED_PURCHASED
-    assert totals["consumed"] == EXPECTED_CONSUMED
-    assert totals["in_stock"] == EXPECTED_IN_STOCK
-    assert totals["unopened"] == EXPECTED_UNOPENED
-    assert totals["opened"] == EXPECTED_OPENED
-    assert abs(listed - EXPECTED_LIST_TOTAL) <= AMOUNT_TOLERANCE
-    assert abs(paid - EXPECTED_PAID_TOTAL) <= AMOUNT_TOLERANCE
-    assert volume == EXPECTED_VOLUME_ML
+    assert totals == {name: legacy_baseline[name] for name in totals}
+    assert abs(listed - legacy_baseline["list_total"]) <= AMOUNT_TOLERANCE
+    assert abs(paid - legacy_baseline["paid_total"]) <= AMOUNT_TOLERANCE
+    assert volume == legacy_baseline["volume_ml"]
     # 커서 페이지네이션으로 전부 순회했는지 확인한다.
     assert seen > 0
 
 
 def test_committed_vendors_match_measured_count(
-    api_client: TestClient, prefix: str, committed: Any
+    api_client: TestClient, prefix: str, committed: Any, legacy_baseline: dict[str, Any]
 ) -> None:
     vendors = api_client.get(f"{prefix}/vendors").json()
 
-    # 분할한 구매처 이름이 힌트를 떼고 정규화되므로 82곳 이하다.
-    assert 0 < len(vendors) <= EXPECTED_VENDORS
+    # 분할한 구매처 이름이 힌트를 떼고 정규화되므로 시트의 고유 구매처 수 이하다.
+    assert 0 < len(vendors) <= legacy_baseline["vendors"]
 
 
-def test_rerun_on_real_sheet_is_idempotent(api_client: TestClient, prefix: str) -> None:
-    """실제 429행을 두 번 넣어도 중복이 생기지 않아야 한다."""
-    first = _upload(api_client, prefix, "commit").json()
-    second = _upload(api_client, prefix, "commit").json()
+def test_rerun_on_real_sheet_is_idempotent(
+    api_client: TestClient, prefix: str, legacy_sheet: Path, legacy_baseline: dict[str, Any]
+) -> None:
+    """실제 시트를 두 번 넣어도 중복이 생기지 않아야 한다."""
+    first = _upload(api_client, prefix, legacy_sheet, "commit").json()
+    second = _upload(api_client, prefix, legacy_sheet, "commit").json()
 
-    assert first["products_created"] + first["products_reused"] == EXPECTED_RECORD_COUNT
+    assert first["products_created"] + first["products_reused"] == legacy_baseline["records"]
     assert second["products_created"] == 0
     assert second["bottles_created"] == 0
     assert second["purchases_skipped"] > 0
