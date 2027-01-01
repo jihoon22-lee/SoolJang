@@ -315,7 +315,7 @@ Unicode NFKC·casefold를 적용하고 문자·숫자·결합 부호를 보존�
 |---|---|---|
 | `purchase_id` | `UUID` FK | |
 | `status` | `enum` | `unopened`/`open`/`finished`/`gifted`/`sold` |
-| `opened_on` | `date` NULL | 열려 있거나 비운 병의 NULL은 연 날 미기록. 시음일·비운 날로 채우지 않음(D303) |
+| `opened_on` | `date` NULL | 열려 있거나 비운 병의 NULL은 연 날 미기록. 시음일·비운 날로 채우지 않고(D303) 열린 병에서 사용자가 적음(D305) |
 | `finished_on` | `date` NULL | |
 | `remaining_ml` | `int` NULL | 미개봉의 NULL은 SKU 전량, 개봉의 NULL은 잔량 미기록 |
 | `revision` | `UUID` NOT NULL | 병 변경마다 교체하는 동시성 토큰. schema 0020 |
@@ -396,7 +396,7 @@ Unicode NFKC·casefold를 적용하고 문자·숫자·결합 부호를 보존�
 - `storage_location`, `bottle_placement`, `bottle_movement`, `stocktake`, `cleanup_preview`:
   보관 위치·병 배치·이동 이력·재고 실사·정리 미리보기(v1.7.0). 온라인 전용이며 동기화 대상이
   아니다. 실사 관찰은 `stocktake.observations` JSONB에 둔다(개인 규모라 행 재작성 비용이 작다, D218)
-- `record_event`(0019, v1.8.0): 병 상태 전이·잔량 조정·시음으로 인한 병 변화와 구매 수정의
+- `record_event`(0019, v1.8.0): 병 상태 전이·잔량 조정·개봉일 정정·시음으로 인한 병 변화와 구매 수정의
   변경 이력. v1.8.2부터 실사 관찰 정정도 기록한다. `entity`(`bottle`|`purchase`|`stocktake`),
   `entity_id`, `action`, `detail jsonb`(바뀐 칸의
   [이전, 이후]). 재계산할 수 없는 1차 사실이라 저장한다. 동기화 대상이 아니며 과거 이력은
@@ -486,6 +486,9 @@ UTC `timestamptz`다.
 - 병 시음 생성은 `bottle_remaining_ml`(마신 뒤 병에 남은 양)을 받는다. 0이면 시음과 함께 병을
   소진하고, 이전 잔량보다 많이 마셨어도 막지 않는다. 0보다 큰 값은 잔량을 모르던 개봉 병에만
   받으며 마신 양과 더해 병 용량을 넘을 수 없다. 이미 소진한 병의 상태와 날짜는 바꾸지 않는다.
+- 열린 병의 개봉일은 `POST /bottles/{id}:opened-on`으로 적고, 고치고, 지운다. `opened_on`은 빠뜨릴 수
+  없고 모르면 `null`이다. 오늘이나 그 병의 첫 시음일보다 늦은 날은 422, 열려 있지 않은 병과 오래된
+  버전은 409로 거절한다(D305).
 - 웹은 편집 시 바뀐 필드와 `if_unmodified_since`를 전송한다. 서버는 해당 행의 잠금을
   얻은 뒤 조회 당시의 `updated_at`과 비교하고, 오래된 변경은 409 `stale-version`으로
   거절한다. 병·구매·시음의 `/history?detailed=true`는 소유자에게 변경 전후를 돌려준다.
@@ -544,6 +547,7 @@ UTC `timestamptz`다.
 | bottles | `POST /bottles/{bottle_id}:finish` | 소진 |
 | bottles | `POST /bottles/{bottle_id}:gift` | 증여 |
 | bottles | `POST /bottles/{bottle_id}:open` | 개봉 |
+| bottles | `POST /bottles/{bottle_id}:opened-on` | 개봉일 기록과 정정 |
 | bottles | `POST /bottles/{bottle_id}:remaining` | 잔량 조정 |
 | bottles | `POST /bottles/{bottle_id}:reopen` | 상태 되돌리기 |
 | bottles | `POST /bottles/{bottle_id}:sell` | 판매 |
