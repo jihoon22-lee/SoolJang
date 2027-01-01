@@ -281,6 +281,30 @@ describe("잔량과 갱신 기준", () => {
   });
 });
 
+describe("개봉일", () => {
+  it("열린 병에만 칸이 있고, 저장하면 카드와 경과일이 함께 바뀐다", async () => {
+    let first = bottle;
+    const rest = (["unopened", "finished"] as const).map((status, i) => ({
+      ...bottle,
+      id: status,
+      label_no: i + 2,
+      status,
+    }));
+    vi.mocked(api.listBottles).mockImplementation(async () => [first, ...rest]);
+    vi.spyOn(api, "setOpenedOn").mockImplementation(async (_id, { opened_on }) => {
+      first = { ...bottle, opened_on, updated_at: "2026-12-03T00:00:00Z" };
+      return first;
+    });
+    openPage();
+    fireEvent.click(await screen.findByRole("button", { name: /개봉일 적기/ }));
+    expect(screen.queryAllByRole("button", { name: /개봉일/ })).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("병 1 개봉일"), { target: { value: todayLocal() } });
+    click("저장");
+    expect(await screen.findByText("오늘 개봉")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "병 1 개봉일 고치기" })).toBeInTheDocument();
+  });
+});
+
 describe("병 목록의 순서", () => {
   const many = [
     { ...bottle, id: "f1", label_no: 9, status: "finished", finished_on: "2025-11-10" },

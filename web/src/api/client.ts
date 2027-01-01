@@ -347,6 +347,8 @@ export const api = {
     request<BottleItem>("POST", `/bottles/${id}:unopen`, { params: { if_unmodified_since } }),
   setRemaining: (id: string, body: Schemas["SetRemainingRequest"]) =>
     request<BottleItem>("POST", `/bottles/${id}:remaining`, { body }),
+  setOpenedOn: (id: string, body: Schemas["SetOpenedOnRequest"]) =>
+    request<BottleItem>("POST", `/bottles/${id}:opened-on`, { body }),
   moveBottleLocation: (
     id: string,
     storage_location_id: string | null,
