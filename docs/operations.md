@@ -29,7 +29,7 @@
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `CLAUDE_API_KEY` / `CLAUDE_EXTRA_API_KEY` | 호스트 환경 변수로 주입하는 멀티 프로바이더 AI 키. DB 암호화 키가 있으면 DB 키가 우선하며, 평문은 API 응답·로그에 절대 노출되지 않는다 | — | 아니오 |
 | `POSTGRES_USER` / `POSTGRES_DB` | Docker Compose `db` 서비스 초기화 값(운영 DB) | `sooljang` | 아니오 (기본값 있음) |
 | `POSTGRES_PASSWORD` | 운영 DB 비밀번호 | — | **필수** — 비우면 `docker compose up` 이 기동을 거부한다 |
-| `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.1.1` | 아니오 (기본 `local`) |
+| `SOOLJANG_VERSION` | `docker compose pull`/`up` 이 사용할 이미지 태그. 릴리스마다 갱신한다(§4) | `2.2.0` | 아니오 (기본 `local`) |
 
 **v2.0 운영 자동화 스크립트**:
 - 야간에는 `scripts/backup-auto.sh`가 DB 덤프를 별도 서버에 복원하고 파일을 검증한다. 설치와 점검은 §3.3을 따른다.
@@ -237,7 +237,7 @@ ID·이미지 digest·앱/스키마 버전을 비밀 없이 기록하고 이전 
 비밀 공급 경로를 확인하거나 배포 프로세스 메모리에서만 전달한다. 키를 인자나 임시 파일에
 쓰지 않는다. `docker compose config`의 전체 출력과 환경 덤프를 로그에 남기지 않는다.
 
-아래 예시의 `2.1.1`은 배포할 태그의 버전으로 바꾼다.
+아래 예시의 `2.2.0`은 배포할 태그의 버전으로 바꾼다.
 준비 중에는 `SOOLJANG_VERSION`을 해당 명령의 환경에만 지정해 **api/web만** pull한다.
 현재 실행 중인 버전은 유지하고, DB 이전과 데이터 대조가 통과한 뒤 `.env`의 버전 한 줄만
 교체한다. 기존 권한 0600을 유지한다. GHCR 인증 실패일 때만 Docker 자격증명을 갱신한다.
@@ -245,7 +245,7 @@ ID·이미지 digest·앱/스키마 버전을 비밀 없이 기록하고 이전 
 ```bash
 # GHCR 인증이 실제 실패했을 때만 실행한다.
 # gh auth token | docker login ghcr.io -u jihoon22-lee --password-stdin
-SOOLJANG_VERSION=2.1.1 /usr/bin/sg docker -c "docker compose pull api web"
+SOOLJANG_VERSION=2.2.0 /usr/bin/sg docker -c "docker compose pull api web"
 ```
 
 v2.0.2에서 v2.0.3으로 올릴 때는 먼저 §3.3의 상태 폴더를 서비스 계정 소유·0755로 준비한다. 새 API 이미지의
@@ -260,7 +260,7 @@ v2.0.2에서 v2.0.3으로 올릴 때는 먼저 §3.3의 상태 폴더를 서비�
 
 ```bash
 # 새 이미지의 migration만 일회성 실행. 기존 API는 정지 상태이며 DB는 교체하지 않는다.
-SOOLJANG_VERSION=2.1.1 /usr/bin/sg docker -c "docker compose run --rm --no-deps --pull never api alembic upgrade head"
+SOOLJANG_VERSION=2.2.0 /usr/bin/sg docker -c "docker compose run --rm --no-deps --pull never api alembic upgrade head"
 ```
 
 이전이 성공하고 기존 테이블·첨부·스키마 대조까지 통과한 뒤 `.env`의 버전을 교체한다.
@@ -296,6 +296,12 @@ v2.1.1은 스키마 0026을 그대로 쓰므로 v2.1.0에서 올릴 때 migratio
 uploads를 유지한 채 보존한 v2.1.0 api/web 이미지(`sha256:1e114a1c…`·`sha256:e91a58f6…`)로 돌아갈 수
 있고, 그 이미지는 정리하지 않는다. 돌아가면 연 날을 모르는 병에 시음일을 개봉일로 적는 옛 규칙도
 돌아오므로 서비스 복구에 한정한다.
+
+v2.2.0도 스키마 0026을 그대로 쓰므로 v2.1.1에서 올릴 때 migration과 데이터 이전이 없다. 바뀐 것은 열린
+병의 순서(D304), 개봉일을 적고 고치는 API와 화면(D305), 버전 문자열이다. 전환에 실패하면 현재 DB와
+uploads를 유지한 채 보존한 v2.1.1 api/web 이미지(`sha256:77c236f7…`·`sha256:c3a8394c…`)로 돌아갈 수
+있고, 그 이미지는 정리하지 않는다. v2.2.0에서 적은 개봉일은 v2.1.1도 그대로 읽는다. 돌아간 뒤에도 열려
+있던 v2.2.0 화면에서는 개봉일 저장만 실패한다. 화면 파일이 바뀌므로 쓰던 앱에 새 버전 안내가 뜬다.
 
 배포 후 기존 PWA에 갱신 알림이 없다면 작성 중인 내용을 저장하고 해당 사이트의 모든 탭과
 설치 앱을 닫았다가 다시 연다. 브라우저 저장소를 일괄 삭제하면 초안도 사라진다.
