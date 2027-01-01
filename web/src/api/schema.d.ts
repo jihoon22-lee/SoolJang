@@ -741,7 +741,9 @@ export interface paths {
         };
         /**
          * 마실 수 있는 병 목록
-         * @description 개봉일 내림차순, 미개봉은 구매일 오름차순이다. 마지막 병 ID로 다음 페이지를 읽는다.
+         * @description 열린 병은 마지막으로 열거나 마신 날이 최근인 순서, 미개봉은 구매일 오름차순이다.
+         *
+         *     마지막 병 ID로 다음 페이지를 읽는다.
          */
         get: operations["list_drinkable_bottles_api_v1_bottles_drinkable_get"];
         put?: never;
