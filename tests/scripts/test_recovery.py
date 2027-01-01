@@ -253,11 +253,139 @@ def test_pruning_preserves_last_valid_backup_and_legacy_or_partial_files(bundle:
 
 
 def test_pruning_removes_only_old_verified_bundles(bundle: Path) -> None:
-    old = bundle.parent / "sooljang-20000101T010101000000Z-aaaaaaaa"
-    shutil.copytree(bundle, old)
-    recovery.prune_backups(bundle.parent, 1, FakeDatabase())
+    old = older(bundle, 1)[0]
+    assert recovery.prune_backups(bundle.parent, 1, FakeDatabase()) == [old]
     assert not old.exists()
     assert bundle.exists()
+
+
+def older(bundle: Path, count: int) -> list[Path]:
+    """같은 폴더에 둔 더 오래된 정상 묶음."""
+    copies = [
+        bundle.parent / f"sooljang-2000010{n}T010101000000Z-aaaaaaaa" for n in range(1, count + 1)
+    ]
+    for copy in copies:
+        shutil.copytree(bundle, copy)
+    return copies
+
+
+@pytest.fixture
+def verified(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """검사한 묶음의 목록."""
+    seen: list[Path] = []
+    verify = recovery.verify_bundle
+
+    def spy(path: Path, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append(path)
+        return verify(path, *args, **kwargs)
+
+    monkeypatch.setattr(recovery, "verify_bundle", spy)
+    return seen
+
+
+def test_nothing_is_rechecked_when_there_is_nothing_to_remove(
+    bundle: Path, verified: list[Path]
+) -> None:
+    older(bundle, 2)
+    assert recovery.prune_backups(bundle.parent, 3, FakeDatabase()) == []
+    assert verified == []
+
+
+def run_cli(monkeypatch: pytest.MonkeyPatch, *arguments: object) -> int:
+    monkeypatch.setattr(recovery, "Database", lambda name, **_kwargs: FakeDatabase(name))
+    monkeypatch.setattr(sys, "argv", ["recovery.py", "--local", *map(str, arguments)])
+    return recovery.main()
+
+
+def test_backup_can_leave_old_bundles_for_after_the_app_reopens(
+    bundle: Path,
+    source_uploads: Path,
+    verified: list[Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """쓰기를 멈춘 동안에는 새 묶음만 검사한다. 정리는 앱을 연 뒤 따로 한다."""
+    directory = bundle.parent
+    old = older(bundle, 2)
+    place = ("--directory", directory, "--keep", 2)
+    making = ("--backup", "--writes-stopped", "--uploads", source_uploads)
+    assert run_cli(monkeypatch, *making, *place, "--skip-prune") == 0
+    assert [path.name.startswith(".partial-") for path in verified] == [True]
+    assert all(path.exists() for path in old)
+    assert "--prune" in capsys.readouterr().out
+
+    assert run_cli(monkeypatch, "--prune", *place) == 0
+    assert not any(path.exists() for path in old)
+    assert bundle.exists()
+    printed = capsys.readouterr().out
+    assert all(path.name in printed for path in old)
+    assert bundle.name not in printed
+
+
+def test_backup_still_prunes_by_itself_unless_told_otherwise(
+    bundle: Path, source_uploads: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = older(bundle, 1)[0]
+    making = ("--backup", "--writes-stopped", "--uploads", source_uploads)
+    assert run_cli(monkeypatch, *making, "--directory", bundle.parent, "--keep", 2) == 0
+    assert not old.exists()
+    assert bundle.exists()
+
+
+def test_failed_cleanup_does_not_hide_the_finished_backup(
+    bundle: Path,
+    source_uploads: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    old = older(bundle, 1)[0]
+
+    def refuse(path: Path, *_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(recovery.shutil, "rmtree", refuse)
+    making = ("--backup", "--writes-stopped", "--uploads", source_uploads)
+    assert run_cli(monkeypatch, *making, "--directory", bundle.parent, "--keep", 1) == 0
+    printed = capsys.readouterr()
+    assert "백업 완료" in printed.out
+    assert "정리하지 못했습니다" in printed.err
+    assert old.exists()
+
+
+@pytest.mark.parametrize("keep", [0, -1])
+@pytest.mark.parametrize("action", ["--backup", "--prune"])
+def test_keeping_no_backup_is_refused_before_anything_is_touched(
+    bundle: Path, source_uploads: Path, action: str, keep: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = sorted(bundle.parent.iterdir())
+    making = ("--writes-stopped", "--uploads", source_uploads)
+    place = ("--directory", bundle.parent, "--keep", keep)
+    assert run_cli(monkeypatch, action, *making, *place) == 1
+    assert sorted(bundle.parent.iterdir()) == before
+
+
+def test_prune_needs_the_key_a_real_folder_and_the_backup_lock(
+    bundle: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """검사할 수 없는데 '정리할 것이 없다'로 끝내지 않는다."""
+    old = older(bundle, 1)[0]
+    place = ("--prune", "--directory", bundle.parent, "--keep", 1)
+    with recovery.backup_lock(bundle.parent):
+        assert run_cli(monkeypatch, *place) == 1
+    assert "다른 백업" in capsys.readouterr().err
+
+    missing = tmp_path / "typo"
+    assert run_cli(monkeypatch, "--prune", "--directory", missing) == 1
+    assert not missing.exists()
+
+    with monkeypatch.context() as without_key:
+        without_key.delenv("SOOLJANG_SECRET_KEY")
+        assert run_cli(without_key, *place) == 1
+    assert "마스터 키" in capsys.readouterr().err
+    assert old.exists()
 
 
 def test_plain_dump_is_not_mistaken_for_full_recovery_bundle(tmp_path: Path) -> None:

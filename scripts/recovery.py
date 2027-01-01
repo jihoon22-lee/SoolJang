@@ -323,14 +323,26 @@ def verify_bundle(bundle: Path, database: Database, *, check_secret: bool = True
         raise RecoveryError("백업 manifest 또는 파일을 읽을 수 없습니다") from exc
 
 
-def prune_backups(directory: Path, keep: int, database: Database) -> None:
-    """정확한 이름·완료 표시·실제 검증을 통과한 묶음만 보존 개수에 포함한다."""
+def require_keep(keep: int) -> None:
     if keep < 1:
         raise RecoveryError("백업 보존 개수는 1 이상이어야 합니다")
+
+
+def prune_backups(directory: Path, keep: int, database: Database) -> list[Path]:
+    """정확한 이름·완료 표시·실제 검증을 통과한 묶음만 보존 개수에 포함한다.
+
+    지운 묶음을 돌려준다. 묶음이 보존 개수를 넘지 않으면 지울 것이 없으므로 검증하지 않는다.
+    """
+    require_keep(keep)
+    bundles = [
+        path
+        for path in sorted(directory.iterdir(), reverse=True)
+        if BUNDLE_PATTERN.fullmatch(path.name) and not path.is_symlink() and path.is_dir()
+    ]
+    if len(bundles) <= keep:
+        return []
     valid = []
-    for path in sorted(directory.iterdir(), reverse=True):
-        if not BUNDLE_PATTERN.fullmatch(path.name) or path.is_symlink() or not path.is_dir():
-            continue
+    for path in bundles:
         try:
             if verify_bundle(path, database).get("mode") == "nightly":
                 continue
@@ -339,6 +351,7 @@ def prune_backups(directory: Path, keep: int, database: Database) -> None:
         valid.append(path)
     for path in valid[keep:]:
         shutil.rmtree(path)
+    return valid[keep:]
 
 
 @contextmanager
@@ -364,12 +377,10 @@ def create_backup(
     uploads: Path | None,
     *,
     writes_stopped: bool,
-    keep: int = 14,
     reserve: int = RESERVE_BYTES,
     app_version: str | None = None,
 ) -> Path:
-    if keep < 1:
-        raise RecoveryError("백업 보존 개수는 1 이상이어야 합니다")
+    """새 묶음 하나만 만든다. 이전 묶음의 정리는 `prune_backups`가 맡는다."""
     if app_version is None:
         if not database.local:
             raise RecoveryError("중지 전 확인한 실제 배포 버전을 --app-version으로 지정하세요")
@@ -384,7 +395,6 @@ def create_backup(
             directory,
             uploads,
             fernet,
-            keep=keep,
             reserve=reserve,
             app_version=app_version,
         )
@@ -491,7 +501,6 @@ def _create_backup(
     uploads: Path | None,
     fernet: Fernet | MultiFernet,
     *,
-    keep: int,
     reserve: int,
     app_version: str,
 ) -> Path:
@@ -513,7 +522,7 @@ def _create_backup(
             raise RecoveryError("백업 중 DB 또는 uploads가 변경되었습니다")
         if uploads is not None and files != inventory(uploads):
             raise RecoveryError("백업 중 원본 uploads가 변경되었습니다")
-        final = publish_bundle(
+        return publish_bundle(
             database,
             directory / name,
             staging,
@@ -525,8 +534,6 @@ def _create_backup(
             app_version,
             nightly=False,
         )
-        prune_backups(directory, keep, database)
-        return final
     finally:
         if staging.exists():
             shutil.rmtree(staging)
@@ -594,6 +601,16 @@ def main() -> int:
     group.add_argument("--list", action="store_true")
     group.add_argument("--verify", type=Path)
     group.add_argument("--restore", type=Path)
+    group.add_argument(
+        "--prune",
+        action="store_true",
+        help="보존 개수를 넘은 옛 수동 백업만 지운다. 앱이 켜져 있어도 된다",
+    )
+    parser.add_argument(
+        "--skip-prune",
+        action="store_true",
+        help="백업한 뒤 옛 백업을 정리하지 않는다. 앱을 다시 연 뒤 --prune으로 정리한다",
+    )
     parser.add_argument("--local", action="store_true")
     parser.add_argument(
         "--database",
@@ -634,16 +651,38 @@ def main() -> int:
                 options.restore, Database(options.target_db, local=options.local), options.uploads
             )
             print("격리 DB·uploads 복원 및 대조 완료; 앱 조회 검증 후 명시적으로 전환하세요")
+        elif options.prune:
+            # 키가 없으면 모든 묶음이 검증에 실패해, 정리할 것이 없는 것처럼 끝난다.
+            key_from_environment()
+            if not options.directory.is_dir():
+                raise RecoveryError("백업 디렉터리가 없습니다")
+            with backup_lock(options.directory):
+                removed = prune_backups(options.directory, options.keep, database)
+            for path in removed:
+                print(f"삭제: {path.name}")
+            print(f"정리 완료: 옛 백업 {len(removed)}개 삭제")
         else:
+            require_keep(options.keep)
             result = create_backup(
                 database,
                 options.directory,
                 options.uploads,
                 writes_stopped=options.writes_stopped,
-                keep=options.keep,
                 app_version=options.app_version,
             )
             print(f"백업 완료: {result}")
+            if options.skip_prune:
+                print("옛 백업은 정리하지 않았습니다; 앱을 다시 연 뒤 --prune을 실행하세요")
+                return 0
+            try:
+                with backup_lock(options.directory):
+                    prune_backups(options.directory, options.keep, database)
+            except RecoveryError, OSError:
+                print(
+                    "warning: 백업은 완료됐지만 옛 백업을 정리하지 못했습니다; "
+                    "--prune으로 다시 시도하세요",
+                    file=sys.stderr,
+                )
     except (RecoveryError, OSError) as exc:
         message = (
             str(exc) if isinstance(exc, RecoveryError) else "파일 작업 실패; 완료되지 않았습니다"
