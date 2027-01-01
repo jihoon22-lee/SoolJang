@@ -132,6 +132,9 @@ def test_open_bottles_follow_the_last_day_they_were_opened_or_poured(
     while page := listed(limit=1, after_id=pages[-1]):
         pages += page
     assert pages == order
+    # 먼저 마실 병은 자기 기준으로 다시 줄을 서고, 기준이 모두 같은 병끼리만 이 순서를 따른다.
+    soon = [row["id"] for row in api_client.get(f"{prefix}/bottles/drink-soon").json()]
+    assert soon[-2:] == [unknown_but_poured, untouched]
 
     # 지운 기록은 순서에 쓰지 않는다.
     assert api_client.delete(f"{prefix}/tastings/{last}").status_code in {200, 204}
