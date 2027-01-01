@@ -66,13 +66,20 @@ curl --fail http://127.0.0.1:8000/api/v1/health
 /usr/bin/sg docker -c "docker compose stop api"
 # uv가 .env를 읽어 자식 프로세스의 환경으로만 전달한다. source .env 또는 키 출력 금지.
 SOOLJANG_DOCKER_SG=1 uv run --env-file .env bash scripts/backup.sh \
-  --writes-stopped --app-version <실제_배포_버전>
+  --writes-stopped --skip-prune --app-version <실제_배포_버전>
 SOOLJANG_DOCKER_SG=1 bash scripts/backup.sh --list
 SOOLJANG_DOCKER_SG=1 uv run --env-file .env bash scripts/backup.sh --verify <백업_디렉터리>
+# 앱을 다시 연 뒤 보존 개수를 넘은 옛 묶음을 정리한다.
+SOOLJANG_DOCKER_SG=1 uv run --env-file .env bash scripts/backup.sh --prune
 ```
 
 백업만 수행한 경우에는 검증 후 `docker compose start api`로 기존 API 컨테이너를 재개하고
 health를 확인한다. 스크립트는 서비스를 자동 시작하지 않는다.
+
+`--skip-prune`을 주면 쓰기를 멈춘 동안 새 묶음만 만들고 검사한다. 옛 묶음은 하나씩 다시 검사한
+뒤에야 지울 수 있어 시간이 걸리므로 앱을 연 뒤 `--prune`으로 정리한다. 이 정리는 앱이 켜져 있어도
+된다. `--skip-prune`을 주지 않으면 백업에 이어 바로 정리하고, 정리에 실패해도 만든 백업은 유효하므로
+경고만 남긴다.
 
 백업은 기본 `$HOME/sooljang-backups`에 `.partial-*`로 생성하고 검증 후
 `sooljang-<UTC 시각>-<식별자>`로 게시한다. 완료 디렉터리는 다음을 포함한다.
@@ -87,6 +94,8 @@ health를 확인한다. 스크립트는 서비스를 자동 시작하지 않는�
 디렉터리 권한은 0700, 파일은 0600이다. 기본 보존 개수는 14이며
 `SOOLJANG_BACKUP_KEEP` 또는 `--keep`로 1 이상을 지정한다. 검증된 완료 묶음만 개수에
 포함하고 이전 `.dump`, 다른 이름, symlink, 손상·부분 묶음은 자동 삭제하지 않는다.
+§4.8이 보존하라고 한 전환 직전 묶음도 개수 밖으로 밀리면 지워진다. 정리하기 전에 `--list`로
+확인하고 필요하면 `--keep`을 늘린다.
 동시 백업은 파일 잠금으로 거절한다. 중단되면 성공 메시지를 출력하지 않으며 SIGKILL/전원
 중단으로 남은 `.partial-*`는 완료 백업이 아니다. 자동 정리 대신 내용을 확인한 뒤 처리한다.
 생성과 복원은 작업 공간의 여유 용량을, 복원은 DB 파일시스템의 용량도 사전 확인한다.
@@ -356,6 +365,7 @@ curl --fail http://127.0.0.1:8000/api/v1/health/ready
 응답의 앱 버전·supported/actual revision을 목표 릴리스와 대조한다. 이어 실제 로그인,
 제품·구매·병·시음 조회와 합계, 첨부·외부 설정 상태, 웹 입력/동기화의 담당 WP 시나리오를
 검증한 후 쓰기를 재개한다. health 200만으로 마일스톤 수용·배포 완료를 선언하지 않는다.
+옛 백업은 쓰기를 재개한 뒤 §3의 `--prune`으로 정리한다.
 관측한 SHA·이미지·스키마·기능 결과와 미실행 항목을 해당 workthrough에 기록한다.
 
 ### 4.7 Windows 로그온 뒤 WSL 자동 복구
